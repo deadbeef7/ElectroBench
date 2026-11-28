@@ -86,8 +86,13 @@ float vnoise(vec2 p) {
     float d = hash21(i + vec2(1.0, 1.0));
     return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
+// Detail octaves fade out once their own wavelength is down to a few pixels:
+// foot is metres per pixel, so foot * freq is cycles per pixel. Fading from
+// about five pixels a cycle to under two keeps the finest aggregate and grain
+// from turning a kerb top or a wall into a band of white-and-black confetti at
+// the distances this corridor is shot from.
 float octaveRes(float foot, float freq) {
-    return 1.0 - smoothstep(0.35, 1.10, foot * freq);
+    return 1.0 - smoothstep(0.18, 0.55, foot * freq);
 }
 
 // ------------------------------------------------------------------ sky lookup

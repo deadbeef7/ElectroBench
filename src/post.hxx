@@ -217,7 +217,10 @@ void main() {
         vec2 mirror = vec2(0.5) - uv;
         ghosts += texture(uBloom, uv + mirror * 0.62).rgb * vec3(0.55, 0.75, 1.0);
         ghosts += texture(uBloom, uv + mirror * 1.08).rgb * vec3(1.00, 0.62, 0.35);
-        ghosts += texture(uBloom, uv + mirror * 1.52).rgb * vec3(0.45, 1.00, 0.70);
+        // Pale and warm, not green. A saturated green ghost tint painted a
+        // soft green disc onto house walls and a green smear across the sky,
+        // which read as a colour fault rather than as lens.
+        ghosts += texture(uBloom, uv + mirror * 1.52).rgb * vec3(0.86, 0.92, 0.82);
         ghosts *= uFlare * 0.045;
     }
 
