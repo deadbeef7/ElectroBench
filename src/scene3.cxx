@@ -253,35 +253,6 @@ static bool gAutoCam = true;
 static Vec3 gCamPos{0.0f, 2.0f, 4.0f};
 static float gCamYaw = 0.0f, gCamPitch = -0.06f, gCamDist = 7.0f;
 
-// Looking up the corridor is the shot, except at the cross street: on the way
-// into the junction the eye turns down one arm of the side road, swings across
-// to the other arm while it is standing in the mouth of the junction, then picks
-// the corridor back up and carries on. The angle is a yaw in radians about the
-// camera, positive toward +X (the east side of the run).
-//
-// Both stops aim along the side street's own centreline. The angles are not
-// symmetric because the look point sits 26 m up the corridor and a little to
-// the left of the eye: rotating the corridor's own view vector by +1.674 rad
-// points due +X, and by -1.467 rad due -X. The earlier pair stopped 13 and 16
-// degrees short of the two arms, which on the right-hand look put the near
-// corner's houses across the frame instead of the road.
-static float CrossLookAngle(float t) {
-  const float kSpeed = 2.6f;
-  const float tJ = (kCrossZ - 4.0f) / kSpeed;   // eye level with the junction
-  const float u = t - tJ;                       // seconds either side of that
-  if (u <= -5.0f || u >= 5.8f) return 0.0f;
-  auto seg = [u](float a, float b) {
-    float f = (u - a) / (b - a);
-    f = std::min(std::max(f, 0.0f), 1.0f);
-    return f * f * (3.0f - 2.0f * f);
-  };
-  const float east = 1.674f;   // straight down the far arm (+X)
-  const float west = -1.467f;  // straight down the near arm (-X)
-  if (u < -1.6f) return east * seg(-4.4f, -2.4f);
-  if (u < 0.5f) return east + (west - east) * seg(-1.6f, 0.5f);
-  return west * (1.0f - seg(1.6f, 5.4f));
-}
-
 static void UpdateAutoCamera(float t) {
   const float span = 161.0f;   
   float z = 4.0f + std::fmod(t * 2.6f, span);
@@ -339,6 +310,49 @@ static const Vec3 kGravel{0.158f, 0.156f, 0.153f};
 static const float kRoadX = 2.6f;    
 static const float kRoadHalf = 2.7f;    
 static const float kRoadY = 0.030f;
+
+// Looking up the corridor is the shot, except at the cross street, where the
+// eye glances down each arm as it passes the mouth the way a driver checks the
+// side road, then picks the corridor back up and carries on.
+//
+// Each look aims at a point 24 m along the arm from the junction centre rather
+// than turning by a fixed yaw. A fixed angle is only right for one eye position:
+// the dolly covers 2.6 m a second, so the same yaw a second earlier points
+// across the front gardens of the near corner and the frame fills with a house
+// wall instead of the street. The arm point also carries its own height, a
+// little above the road, because the corridor's look point is 26 m up the run
+// and deliberately raised to hold the wire web in frame: reusing that pitch
+// down a side street pushed the road onto the bottom edge.
+static Vec3 CrossLookPoint(float t, const Vec3 &eye, const Vec3 &corridorLook) {
+  const float kSpeed = 2.6f;
+  const float tJ = (kCrossZ - 4.0f) / kSpeed;   // eye level with the junction
+  const float u = t - tJ;                       // seconds either side of that
+  if (u <= -1.2f || u >= 4.8f) return corridorLook;
+  auto seg = [u](float a, float b) {
+    float f = (u - a) / (b - a);
+    f = std::min(std::max(f, 0.0f), 1.0f);
+    return f * f * (3.0f - 2.0f * f);
+  };
+  // Positive is the east arm (+X). The junction deck runs kRoadHalf either side
+  // of kCrossZ, about a second of travel: that is the whole window in which a
+  // look down an arm is a look down a street, and both holds sit inside it. The
+  // east look lands just before the eye is level with the centre, the swing
+  // across happens while it is standing in the mouth, and the west arm is held
+  // as it leaves: further back the eye is out the far side and the road turns
+  // into a band under the frame.
+  float w;
+  if (u < 0.0f) w = seg(-1.2f, -0.45f);
+  else if (u < 0.85f) w = 1.0f - 2.0f * seg(0.0f, 0.85f);
+  else w = -(1.0f - seg(2.4f, 4.8f));
+  if (w == 0.0f) return corridorLook;
+  const float armX = w > 0.0f ? kRoadX + 24.0f : kRoadX - 24.0f;
+  const float a = std::fabs(w);
+  const Vec3 arm{armX, eye.y + 1.35f, kCrossZ};
+  return {corridorLook.x + (arm.x - corridorLook.x) * a,
+          corridorLook.y + (arm.y - corridorLook.y) * a,
+          corridorLook.z + (arm.z - corridorLook.z) * a};
+}
+
 static const float kPaintY = 0.050f;
 static const float kKerbTopY = 0.190f;
 
@@ -1191,7 +1205,24 @@ static const Vec3 kWallTints[5] = {
 static const Vec3 kRoofTints[3] = {
     {0.084f, 0.100f, 0.132f}, {0.168f, 0.096f, 0.082f}, {0.112f, 0.126f, 0.150f}};
 
+// Footprints of everything placed so far, in world space, so a second street
+// running through the corridor's back gardens can leave a lot empty instead of
+// putting a second house through the first one's walls.
+struct HouseSite { float x, z, halfW, halfD; };
+static std::vector<HouseSite> gHouseSites;
+static bool HouseSiteClear(float x, float z, float w, float d) {
+  const Vec3 site = XformPoint({x, 0.0f, z});
+  const float hw = w * 0.5f + 0.52f, hd = d * 0.5f + 0.52f;
+  for (const HouseSite &f : gHouseSites)
+    if (std::fabs(site.x - f.x) < hw + f.halfW &&
+        std::fabs(site.z - f.z) < hd + f.halfD)
+      return false;
+  return true;
+}
+
 static void AddHouse(float x, float z, float w, float d, float h, float face) {
+  const Vec3 site = XformPoint({x, 0.0f, z});
+  gHouseSites.push_back({site.x, site.z, w * 0.5f + 0.52f, d * 0.5f + 0.52f});
   int pick = (int)std::fmod(std::fabs(std::sin(x * 12.9898f + z * 78.233f)) *
                                 43758.5453f,
                             5.0f);
@@ -1395,13 +1426,21 @@ static void BuildCrossStreet(const std::vector<PoleSpec> &lineA,
   {
     const Vec3 n{0.0f, 1.0f, 0.0f};
     const Vec3 road{0.130f, 0.136f, 0.152f};
-    unsigned int s = (unsigned int)gVerts.size();
-    PushVert({-kRoadHalf, kRoadY - 0.004f, z0}, n, road, kMatRoad);
-    PushVert({kRoadHalf, kRoadY - 0.004f, z0}, n, road, kMatRoad);
-    PushVert({kRoadHalf, kRoadY - 0.004f, z1}, n, road, kMatRoad);
-    PushVert({-kRoadHalf, kRoadY - 0.004f, z1}, n, road, kMatRoad);
-    gIdx.push_back(s); gIdx.push_back(s + 1); gIdx.push_back(s + 2);
-    gIdx.push_back(s); gIdx.push_back(s + 2); gIdx.push_back(s + 3);
+    // The corridor's own deck already covers the junction square, so this one
+    // stops at its edges rather than lying four millimetres under it. Two decks
+    // that close together z-fight at junction range, and the square came out as
+    // rectangles of one asphalt and then the other.
+    for (int seg = 0; seg < 2; seg++) {
+      float a = seg ? kRoadHalf : z0;
+      float b = seg ? z1 : -kRoadHalf;
+      unsigned int s = (unsigned int)gVerts.size();
+      PushVert({-kRoadHalf, kRoadY, a}, n, road, kMatRoad);
+      PushVert({kRoadHalf, kRoadY, a}, n, road, kMatRoad);
+      PushVert({kRoadHalf, kRoadY, b}, n, road, kMatRoad);
+      PushVert({-kRoadHalf, kRoadY, b}, n, road, kMatRoad);
+      gIdx.push_back(s); gIdx.push_back(s + 1); gIdx.push_back(s + 2);
+      gIdx.push_back(s); gIdx.push_back(s + 2); gIdx.push_back(s + 3);
+    }
     // Kerbs run up to the mouth of the junction and stop, the way the
     // corridor's own kerbs now stop on either side of it.
     for (int e = 0; e < 2; e++) {
@@ -1425,6 +1464,22 @@ static void BuildCrossStreet(const std::vector<PoleSpec> &lineA,
       gIdx.push_back(ds); gIdx.push_back(ds + 1); gIdx.push_back(ds + 2);
       gIdx.push_back(ds); gIdx.push_back(ds + 2); gIdx.push_back(ds + 3);
     }
+    // Edge lines, laid the way the corridor's are: a solid strip just inside
+    // each kerb, broken across the mouth of the junction.
+    for (int e = 0; e < 2; e++) {
+      float xl = e ? kRoadHalf - 0.40f : -kRoadHalf + 0.26f;
+      for (int seg = 0; seg < 2; seg++) {
+        float a = seg ? 3.2f : z0;
+        float b = seg ? z1 : -3.2f;
+        unsigned int es = (unsigned int)gVerts.size();
+        PushVert({xl, kPaintY, a}, n, paint, kMatLine);
+        PushVert({xl + 0.14f, kPaintY, a}, n, paint, kMatLine);
+        PushVert({xl + 0.14f, kPaintY, b}, n, paint, kMatLine);
+        PushVert({xl, kPaintY, b}, n, paint, kMatLine);
+        gIdx.push_back(es); gIdx.push_back(es + 1); gIdx.push_back(es + 2);
+        gIdx.push_back(es); gIdx.push_back(es + 2); gIdx.push_back(es + 3);
+      }
+    }
   }
 
   for (int i = 0; i <= 8; i++) {
@@ -1440,17 +1495,22 @@ static void BuildCrossStreet(const std::vector<PoleSpec> &lineA,
   for (int i = 0; i < (int)nearLine.size(); i += 2)
     AddStreetLight(nearLine[i], 1.0f);
 
-  // houses down both footpaths, set back behind their own low walls
+  // houses down both footpaths, set back behind their own low walls. A lot is
+  // left empty where the corridor's own houses already stand, because two boxes
+  // sharing a wall face z-fight into blocks of one wall tint and then another.
   for (int i = 0; i < 7; i++) {
     float z = -54.0f + 18.0f * i;
     if (std::fabs(z) < 13.0f) continue;
-    AddHouse(-14.0f - 1.6f * (float)(i % 3), z, 5.0f + 1.2f * (float)(i % 3),
-             5.4f + 1.0f * (float)((i * 5) % 3), 3.2f + 0.8f * (float)((i * 7) % 3),
-             1.0f);
-    AddHouse(15.0f + 1.8f * (float)(i % 2), z + 3.0f,
-             5.2f + 1.1f * (float)((i * 3) % 3),
-             5.6f + 0.9f * (float)((i * 7) % 3),
-             3.0f + 0.9f * (float)((i * 5) % 3), -1.0f);
+    const float w0 = 5.0f + 1.2f * (float)(i % 3);
+    const float d0 = 5.4f + 1.0f * (float)((i * 5) % 3);
+    if (HouseSiteClear(-14.0f - 1.6f * (float)(i % 3), z, w0, d0))
+      AddHouse(-14.0f - 1.6f * (float)(i % 3), z, w0, d0,
+               3.2f + 0.8f * (float)((i * 7) % 3), 1.0f);
+    const float w1 = 5.2f + 1.1f * (float)((i * 3) % 3);
+    const float d1 = 5.6f + 0.9f * (float)((i * 7) % 3);
+    if (HouseSiteClear(15.0f + 1.8f * (float)(i % 2), z + 3.0f, w1, d1))
+      AddHouse(15.0f + 1.8f * (float)(i % 2), z + 3.0f, w1, d1,
+               3.0f + 0.9f * (float)((i * 5) % 3), -1.0f);
   }
   for (int seg = 0; seg < 2; seg++) {
     float a = seg ? 14.0f : z0;
@@ -1722,7 +1782,6 @@ static void BuildSceneGeometry() {
     }
   }
 
-  BuildCrossStreet(lineA, lineB);
   for (int i = 0; i < 8; i++) {
     float z = -4.0f + 19.0f * i + 3.0f * ((i * 7) % 3);
     AddHouse(-11.5f - 2.0f * (i % 3), z, 4.6f + 1.4f * ((i * 3) % 3),
@@ -1733,6 +1792,9 @@ static void BuildSceneGeometry() {
     AddHouse(15.0f + 2.5f * (i % 3), z, 4.8f + 1.5f * ((i * 3) % 3),
              5.4f + 1.1f * ((i * 7) % 3), 3.1f + 1.0f * ((i * 5) % 3), -1.0f);
   }
+  // After the corridor's houses, so the crossing street knows which lots are
+  // already taken.
+  BuildCrossStreet(lineA, lineB);
   AddPropertyLine(-9.0f, -14.0f, 168.0f, -1.0f);
   AddPropertyLine(13.0f, -8.0f, 176.0f, 1.0f);
   AddVendingMachine(-7.4f, 30.0f, 1.0f);
@@ -2623,16 +2685,11 @@ static void RenderScene() {
 
   Mat4 view;
   {
-    Vec3 look{-0.45f, 5.5f, gCamPos.z + 26.0f};
-    // At the cross street the shot turns down each arm of the junction before
+    const Vec3 corridorLook{-0.45f, 5.5f, gCamPos.z + 26.0f};
+    // At the cross street the shot looks down each arm of the junction before
     // the dolly picks the corridor up again.
-    const float lookYaw = gAutoCam ? CrossLookAngle(t) : 0.0f;
-    if (lookYaw != 0.0f) {
-      Vec3 off = Vec3Sub(look, eye);
-      const float c = std::cos(lookYaw), s = std::sin(lookYaw);
-      off = {off.x * c + off.z * s, off.y, -off.x * s + off.z * c};
-      look = Vec3Add(eye, off);
-    }
+    const Vec3 look =
+        gAutoCam ? CrossLookPoint(t, eye, corridorLook) : corridorLook;
     Mat4LookAt(view, eye, look, {0, 1, 0});
   }
   float aspect = (float)gWindowWidth / (float)gWindowHeight;
@@ -2834,7 +2891,13 @@ static void Setup() {
   gPostSettings.grain = 0.018f;
   // The flare ghosts were reading as pale sheets of glass over the sky.
   gPostSettings.flare = 0.42f;
-  if (postproc::Init(gPost, gWindowWidth, gWindowHeight, 4)) {
+  // Sample count for the HDR target. Four is the default; the documentation
+  // stills are rendered without multisampling at twice the size and box-filtered
+  // down instead, so thin bright geometry (kerb paint, wall caps, the wires)
+  // keeps its tone instead of breaking into a line of white dots.
+  int hdrSamples = 4;
+  if (const char *s = std::getenv("ELECTROBENCH_MSAA")) hdrSamples = std::atoi(s);
+  if (postproc::Init(gPost, gWindowWidth, gWindowHeight, hdrSamples)) {
     std::printf("Camera: HDR RGBA16F, %dx MSAA, %d-level bloom, ACES composite\n",
                 gPost.samples, postproc::Pipeline::kLevels);
   } else {

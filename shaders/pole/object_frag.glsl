@@ -77,8 +77,13 @@ float vnoise(vec2 p) {
     float d = hash21(i + vec2(1.0, 1.0));
     return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
+// Detail octaves fade out once their own wavelength is down to a few pixels:
+// foot is metres per pixel, so foot * freq is cycles per pixel. Fading from
+// about five pixels a cycle to under two keeps the finest aggregate and grain
+// from turning a kerb top or a wall into a band of white-and-black confetti at
+// the distances this corridor is shot from.
 float octaveRes(float foot, float freq) {
-    return 1.0 - smoothstep(0.35, 1.10, foot * freq);
+    return 1.0 - smoothstep(0.18, 0.55, foot * freq);
 }
 
 // Bump from a procedural height field, evaluated per pixel. The surface
@@ -93,6 +98,17 @@ vec3 bumpNormal(vec3 N, vec3 P, float h) {
     vec3 r2 = cross(N, dpdx);
     float det = dot(dpdx, r1);
     float adet = max(abs(det), 1e-7);
+    // Confidence in the reconstruction: the footprint's area projected on the
+    // normal, as a fraction of its own area. Face-on it is 1; as the surface
+    // turns edge-on to the eye the footprint collapses and the split inverts,
+    // so a one-pixel step of the gradient becomes a tilt of tens of degrees.
+    // Left unweighted that tilt is enough to turn a wall that is almost
+    // parallel to a low sun between fully lit and fully unlit from pixel to
+    // pixel, which reads as a strip of white confetti along the corner of a
+    // house. Fading the relief out on edge-on surfaces keeps the bump where it
+    // can be trusted and leaves the silhouette clean.
+    float conf = smoothstep(0.06, 0.35, adet / (length(dpdx) * length(dpdy) + 1e-9));
+    if (conf <= 0.0) return N;
     vec3 grad = sign(det == 0.0 ? 1.0 : det) * (dFdx(h) * r1 + dFdy(h) * r2);
     // Slope in world units. The unparameterised reconstruction is singular at
     // grazing angles, where a one-pixel step covers metres of surface; cap the
@@ -100,7 +116,7 @@ vec3 bumpNormal(vec3 N, vec3 P, float h) {
     vec3 slope = grad / adet;
     float sl = length(slope);
     slope *= min(sl, 0.55) / max(sl, 1e-6);
-    return normalize(N - slope);
+    return normalize(N - slope * conf);
 }
 
 // ------------------------------------------------------------------ shadowing
@@ -119,7 +135,7 @@ float shadowFactor(vec3 P, vec3 N, float NoL) {
     float tanT = sqrt(max(1.0 - cosT * cosT, 0.0)) / max(cosT, 0.08);
     float bias = uShadowBias * (1.0 + clamp(tanT, 0.0, 12.0));
 
-    // A 12-tap Vogel disk about three texels across, rotated per pixel. An
+    // A 24-tap Vogel disk about three texels across, rotated per pixel. An
     // axis-aligned kernel over this map beats against the texel grid wherever a
     // terminator runs almost along the surface, which reads as stair steps or a
     // diamond lattice; spreading the taps on a rotated disk turns that into
@@ -127,7 +143,7 @@ float shadowFactor(vec3 P, vec3 N, float NoL) {
     float angle = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453)
                   * 6.2831853;
     mat2 rot = mat2(cos(angle), sin(angle), -sin(angle), cos(angle));
-    const int kTaps = 12;
+    const int kTaps = 24;
     float sum = 0.0;
     for (int i = 0; i < kTaps; i++) {
         float fi = float(i) + 0.5;
