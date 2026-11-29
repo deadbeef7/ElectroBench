@@ -3,7 +3,7 @@
 //
 // Single-scattering Rayleigh + Mie atmosphere integrated along the view ray,
 // the same palette/cloud deck as v0.6. ES 1.00 rewrites only:
-//   in -> varying, out fragColor -> gl_FragColor, #version 100 + precision.
+//   in -> varying, out fragColor -> gl_FragColor, version 100 + precision.
 // The loops were already constant-bounded (12/10/5 iterations), which is what
 // ES 1.00 Appendix A requires, so the integration counts are unchanged.
 #version 100

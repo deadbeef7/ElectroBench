@@ -13,7 +13,7 @@
 //
 // ES 1.00 rewrites, and only these:
 //   * in/flat -> varying, out fragColor -> gl_FragColor, textures spelled
-//     texture2D/textureCube, #version 100 + precision;
+//     texture2D/textureCube, version 100 + precision;
 //   * screen-space derivatives are not available without an extension, so the pixel footprint
 //     used to gate the octave detail is derived from view distance (same
 //     octaveRes() cutoffs);
@@ -120,11 +120,7 @@ vec3 analyticDuskSky(vec3 d, float lod) {
 }
 
 vec3 skyAt(vec3 d, float lod) {
-    // Two arguments only: the ES 1.00 bias overload (textureCube(s, d, lod)) has
-    // no Cg equivalent, so SceShaccCg rejects the whole program over a call it
-    // would never execute. The Vita cube has no mips, and the analytic dusk sky
-    // carries the LOD on the paths that do sample it.
-    if (uEnvCube > 0.5) return textureCube(uSkyEnvTex, d).rgb;
+    if (uEnvCube > 0.5) return textureCube(uSkyEnvTex, d, lod).rgb;
     return analyticDuskSky(d, lod);
 }
 

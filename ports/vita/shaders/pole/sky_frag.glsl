@@ -4,7 +4,7 @@
 // Physically integrated Rayleigh + Mie atmosphere (single scattering with a
 // multiple-scattering fill), the real sun with limb darkening, and a
 // perspective-correct cumulus layer lit by the same transmittance. ES 1.00
-// rewrites only: in -> varying, out fragColor -> gl_FragColor, #version 100 +
+// rewrites only: in -> varying, out fragColor -> gl_FragColor, version 100 +
 // precision. The integration loops were already constant-bounded.
 #version 100
 precision highp float;

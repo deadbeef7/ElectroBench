@@ -1,6 +1,6 @@
 // Hand-ported from ElectroBench v0.6 shaders/pole/sky_vert.glsl for vitaGL /
 // SceShaccCg (GLSL ES 1.00, shared by the Vita and Android GLES builds).
-// ES 1.00 rewrites only: in/layout -> attribute, out -> varying, #version 100.
+// ES 1.00 rewrites only: in/layout -> attribute, out -> varying, version 100.
 //
 // vDir carries the dome's WORLD position because the v0.6 fragment stage
 // evaluates the atmosphere at the eye (normalize(vDir - uEyePos)). It is highp

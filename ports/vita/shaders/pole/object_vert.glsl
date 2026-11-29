@@ -1,6 +1,6 @@
 // Hand-ported from ElectroBench v0.6 shaders/pole/object_vert.glsl for vitaGL /
 // SceShaccCg (GLSL ES 1.00, shared by the Vita and Android GLES builds).
-// ES 1.00 rewrites only: in/layout -> attribute, out -> varying, #version 100.
+// ES 1.00 rewrites only: in/layout -> attribute, out -> varying, version 100.
 #version 100
 precision highp float;
 

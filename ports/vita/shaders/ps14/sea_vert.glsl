@@ -7,7 +7,7 @@
 // than a few quads cannot be displaced and survives only in the fragment normal).
 //
 // ES 1.00 rewrites, and only these:
-//   * in/layout -> attribute, out -> varying, #version 100 + precision;
+//   * in/layout -> attribute, out -> varying, version 100 + precision;
 //   * uEyePos / uGridCell / vDist added: v0.6 needs the per-vertex distance for
 //     the band limit, which the v0.3 port computed nowhere. The C++ uploads both.
 // The math is v0.6's, unchanged.
