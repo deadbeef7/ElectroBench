@@ -569,7 +569,7 @@ static void AddInsulator(const Vec3 &ib) {
 static void AddStepBolts(const PoleSpec &p, float from, float to, float side) {
   int i = 0;
   for (float h = from; h <= to + 1e-3f; h += 0.30f, i++) {
-    float s = (i & 1) ? -side : side;
+    float s = side;
     Vec3 a = PoleAxisAt(p, h);
     float r = TrunkRadius(p, h);
     AddCylinder({a.x + s * (r - 0.02f), h, a.z}, {a.x + s * (r + 0.10f), h, a.z},
