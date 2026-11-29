@@ -52,6 +52,23 @@ for f in vita/shaders/*/*.glsl; do
   fi
 done
 
+echo "--- 4. #version is vitaGL's to remove, and only appears once"
+# glsl_utils.c (glsl_translator_process) comments out only the FIRST "#version"
+# it finds with strstr. vitaGL's preprocessor writes any surviving directive back
+# out as "# version 100" -- '#' separated from the name -- which the Cg compiler's
+# own preprocessor rejects, so a shader whose header prose merely mentions
+# "#version 100" lets the real directive through and fails on the device.
+for f in vita/shaders/*/*.glsl; do
+  any=$(grep -c '#version' "$f" || true)
+  directive=$(grep -c '^#version 100$' "$f" || true)
+  if [ "$any" -ne 1 ] || [ "$directive" -ne 1 ]; then
+    echo "FAIL $f: $any mention(s) of '#version', $directive as its own '#version 100' line"
+    fails=$((fails + 1))
+  else
+    echo "OK   $f (#version 100 once, on its own line)"
+  fi
+done
+
 if [ "$fails" -ne 0 ]; then
   echo "SHADER_CHECK_FAILURES=$fails"
   exit 1
