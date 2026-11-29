@@ -9,6 +9,12 @@
 #version 100
 precision highp float;
 
+// GXM is register-tight: this integrator plus the cloud field can need more
+// VGPRs than the fragment stage has, and SceShaccCg treats that as a hard
+// error (E 7203), which rejected the whole program and dropped scene 1 to the
+// flat fallback sky. Spill to memory instead of failing.
+#pragma warning(default:7203)
+
 varying highp vec3 vDir;
 
 uniform float uTime;
@@ -273,11 +279,16 @@ void main() {
         // along the sun's azimuth. Sunward banks darken their own bases.
         vec2 sunStep = normalize(sun.xz + vec2(1e-4));
         vec2 sunUV = cloudUV + sunStep * 340.0;
+        // Two probes instead of the desktop's four: every probe evaluates the
+        // full cloud field (three erosion octaves plus the cell lookup), and
+        // that was the biggest single contributor to the register pressure.
+        // The doubled weight keeps the average sunward depth the same.
         float depth = 0.0;
         float hfTmp;
-        for (int s = 1; s <= 4; s++) {
-            depth += cloudCover(sunUV + sunStep * (340.0 * float(s)), hfTmp);
+        for (int s = 1; s <= 2; s++) {
+            depth += cloudCover(sunUV + sunStep * (680.0 * float(s)), hfTmp);
         }
+        depth *= 2.0;
         float tau = cl * 1.15 + depth * 0.16;
         float transmit = exp(-tau);
 
