@@ -122,6 +122,8 @@ static GLuint CompileShader(GLenum type, const char *src, const char *name) {
     char log[2048];
     glGetShaderInfoLog(sh, sizeof(log), nullptr, log);
     std::fprintf(stderr, "pole scene: shader %s failed:\n%s\n", name, log);
+    SCENE2_LOG("scene2: shader %s failed to compile", name);
+    SCENE2_LOG("scene2: %s", log);
   }
   return sh;
 }
@@ -147,9 +149,22 @@ static Program LinkProgram(const char *vsPath, const char *fsPath) {
   std::fclose(f);
 
   Program p;
-  p.handle = glCreateProgram();
   GLuint v = CompileShader(GL_VERTEX_SHADER, vs.c_str(), vsPath);
   GLuint fr = CompileShader(GL_FRAGMENT_SHADER, fs.c_str(), fsPath);
+  // glLinkProgram walks the compiled GXP program without checking that
+  // compilation produced one: a rejected shader leaves it NULL and the walk
+  // data-aborts inside sceGxm. Refuse to link instead.
+  GLint vertexOk = GL_FALSE, fragmentOk = GL_FALSE;
+  glGetShaderiv(v, GL_COMPILE_STATUS, &vertexOk);
+  glGetShaderiv(fr, GL_COMPILE_STATUS, &fragmentOk);
+  if (!vertexOk || !fragmentOk) {
+    SCENE2_LOG("scene2: not linking %s + %s: the %s shader did not compile",
+               vsPath, fsPath, !vertexOk ? "vertex" : "fragment");
+    glDeleteShader(v);
+    glDeleteShader(fr);
+    return p;
+  }
+  p.handle = glCreateProgram();
   glAttachShader(p.handle, v);
   glAttachShader(p.handle, fr);
   glLinkProgram(p.handle);
@@ -2039,9 +2054,43 @@ static void WriteScreenshotPPM(const char *path) {
 }
 
 // ------------------------------------------------------------------- setup
-static void Setup() {
+// Where the scene stopped, with the GPU pools' headroom, so a spinlog from a
+// black screen says which call killed it.
+static void LogStep(const char *step) {
+#ifdef ELECTROBENCH_VITA
+  SCENE2_LOG("scene2: %s [vitaGL free ram %u KB, vram %u KB]", step,
+             (unsigned)(vglMemFree(VGL_MEM_RAM) >> 10),
+             (unsigned)(vglMemFree(VGL_MEM_VRAM) >> 10));
+#else
+  (void)step;
+#endif
+}
+
+static bool Setup() {
+  LogStep("setup start");
+  // Compile the three scene programs before any geometry or upload exists. On
+  // the Vita SceShaccCg compiles from the general process heap, and building
+  // the corridor and crossing street on a worker thread while it ran grew the
+  // ten megabytes of vertex/index staging out from under it.
+  gSkyProg = LinkProgram(resolveAssetPath("shaders/pole/sky_vert.glsl").c_str(),
+                         resolveAssetPath("shaders/pole/sky_frag.glsl").c_str());
+  LogStep("sky program");
+  gObjProg = LinkProgram(resolveAssetPath("shaders/pole/object_vert.glsl").c_str(),
+                         resolveAssetPath("shaders/pole/object_frag.glsl").c_str());
+  LogStep("object program");
+  gHudProg = LinkProgram(resolveAssetPath("shaders/ps14/hud_vert.glsl").c_str(),
+                         resolveAssetPath("shaders/pole/hud_frag.glsl").c_str());
+  LogStep("hud program");
+  if (!gSkyProg.handle || !gObjProg.handle || !gHudProg.handle) {
+    SCENE2_LOG("scene2: a scene program failed to link (sky=%d obj=%d hud=%d) - skipping the scene",
+               (int)gSkyProg.handle, (int)gObjProg.handle, (int)gHudProg.handle);
+    return false;
+  }
+
   BuildSkyMesh();
+  LogStep("sky mesh");
   BuildFontAtlas();
+  LogStep("font atlas");
 
   glGenVertexArrays(1, &gHudVao);
   glGenBuffers(1, &gHudVbo);
@@ -2052,30 +2101,17 @@ static void Setup() {
   glEnableVertexAttribArray(1);
   glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), (void *)(2 * sizeof(float)));
   glBindVertexArray(0);
-
-  // Compile the three scene programs before the scene geometry is built. On
-  // the Vita SceShaccCg compiles from the general process heap, and building
-  // the corridor and crossing street on a worker thread while it ran grew the
-  // ten megabytes of vertex/index staging out from under it: the compiler
-  // failed, the null program was still registered, and the console data-aborted
-  // inside sceGxm. Do the shader compiles first, with the heap untouched.
-  gSkyProg = LinkProgram(resolveAssetPath("shaders/pole/sky_vert.glsl").c_str(),
-                         resolveAssetPath("shaders/pole/sky_frag.glsl").c_str());
-  gObjProg = LinkProgram(resolveAssetPath("shaders/pole/object_vert.glsl").c_str(),
-                         resolveAssetPath("shaders/pole/object_frag.glsl").c_str());
-  gHudProg = LinkProgram(resolveAssetPath("shaders/ps14/hud_vert.glsl").c_str(),
-                         resolveAssetPath("shaders/pole/hud_frag.glsl").c_str());
-  if (!gSkyProg.handle || !gObjProg.handle || !gHudProg.handle) {
-    SCENE2_LOG("scene2: a scene program failed to link (sky=%d obj=%d hud=%d)",
-               (int)gSkyProg.handle, (int)gObjProg.handle, (int)gHudProg.handle);
-  }
+  LogStep("hud vao");
 
   BuildSceneGeometry();
+  LogStep("scene geometry built");
   UploadSceneGeometry();
+  LogStep("scene geometry uploaded");
   // Hand the staging vectors back to the heap before the post pipeline compiles
   // its three programs and allocates its render targets.
   std::vector<ObjVertex>().swap(gVerts);
   std::vector<unsigned int>().swap(gIdx);
+  LogStep("staging freed");
 
   glEnable(GL_DEPTH_TEST);
   glDepthFunc(GL_LEQUAL);
@@ -2105,6 +2141,8 @@ static void Setup() {
   } else {
     SCENE2_LOG("scene2: HDR target unavailable - in-shader response curve");
   }
+  LogStep("setup done");
+  return true;
 }
 
 int RunPoleScene(bool *gaveUpOut) {
@@ -2180,7 +2218,14 @@ int RunPoleScene(bool *gaveUpOut) {
   std::fflush(stdout);
   std::printf("scene 2: setup start (geometry, font atlas, three programs)\n");
   std::fflush(stdout);
-  Setup();
+  if (!Setup()) {
+    SCENE2_LOG("scene2: setup incomplete - scene skipped");
+    SDL_GL_DeleteContext(gContext);
+    SDL_DestroyWindow(gWindow);
+    SDL_Quit();
+    if (gaveUpOut) *gaveUpOut = true;
+    return 1;
+  }
   std::printf("scene 2: setup done (%d scene indices)\n", gObjIndexCount);
   std::fflush(stdout);
 

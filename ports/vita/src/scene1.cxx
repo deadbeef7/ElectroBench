@@ -216,6 +216,22 @@ static Program LinkProgram(const char *vsPath, const char *fsPath) {
   }
   GLuint v = CompileShader(GL_VERTEX_SHADER, vs, vsPath);
   GLuint f = CompileShader(GL_FRAGMENT_SHADER, fs, fsPath);
+  // vitaGL's glLinkProgram walks the compiled GXP program's parameter list
+  // without checking that compilation produced one. When SceShaccCg rejects a
+  // shader the GXP pointer is NULL and that walk data-aborts inside sceGxm, so
+  // check the compile result here and let the caller take its fallback.
+  GLint vertexOk = GL_FALSE, fragmentOk = GL_FALSE;
+  glGetShaderiv(v, GL_COMPILE_STATUS, &vertexOk);
+  glGetShaderiv(f, GL_COMPILE_STATUS, &fragmentOk);
+  if (!vertexOk || !fragmentOk) {
+    SCENE1_LOG("scene1: not linking %s + %s: the %s shader did not compile",
+               vsPath, fsPath, !vertexOk ? "vertex" : "fragment");
+    glDeleteShader(v);
+    glDeleteShader(f);
+    std::free(vs);
+    std::free(fs);
+    return p;
+  }
   p.handle = glCreateProgram();
   glAttachShader(p.handle, v);
   glAttachShader(p.handle, f);
@@ -790,10 +806,59 @@ static void RenderText(float x, float y, const char *text, float scale = 2.0f) {
 static postproc::Pipeline gPost;
 static postproc::Settings gPostSettings;
 
-static void Setup() {
+// Where the scene stopped, with the GPU pools' headroom, so a spinlog from a
+// black screen says which call killed it instead of ending at vglInitExtended.
+#ifdef ELECTROBENCH_VITA
+static void LogStep(const char *step) {
+  SCENE1_LOG("scene1: %s [vitaGL free ram %u KB, vram %u KB]", step,
+             (unsigned)(vglMemFree(VGL_MEM_RAM) >> 10),
+             (unsigned)(vglMemFree(VGL_MEM_VRAM) >> 10));
+}
+#else
+static void LogStep(const char *) {}
+#endif
+
+static bool Setup() {
+  // Compile before any geometry exists: SceShaccCg compiles from the process
+  // heap, so staging vectors or uploads must not be competing with it.
+  LogStep("setup start");
+  gSeaProg = LinkProgram(resolveAssetPath("shaders/ps14/sea_vert.glsl").c_str(), resolveAssetPath("shaders/ps14/sea_frag.glsl").c_str());
+  LogStep("sea program");
+  gSkyProg = LinkProgram(resolveAssetPath("shaders/ps14/sky_vert.glsl").c_str(), resolveAssetPath("shaders/ps14/sky_frag.glsl").c_str());
+  LogStep("sky program");
+  gHudProg = LinkProgram(resolveAssetPath("shaders/ps14/hud_vert.glsl").c_str(), resolveAssetPath("shaders/ps14/hud_frag.glsl").c_str());
+  LogStep("hud program");
+#ifdef ELECTROBENCH_VITA
+  if (!ProgramIsLinked(gSkyProg)) {
+    SCENE1_LOG("scene1: sky program rejected - using fallback");
+    gSkyProg = LinkProgram(resolveAssetPath("shaders/ps14/sky_vert.glsl").c_str(),
+                           resolveAssetPath("shaders/ps14/fallback_sky_frag.glsl").c_str());
+    LogStep("fallback sky program");
+  }
+  if (!ProgramIsLinked(gSeaProg)) {
+    SCENE1_LOG("scene1: sea program rejected - using fallback");
+    gSeaProg = LinkProgram(resolveAssetPath("shaders/ps14/sea_vert.glsl").c_str(),
+                           resolveAssetPath("shaders/ps14/fallback_sea_frag.glsl").c_str());
+    LogStep("fallback sea program");
+  }
+  if (!ProgramIsLinked(gSeaProg) || !ProgramIsLinked(gSkyProg) || !ProgramIsLinked(gHudProg)) {
+    SCENE1_LOG("scene1: no usable program set (sky=%d sea=%d hud=%d) - skipping the scene",
+               (int)ProgramIsLinked(gSkyProg), (int)ProgramIsLinked(gSeaProg),
+               (int)ProgramIsLinked(gHudProg));
+    return false;
+  }
+  SCENE1_LOG("scene1: setup %dx%d, %d cores for the worker threads, gl error 0x%04x, sky=%d sea=%d hud=%d",
+             gWindowWidth, gWindowHeight, jobs::CoreCount(), (unsigned)glGetError(),
+             (int)ProgramIsLinked(gSkyProg), (int)ProgramIsLinked(gSeaProg),
+             (int)ProgramIsLinked(gHudProg));
+#endif
+
   BuildSeaMesh();
+  LogStep("sea mesh");
   BuildDomeMesh();
+  LogStep("sky dome");
   BuildFontAtlas();
+  LogStep("font atlas");
 
   glGenVertexArrays(1, &gEmptyVao);
   glGenVertexArrays(1, &gHudVao);
@@ -816,30 +881,15 @@ static void Setup() {
     }
   });
   CreateEnvResources();
-
-  gSeaProg = LinkProgram(resolveAssetPath("shaders/ps14/sea_vert.glsl").c_str(), resolveAssetPath("shaders/ps14/sea_frag.glsl").c_str());
-  gSkyProg = LinkProgram(resolveAssetPath("shaders/ps14/sky_vert.glsl").c_str(), resolveAssetPath("shaders/ps14/sky_frag.glsl").c_str());
-  gHudProg = LinkProgram(resolveAssetPath("shaders/ps14/hud_vert.glsl").c_str(), resolveAssetPath("shaders/ps14/hud_frag.glsl").c_str());
-#ifdef ELECTROBENCH_VITA
-  if (!ProgramIsLinked(gSkyProg)) {
-    SCENE1_LOG("scene1: sky program rejected - using fallback");
-    gSkyProg = LinkProgram(resolveAssetPath("shaders/ps14/sky_vert.glsl").c_str(),
-                           resolveAssetPath("shaders/ps14/fallback_sky_frag.glsl").c_str());
-  }
-  if (!ProgramIsLinked(gSeaProg)) {
-    SCENE1_LOG("scene1: sea program rejected - using fallback");
-    gSeaProg = LinkProgram(resolveAssetPath("shaders/ps14/sea_vert.glsl").c_str(),
-                           resolveAssetPath("shaders/ps14/fallback_sea_frag.glsl").c_str());
-  }
-  SCENE1_LOG("scene1: setup %dx%d, %d cores for the worker threads, gl error 0x%04x, sky=%d sea=%d hud=%d",
-             gWindowWidth, gWindowHeight, jobs::CoreCount(), (unsigned)glGetError(),
-             (int)ProgramIsLinked(gSkyProg), (int)ProgramIsLinked(gSeaProg),
-             (int)ProgramIsLinked(gHudProg));
-#endif
+  LogStep("env resources");
   jobs::WaitAll();
   gRippleTex = UploadRippleTexture(ripplePx);
   gNoiseTex = UploadNoiseTexture(noisePx);
   gFoamTex = UploadFoamTexture(foamPx);
+  LogStep("textures uploaded");
+  std::vector<unsigned char>().swap(ripplePx);
+  std::vector<unsigned char>().swap(noisePx);
+  std::vector<unsigned char>().swap(foamPx);
 
   glEnable(GL_DEPTH_TEST);
   glDepthFunc(GL_LEQUAL);
@@ -860,6 +910,8 @@ static void Setup() {
   } else {
     SCENE1_LOG("scene1: HDR target unavailable - in-shader response curve");
   }
+  LogStep("setup done");
+  return true;
 }
 
 // -------------------------------------------------------------- render passes
@@ -1229,7 +1281,14 @@ int RunOceanScene(bool *gaveUpOut) {
 
   std::printf("Renderer: %s | %s\n", glGetString(GL_RENDERER), glGetString(GL_VERSION));
 
-  Setup();
+  if (!Setup()) {
+    SCENE1_LOG("scene1: setup incomplete - scene skipped");
+    SDL_GL_DeleteContext(gContext);
+    SDL_DestroyWindow(gWindow);
+    SDL_Quit();
+    if (gaveUpOut) *gaveUpOut = true;
+    return 1;
+  }
 
   gStartTime = NowSeconds();
   gFpsTimer = gStartTime;

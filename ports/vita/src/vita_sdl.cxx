@@ -170,6 +170,18 @@ SDL_GLContext SDL_GL_CreateContext(SDL_Window *window) {
     sceKernelGetFreeMemorySize(&mem);
     PortTrace("vgl init attempt: msaa=%d free user=%u cdram=%u phycont=%u",
               (int)msaa, mem.size_user, mem.size_cdram, mem.size_phycont);
+    // Every shader vitaGL compiles goes through the runtime compiler, which
+    // needs libshacccg.suprx. When it is missing, compilation returns NULL and
+    // glLinkProgram data-aborts inside sceGxm, so report both up front.
+    auto fileExists = [](const char *path) {
+      const SceUID f = sceIoOpen(path, SCE_O_RDONLY, 0);
+      if (f < 0) return 0;
+      sceIoClose(f);
+      return 1;
+    };
+    PortTrace("libshacccg: ur0:data/external=%d ur0:/data=%d",
+              fileExists("ur0:data/external/libshacccg.suprx"),
+              fileExists("ur0:/data/libshacccg.suprx"));
     vglUseCachedMem(GL_TRUE);
     struct InitStep {
       const char *name;
@@ -202,8 +214,27 @@ SDL_GLContext SDL_GL_CreateContext(SDL_Window *window) {
       PortTrace("vgl init gave up (all ladder entries failed)");
       return nullptr;
     }
-    PortTrace("vgl init ok via %s", used);
+    PortTrace("vgl init ok via %s (ram %u/%u KB, vram %u/%u KB)", used,
+              (unsigned)(vglMemFree(VGL_MEM_RAM) >> 10),
+              (unsigned)(vglMemTotal(VGL_MEM_RAM) >> 10),
+              (unsigned)(vglMemFree(VGL_MEM_VRAM) >> 10),
+              (unsigned)(vglMemTotal(VGL_MEM_VRAM) >> 10));
     gGlReady = true;
+    // Probe the runtime compiler with a passthrough shader. If even this does
+    // not compile, the console is missing libshacccg.suprx (or it failed to
+    // load) and no scene shader can work, however simple it is.
+    const char *probeSrc =
+        "attribute vec3 aPos;\n"
+        "void main() { gl_Position = vec4(aPos, 1.0); }\n";
+    GLuint probe = glCreateShader(GL_VERTEX_SHADER);
+    glShaderSource(probe, 1, &probeSrc, nullptr);
+    glCompileShader(probe);
+    GLint probeOk = 0;
+    glGetShaderiv(probe, GL_COMPILE_STATUS, &probeOk);
+    char probeLog[256] = {0};
+    glGetShaderInfoLog(probe, sizeof(probeLog), nullptr, probeLog);
+    PortTrace("shader compiler probe: %d %s", (int)probeOk, probeLog);
+    glDeleteShader(probe);
   }
   return (SDL_GLContext)(void *)&gWindow;
 }
