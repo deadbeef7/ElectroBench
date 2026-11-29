@@ -14,10 +14,12 @@
 // ES 1.00 rewrites, and only these:
 //   * in -> varying, out fragColor -> gl_FragColor, textures spelled
 //     texture2D/textureCube, #version 100 + precision;
-//   * textureLod() does not exist in ES 1.00 fragment stages. Roughness and
-//     haze LODs are carried as the ES 1.00 cube-sample bias overload on the
-//     Android/host path, and as an analytic sky of the same palette on the Vita,
-//     whose cubemap has no mip chain (uEnvCube selects; the C++ uploads it).
+//   * textureLod() does not exist in ES 1.00 fragment stages, and the
+//     cube-sample bias overload (textureCube(s, d, lod)) is not something Cg's
+//     texCUBE can express, so SceShaccCg rejects the whole program when it sees
+//     it. The cubemap is sampled without a bias: on the Vita it has no mip
+//     chain at all (uEnvCube stays 0 and the analytic sky below is used), and
+//     on the other targets the haze LOD only softens the reflection slightly.
 //     The resulting reflection/haze is v0.6's, with the same LOD numbers.
 //   * the unused v0.6 cloud-array declarations are kept so the C++ upload
 //     contract is identical; a compiler is free to drop them.
@@ -73,7 +75,9 @@ vec3 analyticSky(vec3 d, float lod) {
 }
 
 vec3 skyAt(vec3 d, float lod) {
-    if (uEnvCube > 0.5) return textureCube(uSkyEnvTex, d, lod).rgb;
+    // Two arguments only: the bias form has no Cg equivalent, and a shader that
+    // uses it fails to compile for SceShaccCg even on a branch never taken.
+    if (uEnvCube > 0.5) return textureCube(uSkyEnvTex, d).rgb;
     return analyticSky(d, lod);
 }
 

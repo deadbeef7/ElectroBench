@@ -120,7 +120,11 @@ vec3 analyticDuskSky(vec3 d, float lod) {
 }
 
 vec3 skyAt(vec3 d, float lod) {
-    if (uEnvCube > 0.5) return textureCube(uSkyEnvTex, d, lod).rgb;
+    // Two arguments only: the ES 1.00 bias overload (textureCube(s, d, lod)) has
+    // no Cg equivalent, so SceShaccCg rejects the whole program over a call it
+    // would never execute. The Vita cube has no mips, and the analytic dusk sky
+    // carries the LOD on the paths that do sample it.
+    if (uEnvCube > 0.5) return textureCube(uSkyEnvTex, d).rgb;
     return analyticDuskSky(d, lod);
 }
 
