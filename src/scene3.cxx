@@ -1425,22 +1425,22 @@ static void BuildCrossStreet(const std::vector<PoleSpec> &lineA,
 
   {
     const Vec3 n{0.0f, 1.0f, 0.0f};
-    const Vec3 road{0.130f, 0.136f, 0.152f};
-    // The corridor's own deck already covers the junction square, so this one
-    // stops at its edges rather than lying four millimetres under it. Two decks
-    // that close together z-fight at junction range, and the square came out as
-    // rectangles of one asphalt and then the other.
-    for (int seg = 0; seg < 2; seg++) {
-      float a = seg ? kRoadHalf : z0;
-      float b = seg ? z1 : -kRoadHalf;
-      unsigned int s = (unsigned int)gVerts.size();
-      PushVert({-kRoadHalf, kRoadY, a}, n, road, kMatRoad);
-      PushVert({kRoadHalf, kRoadY, a}, n, road, kMatRoad);
-      PushVert({kRoadHalf, kRoadY, b}, n, road, kMatRoad);
-      PushVert({-kRoadHalf, kRoadY, b}, n, road, kMatRoad);
-      gIdx.push_back(s); gIdx.push_back(s + 1); gIdx.push_back(s + 2);
-      gIdx.push_back(s); gIdx.push_back(s + 2); gIdx.push_back(s + 3);
-    }
+    // Same colour as the corridor deck so the two overlapping surfaces at the
+    // junction read as one continuous road instead of a patchwork seam.
+    const Vec3 road{0.132f, 0.138f, 0.154f};
+    // One continuous deck across the whole side street. Splitting it at the
+    // junction square left a hairline crack between the two pieces and the
+    // corridor deck that read as a gap in the road; a single quad has no
+    // internal seam. The overlap with the corridor deck at the junction square
+    // z-fights, but both surfaces are now the same colour and height, so the
+    // result is identical either way and nothing is visible.
+    unsigned int s = (unsigned int)gVerts.size();
+    PushVert({-kRoadHalf, kRoadY, z0}, n, road, kMatRoad);
+    PushVert({kRoadHalf, kRoadY, z0}, n, road, kMatRoad);
+    PushVert({kRoadHalf, kRoadY, z1}, n, road, kMatRoad);
+    PushVert({-kRoadHalf, kRoadY, z1}, n, road, kMatRoad);
+    gIdx.push_back(s); gIdx.push_back(s + 1); gIdx.push_back(s + 2);
+    gIdx.push_back(s); gIdx.push_back(s + 2); gIdx.push_back(s + 3);
     // Kerbs run up to the mouth of the junction and stop, the way the
     // corridor's own kerbs now stop on either side of it.
     for (int e = 0; e < 2; e++) {
@@ -1895,11 +1895,13 @@ static void BuildSceneGeometry() {
     Vec3 road{0.132f, 0.138f, 0.154f};
     Vec3 edge{0.150f, 0.150f, 0.148f};
     Vec3 paint{0.880f, 0.884f, 0.860f};   // white thermoplastic, not bone
+    // Extend the deck 0.05 m into the verge on each side so it buries the
+    // hairline crack that adjacent meshes leave at their shared edge.
     unsigned int s = (unsigned int)gVerts.size();
-    PushVert({kRoadX - kRoadHalf, kRoadY, z0}, n, road, kMatRoad);
-    PushVert({kRoadX + kRoadHalf, kRoadY, z0}, n, road, kMatRoad);
-    PushVert({kRoadX + kRoadHalf, kRoadY, z1}, n, road, kMatRoad);
-    PushVert({kRoadX - kRoadHalf, kRoadY, z1}, n, road, kMatRoad);
+    PushVert({kRoadX - kRoadHalf - 0.05f, kRoadY, z0}, n, road, kMatRoad);
+    PushVert({kRoadX + kRoadHalf + 0.05f, kRoadY, z0}, n, road, kMatRoad);
+    PushVert({kRoadX + kRoadHalf + 0.05f, kRoadY, z1}, n, road, kMatRoad);
+    PushVert({kRoadX - kRoadHalf - 0.05f, kRoadY, z1}, n, road, kMatRoad);
     gIdx.push_back(s); gIdx.push_back(s + 1); gIdx.push_back(s + 2);
     gIdx.push_back(s); gIdx.push_back(s + 2); gIdx.push_back(s + 3);
     for (int e = 0; e < 2; e++) {
