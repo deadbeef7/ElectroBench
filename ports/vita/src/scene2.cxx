@@ -2041,7 +2041,6 @@ static void WriteScreenshotPPM(const char *path) {
 // ------------------------------------------------------------------- setup
 static void Setup() {
   BuildSkyMesh();
-  jobs::Start(1, [](int) { BuildSceneGeometry(); });
   BuildFontAtlas();
 
   glGenVertexArrays(1, &gHudVao);
@@ -2054,15 +2053,29 @@ static void Setup() {
   glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), (void *)(2 * sizeof(float)));
   glBindVertexArray(0);
 
+  // Compile the three scene programs before the scene geometry is built. On
+  // the Vita SceShaccCg compiles from the general process heap, and building
+  // the corridor and crossing street on a worker thread while it ran grew the
+  // ten megabytes of vertex/index staging out from under it: the compiler
+  // failed, the null program was still registered, and the console data-aborted
+  // inside sceGxm. Do the shader compiles first, with the heap untouched.
   gSkyProg = LinkProgram(resolveAssetPath("shaders/pole/sky_vert.glsl").c_str(),
                          resolveAssetPath("shaders/pole/sky_frag.glsl").c_str());
   gObjProg = LinkProgram(resolveAssetPath("shaders/pole/object_vert.glsl").c_str(),
                          resolveAssetPath("shaders/pole/object_frag.glsl").c_str());
   gHudProg = LinkProgram(resolveAssetPath("shaders/ps14/hud_vert.glsl").c_str(),
                          resolveAssetPath("shaders/pole/hud_frag.glsl").c_str());
+  if (!gSkyProg.handle || !gObjProg.handle || !gHudProg.handle) {
+    SCENE2_LOG("scene2: a scene program failed to link (sky=%d obj=%d hud=%d)",
+               (int)gSkyProg.handle, (int)gObjProg.handle, (int)gHudProg.handle);
+  }
 
-  jobs::WaitAll();
+  BuildSceneGeometry();
   UploadSceneGeometry();
+  // Hand the staging vectors back to the heap before the post pipeline compiles
+  // its three programs and allocates its render targets.
+  std::vector<ObjVertex>().swap(gVerts);
+  std::vector<unsigned int>().swap(gIdx);
 
   glEnable(GL_DEPTH_TEST);
   glDepthFunc(GL_LEQUAL);
