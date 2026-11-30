@@ -1161,6 +1161,14 @@ static void UpdateCamera(float t) {
 }
 
 static void RenderShadowMap() {
+  // post.hxx leaves the scissor test enabled with the window's rectangle. That
+  // rectangle belongs to the window, not to this 2048-square target: it clipped
+  // every gun and the depth clear to the bottom-left corner of the map, so the
+  // rest of the map kept the depths of the first frame and the MP5 shadows
+  // stayed where the carousel started instead of turning with the guns.
+  const GLboolean scissor = glIsEnabled(GL_SCISSOR_TEST);
+  if (scissor) glDisable(GL_SCISSOR_TEST);
+
   glBindFramebuffer(GL_FRAMEBUFFER, gShadowFbo);
   glViewport(0, 0, kShadowSize, kShadowSize);
   glClear(GL_DEPTH_BUFFER_BIT);
@@ -1179,9 +1187,15 @@ static void RenderShadowMap() {
   glDisable(GL_POLYGON_OFFSET_FILL);
   glCullFace(GL_BACK);
   glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  if (scissor) glEnable(GL_SCISSOR_TEST);
 }
 
 static void RenderReflection() {
+  // Same story as the shadow map: this target is not the window's size, so the
+  // window's scissor rectangle must not clip the mirrored frame (and its clear).
+  const GLboolean scissor = glIsEnabled(GL_SCISSOR_TEST);
+  if (scissor) glDisable(GL_SCISSOR_TEST);
+
   Mat4 mirror;
   Mat4Identity(mirror);
   mirror[5] = -1.0f; // reflect about y = 0
@@ -1221,6 +1235,7 @@ static void RenderReflection() {
   glEnable(GL_CULL_FACE);
   glFrontFace(GL_CCW);
   glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  if (scissor) glEnable(GL_SCISSOR_TEST);
 }
 
 static void RenderScene() {
