@@ -21,9 +21,9 @@
 //     a bias-carrying cubemap sample where a cube exists (Android/host) and an
 //     analytic dusk sky of the same palette where it does not (Vita). uEnvCube
 //     selects; the C++ uploads it.
-//   * the shadow-map uniforms are kept so the PC pipeline can be wired in
-//     later; with uShadowEnabled = 0 (what the port uploads today) the sun is
-//     unshadowed and the port's own ground-shadow strips still draw.
+//   * the shadow map is a plain RGBA8 target with depth packed into two
+//     channels instead of a sampled depth attachment, which vitaGL cannot
+//     provide. Scene 2 renders it once and samples it for every frame.
 #version 100
 precision highp float;
 
@@ -125,8 +125,15 @@ vec3 skyAt(vec3 d, float lod) {
 }
 
 // ------------------------------------------------------------------ shadowing
-// Sun map for everything but the poles: one depth map over the whole corridor,
-// built from a fixed world box so it cannot slide with the camera.
+// Sun map for the whole corridor: one map built from a fixed world box and a
+// fixed sun, so it cannot slide with the camera and never has to be rebuilt.
+// The port stores it as RGBA8 with the depth packed into red and green (see
+// shadow_frag.glsl); the desktop scene's depth-texture path is not available on
+// vitaGL, and 16 bits is a few millimetres across this corridor.
+float unpackShadowDepth(vec4 p) {
+    return p.r + p.g / 255.0;
+}
+
 float shadowFactor(vec3 P, vec3 N, float NoL) {
     if (uShadowEnabled < 0.5) return 1.0;
     vec4 lp = uLightVP * vec4(P + N * uShadowNoffset, 1.0);
@@ -138,7 +145,8 @@ float shadowFactor(vec3 P, vec3 N, float NoL) {
     float tanT = sqrt(max(1.0 - cosT * cosT, 0.0)) / max(cosT, 0.08);
     float bias = uShadowBias * (1.0 + clamp(tanT, 0.0, 12.0));
 
-    // A 12-tap Vogel disk about three texels across, rotated per pixel.
+    // A 12-tap Vogel disk about two texels across, rotated per pixel. The port's
+    // map is coarser than the desktop's, so a wider disk would read as a blur.
     float angle = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453)
                   * 6.2831853;
     mat2 rot = mat2(cos(angle), sin(angle), -sin(angle), cos(angle));
@@ -146,10 +154,11 @@ float shadowFactor(vec3 P, vec3 N, float NoL) {
     float sum = 0.0;
     for (int i = 0; i < kTaps; i++) {
         float fi = float(i) + 0.5;
-        float radius = sqrt(fi / float(kTaps)) * 3.0;
+        float radius = sqrt(fi / float(kTaps)) * 2.0;
         float theta = fi * 2.39996323; // golden angle, evenly spread
         vec2 o = rot * vec2(cos(theta), sin(theta)) * radius;
-        sum += step(sc.z - bias, texture2D(uShadowMap, sc.xy + o * uShadowTexel).r);
+        sum += step(sc.z - bias,
+                    unpackShadowDepth(texture2D(uShadowMap, sc.xy + o * uShadowTexel)));
     }
     return sum / float(kTaps);
 }

@@ -83,6 +83,17 @@ static void Mat4Perspective(Mat4 &m, float fovYDeg, float aspect, float zNear, f
   m[11] = -1.0f;
   m[14] = (2.0f * zFar * zNear) / (zNear - zFar);
 }
+static void Mat4Ortho(Mat4 &m, float l, float r, float b, float t, float n, float f) {
+  m.fill(0.0f);
+  m[0] = 2.0f / (r - l);
+  m[5] = 2.0f / (t - b);
+  m[10] = -2.0f / (f - n);
+  m[12] = -(r + l) / (r - l);
+  m[13] = -(t + b) / (t - b);
+  m[14] = -(f + n) / (f - n);
+  m[15] = 1.0f;
+}
+
 static void Mat4LookAt(Mat4 &m, const Vec3 &eye, const Vec3 &center, const Vec3 &up) {
   Vec3 f = Vec3Norm(Vec3Sub(center, eye));
   Vec3 s = Vec3Norm(Vec3Cross(f, up));
@@ -197,6 +208,16 @@ static Vec3 SunDirNow(double t) {
   return Vec3Norm(s);
 }
 
+// Scene 2's sun is frozen at the instant the shadow map is built: the map is
+// static and built once, so the direction it was built with is the only one
+// that keeps the lit side and the shadow side of everything in agreement. The
+// drift SunDirNow() supplies (about a fifth of a degree a second) would have
+// walked the specular off the shadows inside a minute.
+static const Vec3 &SunDirFixed() {
+  static const Vec3 dir = SunDirNow(0.0);
+  return dir;
+}
+
 // ---------------------------------------------------------------- scene state
 static Program gSkyProg, gObjProg, gHudProg;
 static GLuint gFontTex = 0;
@@ -204,6 +225,11 @@ static GLuint gSkyVao = 0, gSkyVbo = 0, gSkyIbo = 0;
 static int gSkyIndexCount = 0;
 static GLuint gObjVao = 0, gObjVbo = 0, gObjIbo = 0;
 static int gObjIndexCount = 0;
+
+// Static sun shadow map (built once, see the section after UploadSceneGeometry).
+static GLuint gSunShadowVao = 0, gSunShadowIbo = 0;
+static std::vector<unsigned int> gSunCasterIdx;
+static int gSunShadowIndexCount = 0;
 
 static SDL_Window *gWindow = nullptr;
 static SDL_GLContext gContext = nullptr;
@@ -1633,6 +1659,203 @@ static void UploadSceneGeometry() {
   glVertexAttribPointer(4, 1, GL_FLOAT, GL_FALSE, sizeof(ObjVertex), (void *)(10 * sizeof(float)));
   glBindVertexArray(0);
   gObjIndexCount = (int)gIdx.size();
+
+  // Casters only: the ground, the road and the paint are flat plates, and at
+  // this sun elevation a plate is almost edge-on to the light, so the depth it
+  // stores along a ray is metres from where the surface really is and every
+  // receiver behind it turns black in one large blob.
+  gSunCasterIdx.clear();
+  gSunCasterIdx.reserve(gIdx.size());
+  for (size_t i = 0; i + 2 < gIdx.size(); i += 3) {
+    bool flatReceiver = true;
+    for (int k = 0; k < 3; k++) {
+      const ObjVertex &v = gVerts[gIdx[i + (size_t)k]];
+      if (std::fabs(v.y) > 0.06f || std::fabs(v.ny) < 0.9f) {
+        flatReceiver = false;
+        break;
+      }
+    }
+    if (flatReceiver) continue;
+    gSunCasterIdx.push_back(gIdx[i]);
+    gSunCasterIdx.push_back(gIdx[i + 1]);
+    gSunCasterIdx.push_back(gIdx[i + 2]);
+  }
+  gSunShadowIndexCount = (int)gSunCasterIdx.size();
+
+  glGenVertexArrays(1, &gSunShadowVao);
+  glGenBuffers(1, &gSunShadowIbo);
+  glBindVertexArray(gSunShadowVao);
+  glBindBuffer(GL_ARRAY_BUFFER, gObjVbo);
+  glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, gSunShadowIbo);
+  glBufferData(GL_ELEMENT_ARRAY_BUFFER, gSunCasterIdx.size() * sizeof(unsigned int),
+               gSunCasterIdx.data(), GL_STATIC_DRAW);
+  glEnableVertexAttribArray(0);
+  glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(ObjVertex), (void *)0);
+  glBindVertexArray(0);
+}
+
+// ------------------------------------------------------ static sun shadow map
+// One map over the corridor, fitted to these world bounds and the sun, built
+// once from the static batch. The eye is deliberately not an input: a map that
+// is re-fitted to the camera every frame is what makes shadow edges creep along
+// the ground as the dolly moves. The sun is frozen for the same reason (see
+// SunDirFixed), so the stored depth and the lighting can never disagree.
+//
+// The bounds cover the stretch of corridor the camera actually travels and the
+// houses either side of it; the scene's backdrop runs out to 900 m, which would
+// push a single map to half a metre per texel.
+static const Vec3 kSunShadowMin{-45.0f, 0.0f, -10.0f};
+static const Vec3 kSunShadowMax{45.0f, 26.0f, 200.0f};
+#ifdef ELECTROBENCH_VITA
+// The Vita's GL textures and the map's depth surface both live in its 112 MB of
+// CDRAM, next to the HDR targets and the scene batch.
+static const int kSunShadowMaxSize = 1024;
+#else
+static const int kSunShadowMaxSize = 2048;
+#endif
+
+static GLuint gSunShadowFbo = 0, gSunShadowTex = 0, gSunShadowDepthRb = 0;
+static Program gSunShadowProg;
+static int gSunShadowSize = 0;
+static bool gSunShadowReady = false, gSunShadowBuilt = false;
+static Mat4 gSunLightVP;
+static float gSunShadowTexelWorld = 0.0f, gSunShadowBias = 0.0f, gSunShadowPush = 0.0f;
+
+// Bounding box of the corridor's world corners in light space. z is flipped to
+// a positive depth because a look-at view looks down its own -z.
+static void SunLightBox(const Mat4 &lightView, float box[6]) {
+  float l = 1e30f, r = -1e30f, b = 1e30f, t = -1e30f, n = 1e30f, f = -1e30f;
+  for (int i = 0; i < 8; i++) {
+    const Vec3 c{(i & 1) ? kSunShadowMax.x : kSunShadowMin.x,
+                 (i & 2) ? kSunShadowMax.y : kSunShadowMin.y,
+                 (i & 4) ? kSunShadowMax.z : kSunShadowMin.z};
+    const float x = lightView[0] * c.x + lightView[4] * c.y + lightView[8] * c.z + lightView[12];
+    const float y = lightView[1] * c.x + lightView[5] * c.y + lightView[9] * c.z + lightView[13];
+    const float z = lightView[2] * c.x + lightView[6] * c.y + lightView[10] * c.z + lightView[14];
+    l = std::min(l, x); r = std::max(r, x);
+    b = std::min(b, y); t = std::max(t, y);
+    n = std::min(n, -z); f = std::max(f, -z);
+  }
+  box[0] = l; box[1] = r; box[2] = b; box[3] = t; box[4] = n; box[5] = f;
+}
+
+static Mat4 SunShadowLightView(const Vec3 &sunDir) {
+  const Vec3 center = Vec3Scale(Vec3Add(kSunShadowMin, kSunShadowMax), 0.5f);
+  const float radius = 0.5f * Vec3Len(Vec3Sub(kSunShadowMax, kSunShadowMin)) + 2.0f;
+  Mat4 view;
+  Mat4LookAt(view, Vec3Add(center, Vec3Scale(Vec3Norm(sunDir), radius)), center,
+             {0.0f, 1.0f, 0.0f});
+  return view;
+}
+
+static void UpdateSunLightMatrix(const Vec3 &sunDir) {
+  const Mat4 lightView = SunShadowLightView(sunDir);
+  float box[6];
+  SunLightBox(lightView, box);
+  // Whole-texel alignment in light space. The bounds and the sun are the only
+  // inputs, so this grid is fixed in the world and never accumulates.
+  const float side = std::max(box[1] - box[0], box[3] - box[2]);
+  gSunShadowTexelWorld = side / (float)gSunShadowSize;
+  const float texel = gSunShadowTexelWorld;
+  const float l = std::floor(box[0] / texel) * texel;
+  const float b = std::floor(box[2] / texel) * texel;
+  const float r = l + (float)gSunShadowSize * texel;
+  const float t = b + (float)gSunShadowSize * texel;
+  const float zn = box[4] - 2.0f, zf = box[5] + 2.0f;
+  Mat4 lightProj;
+  Mat4Ortho(lightProj, l, r, b, t, zn, zf);
+  Mat4Multiply(gSunLightVP, lightProj, lightView);
+  // One texel of depth, in the [0,1] units the shader compares against, and a
+  // caster push of about a texel and a half away from the sun (NDC is linear in
+  // this orthographic frustum).
+  const float range = std::max(zf - zn, 1.0f);
+  gSunShadowBias = texel / range;
+  gSunShadowPush = 2.0f * (1.5f * texel + 0.05f) / range;
+}
+
+static void CreateSunShadowResources() {
+  gSunShadowProg = LinkProgram(resolveAssetPath("shaders/pole/shadow_vert.glsl").c_str(),
+                               resolveAssetPath("shaders/pole/shadow_frag.glsl").c_str());
+  if (!gSunShadowProg.handle) {
+    SCENE2_LOG("scene2: shadow program did not link - the poles keep their painted "
+               "ground strips");
+    return;
+  }
+
+  float box[6];
+  SunLightBox(SunShadowLightView(SunDirFixed()), box);
+  const float side = std::max(box[1] - box[0], box[3] - box[2]);
+  GLint maxTex = 1024;
+  glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxTex);
+  int size = 512;
+  while (size < kSunShadowMaxSize && size * 2 <= maxTex &&
+         (float)size < side / 0.06f)
+    size *= 2;
+  gSunShadowSize = size;
+
+  glGenTextures(1, &gSunShadowTex);
+  glBindTexture(GL_TEXTURE_2D, gSunShadowTex);
+  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, gSunShadowSize, gSunShadowSize, 0,
+               GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
+  glGenRenderbuffers(1, &gSunShadowDepthRb);
+  glBindRenderbuffer(GL_RENDERBUFFER, gSunShadowDepthRb);
+  glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, gSunShadowSize,
+                        gSunShadowSize);
+
+  glGenFramebuffers(1, &gSunShadowFbo);
+  glBindFramebuffer(GL_FRAMEBUFFER, gSunShadowFbo);
+  glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+                         gSunShadowTex, 0);
+  glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER,
+                            gSunShadowDepthRb);
+  gSunShadowReady = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+  glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  if (!gSunShadowReady)
+    SCENE2_LOG("scene2: shadow target is incomplete - the poles keep their painted "
+               "ground strips");
+}
+
+static void BuildSunShadowMap() {
+  if (!gSunShadowReady || !gSunShadowProg.handle || gSunShadowBuilt) return;
+  gSunShadowBuilt = true;
+  UpdateSunLightMatrix(SunDirFixed());
+
+  glBindFramebuffer(GL_FRAMEBUFFER, gSunShadowFbo);
+  glViewport(0, 0, gSunShadowSize, gSunShadowSize);
+  glDisable(GL_BLEND);
+  // Two-sided casting: wires and signs are single-sided, and culling either
+  // face would punch holes that read as detached shadows.
+  glDisable(GL_CULL_FACE);
+  glEnable(GL_DEPTH_TEST);
+  glDepthMask(GL_TRUE);
+  glDepthFunc(GL_LEQUAL);
+  // Far = the packed depth of 1.0: red and green both saturate, so a texel no
+  // caster covered reads as "nothing in the way".
+  glClearColor(1.0f, 1.0f, 0.0f, 1.0f);
+  glClearDepthf(1.0f);
+  glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+  glUseProgram(gSunShadowProg.handle);
+  glUniformMatrix4fv(gSunShadowProg.loc("uLightVP"), 1, GL_FALSE, gSunLightVP.data());
+  glUniform1f(gSunShadowProg.loc("uDepthPush"), gSunShadowPush);
+  glBindVertexArray(gSunShadowVao);
+  glDrawElements(GL_TRIANGLES, gSunShadowIndexCount, GL_UNSIGNED_INT, nullptr);
+  glBindVertexArray(0);
+
+  glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  glViewport(0, 0, gWindowWidth, gWindowHeight);
+  glClearColor(0.60f, 0.30f, 0.10f, 1.0f);
+  glEnable(GL_CULL_FACE);
+  glCullFace(GL_BACK);
+  glDepthFunc(GL_LEQUAL);
+  SCENE2_LOG("scene2: sun shadow map %dx%d, %.1f cm per texel, %d caster triangles",
+             gSunShadowSize, gSunShadowSize, gSunShadowTexelWorld * 100.0f,
+             gSunShadowIndexCount / 3);
 }
 
 // ------------------------------------------------------------------- sky mesh
@@ -1791,7 +2014,7 @@ static void DrawSky(const Mat4 &view, const Vec3 &eye, double timeSec) {
   m[12] = eye.x; m[13] = eye.y; m[14] = eye.z;
   glUniformMatrix4fv(gSkyProg.loc("uModel"), 1, GL_FALSE, m.data());
   glUniform3f(gSkyProg.loc("uEyePos"), eye.x, eye.y, eye.z);
-  Vec3 sd = SunDirNow(timeSec);
+  Vec3 sd = SunDirFixed();
   glUniform3f(gSkyProg.loc("uSunDir"), sd.x, sd.y, sd.z);
   glUniform1f(gSkyProg.loc("uTime"), (float)timeSec);
   glUniform1f(gSkyProg.loc("uHdrOut"), gPost.ready ? 1.0f : 0.0f);
@@ -1806,6 +2029,10 @@ static GLuint gShadowVao = 0, gShadowVbo = 0, gShadowIbo = 0;
 static void DrawGroundShadows(const Mat4 &view, const Vec3 &eye, double t,
                               const std::vector<PoleSpec> &lineA,
                               const std::vector<PoleSpec> &lineB) {
+  // The painted strips are the port's stand-in for a sun map. With the real one
+  // drawing, they would double every pole's shadow, so they only appear when
+  // the map could not be built.
+  if (gSunShadowReady) return;
   if (!gShadowVao) {
     glGenVertexArrays(1, &gShadowVao);
     glGenBuffers(1, &gShadowVbo);
@@ -1906,30 +2133,35 @@ static void DrawGrid(const Mat4 &view, const Vec3 &eye, double timeSec) {
   glUniformMatrix4fv(gObjProg.loc("uViewProj"), 1, GL_FALSE, vp.data());
   glUniformMatrix4fv(gObjProg.loc("uModel"), 1, GL_FALSE, model.data());
   glUniform3f(gObjProg.loc("uEyePos"), eye.x, eye.y, eye.z);
-  Vec3 sd = SunDirNow(timeSec);
+  Vec3 sd = SunDirFixed();
   glUniform3f(gObjProg.loc("uSunDir"), sd.x, sd.y, sd.z);
   glUniform1f(gObjProg.loc("uTime"), (float)timeSec);
   glUniform1f(gObjProg.loc("uRoadX"), kRoadX);
   glUniform1f(gObjProg.loc("uHdrOut"), gPost.ready ? 1.0f : 0.0f);
-  // The v0.6 shader has an optional sun shadow map and a sky cubemap. This port
-  // has neither (it draws master's ground strips instead), so say so explicitly
-  // rather than relying on a uniform's initial value: an enabled shadow path
-  // with an unset light matrix poisons the whole frame to black.
+  // The map is the static one built at load: its light matrix and texel size
+  // never change, so these uniforms are the same every frame.
   glUniform1f(gObjProg.loc("uEnvCube"), 0.0f);
   glUniform1f(gObjProg.loc("uEnvMaxLod"), 0.0f);
-  glUniform1f(gObjProg.loc("uShadowEnabled"), 0.0f);
-  glUniform1f(gObjProg.loc("uShadowBias"), 0.0f);
-  glUniform1f(gObjProg.loc("uShadowNoffset"), 0.0f);
-  glUniform2f(gObjProg.loc("uShadowTexel"), 1.0f / 1024.0f, 1.0f / 1024.0f);
+  glUniform1f(gObjProg.loc("uShadowEnabled"), gSunShadowReady ? 1.0f : 0.0f);
+  glUniform1f(gObjProg.loc("uShadowBias"), gSunShadowBias);
+  glUniform1f(gObjProg.loc("uShadowNoffset"), 0.03f);
+  glUniformMatrix4fv(gObjProg.loc("uLightVP"), 1, GL_FALSE, gSunLightVP.data());
   // Two sampler types left on the default unit 0 is an INVALID_OPERATION at
   // draw time (the program has both a samplerCube and a sampler2D), which makes
   // the whole object pass silently draw nothing. Give each its own unit; the
-  // analytic/disabled paths never sample them.
-  glUniform1i(gObjProg.loc("uSkyEnvTex"), 1);
+  // analytic path never samples the cube and a failed map leaves the shadow
+  // path disabled.
+  glActiveTexture(GL_TEXTURE2);
+  glBindTexture(GL_TEXTURE_2D, gSunShadowTex);
   glUniform1i(gObjProg.loc("uShadowMap"), 2);
-  Mat4 lightVP;
-  Mat4Identity(lightVP);
-  glUniformMatrix4fv(gObjProg.loc("uLightVP"), 1, GL_FALSE, lightVP.data());
+  glActiveTexture(GL_TEXTURE1);
+  glUniform1i(gObjProg.loc("uSkyEnvTex"), 1);
+  glActiveTexture(GL_TEXTURE0);
+  if (gSunShadowReady)
+    glUniform2f(gObjProg.loc("uShadowTexel"), 1.0f / (float)gSunShadowSize,
+                1.0f / (float)gSunShadowSize);
+  else
+    glUniform2f(gObjProg.loc("uShadowTexel"), 1.0f / 1024.0f, 1.0f / 1024.0f);
   glDrawElements(GL_TRIANGLES, gObjIndexCount, GL_UNSIGNED_INT, nullptr);
   glBindVertexArray(0);
   glEnable(GL_CULL_FACE);
@@ -2191,6 +2423,12 @@ static bool Setup() {
   std::vector<ObjVertex>().swap(gVerts);
   std::vector<unsigned int>().swap(gIdx);
   LogStep("staging freed");
+
+  // One map over the whole corridor, rendered now and never again: nothing it
+  // depends on - the batch, the sun, the bounds - can change after this point.
+  CreateSunShadowResources();
+  BuildSunShadowMap();
+  LogStep("sun shadow map");
 
   glEnable(GL_DEPTH_TEST);
   glDepthFunc(GL_LEQUAL);
