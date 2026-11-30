@@ -215,7 +215,7 @@ static void RenderResults(bool savedFlash) {
        gFusedOgScore > 0.0, 1.00f, 0.62f, 0.28f},
       {"Scene 2  Ocean", gFusedTideScore, gFusedTideFps,
        gFusedTideRan, 0.36f, 0.76f, 1.00f},
-      {"Scene 3  Power Lines", gFusedPoleScore, gFusedPoleFps,
+      {"Scene 3  Lain", gFusedPoleScore, gFusedPoleFps,
        gFusedPoleRan, 0.95f, 0.78f, 0.46f},
   };
 
@@ -453,7 +453,7 @@ int main(int argc, char **argv) {
     PoleSceneSetShotTime(gShotTime);
   }
 
-  std::printf("ElectroBench version 0.6 build R2 (Release) (2026-11-18)\n");
+  std::printf("ElectroBench version 0.7 build aghhh IDK HOW MUCH BUILDS (Release) (2026-11-30)\n");
   {
     static const char *kKey[] = {
         "shaders/range/uzi_frag.glsl", "shaders/ps14/sea_frag.glsl",
@@ -495,7 +495,7 @@ int main(int argc, char **argv) {
     int rc = RunPoleScene(&gaveUp);
     if (rc == 1) {
       std::fprintf(stderr, "ElectroBench: no OpenGL 3.3 core context on this device - "
-                           "the power-lines (scene 3) scene cannot run here\n");
+                           "the lain (scene 3) scene cannot run here\n");
       return EXIT_FAILURE;
     }
     return 0;
@@ -539,7 +539,7 @@ int main(int argc, char **argv) {
   if (rc == 0) gFusedTideRan = true;
 
   bool gaveUpPole = false;
-  std::printf("Scene 3/3 : Power lines (GL 3.3)\n");
+  std::printf("Scene 3/3 : Lain (GL 3.3)\n");
   std::fflush(stdout);
   int rcPole = RunPoleScene(&gaveUpPole);
   if (rcPole == 2) return 0;
