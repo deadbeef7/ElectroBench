@@ -25,8 +25,12 @@ extern bool gWindowedMode;
 #include "font_atlas.hxx"
 #include "jobs.hxx" // startup CPU work on the spare cores 
 #include "post.hxx" // shared HDR camera 
+#include "frame_stats.hxx" // frame-time percentiles and the GPU timer
 
-#ifdef ELECTROBENCH_VITA
+#if defined(__ANDROID__)
+void PortLog(const char *fmt, ...);  // android/jni/android_sdl.cxx
+#define SCENE2_LOG(...) PortLog(__VA_ARGS__)
+#elif defined(ELECTROBENCH_VITA)
 void VitaLog(const char *fmt, ...);
 #define SCENE2_LOG(...) VitaLog(__VA_ARGS__)
 #else
@@ -207,6 +211,8 @@ static int gWindowWidth = WIDTH, gWindowHeight = HEIGHT;
 
 static int gFrame = 0, gFps = 0, gFrameAccum = 0;
 static double gFpsTimer = 0.0;
+static framestats::Stats gStats;
+static framestats::GpuTimer gGpu;
 static double gStartTime = 0.0;
 static double gSimTime = 0.0;      // SIM seconds: screenshot times are sim-based
 static bool gQuit = false;
@@ -1919,6 +1925,7 @@ static void RenderScene() {
   double dt = now - lastFrame;
   lastFrame = now;
   if (dt > 0.1) dt = 0.1; // clamp hitches
+  gStats.Add(dt);
   gSimTime += dt;
 
   float t = (float)gSimTime;
@@ -1936,6 +1943,8 @@ static void RenderScene() {
   }
   float aspect = (float)gWindowWidth / (float)gWindowHeight;
   Mat4Perspective(gProj, 52.0f, aspect, 0.1f, 900.0f);
+  gGpu.Init();
+  gGpu.Begin();
   const bool hdr = postproc::Begin(gPost, gWindowWidth, gWindowHeight);
   glViewport(0, 0, gWindowWidth, gWindowHeight);
   glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
@@ -1945,6 +1954,8 @@ static void RenderScene() {
   DrawSky(view, eye, gSimTime);
   if (hdr) postproc::End(gPost, gPostSettings, t);
   RenderHUD();
+  gGpu.End();
+  gGpu.Collect();
 
   if (gScreenshotPath && gNextShot < gShotTimes.size() &&
       gSimTime >= (double)gShotTimes[gNextShot]) {
@@ -1976,6 +1987,12 @@ static void RenderScene() {
     char title[256];
     std::snprintf(title, sizeof(title), "%s - FPS : %d", gName, gFps);
     SDL_SetWindowTitle(gWindow, title);
+    char stats[256];
+    gStats.Format(stats, sizeof(stats), "scene 2");
+    SCENE2_LOG("scene2: t=%.1f %s", gSimTime, stats);
+    if (gGpu.Samples() > 0)
+      SCENE2_LOG("scene2: gpu %.2f ms last, %.2f ms mean over %lld frames",
+                 gGpu.LastMs(), gGpu.AverageMs(), gGpu.Samples());
   }
   if (gShotTimes.empty() && (now - gStartTime) * 1000.0 >= 45000.0) {
     double elapsed = now - gStartTime;
@@ -1984,6 +2001,17 @@ static void RenderScene() {
     std::printf("Benchmark Results - Time : %.1fs, Average FPS : %.1f, Score : %.2f\n",
                 elapsed, fps, score);
     std::fflush(stdout);
+    gStats.Print("scene 2");
+    {
+      char stats[256];
+      gStats.Format(stats, sizeof stats, "scene 2");
+      SCENE2_LOG("%s", stats);
+      if (gGpu.Samples() > 0)
+        SCENE2_LOG("scene2: gpu %.2f ms mean over %lld frames",
+                   gGpu.AverageMs(), gGpu.Samples());
+      else
+        SCENE2_LOG("scene2: gpu timing unavailable on this driver");
+    }
     gFusedPoleScore = score;
     gResultsElapsed = elapsed;
     gResultsFps = fps;

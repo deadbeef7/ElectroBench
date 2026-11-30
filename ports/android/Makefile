@@ -90,6 +90,7 @@ PORT_HEADERS := $(ROOT)/android/jni/android_port.hxx \
                 $(ROOT)/android/include/SDL2/SDL_opengl.h \
                 $(ROOT)/vita/include/SDL2/SDL.h \
                 $(ROOT)/vita/src/font_atlas.hxx \
+                $(ROOT)/vita/src/frame_stats.hxx \
                 $(ROOT)/vita/src/jobs.hxx
 SOURCES := $(PORT_CPP) $(PORT_HEADERS)
 

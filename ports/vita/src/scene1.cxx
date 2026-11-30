@@ -28,6 +28,7 @@ extern bool gWindowedMode;
 #include "font_atlas.hxx" // shared HUD font data and atlas layout
 #include "jobs.hxx"      // startup CPU work on the spare cores (see Setup)
 #include "post.hxx"      // shared HDR camera (see its header for what it replaces)
+#include "frame_stats.hxx" // frame-time percentiles and the GPU timer
 
 
 #define NAME "ElectroBench - Scene 1"
@@ -515,6 +516,8 @@ static bool gFusedDone = false;
 static bool gStandaloneScene = false;
 static int gFrame = 0, gFps = 0, gFrameAccum = 0;
 static double gFpsTimer = 0.0;
+static framestats::Stats gStats;
+static framestats::GpuTimer gGpu;
 static double gSmoothFps = 0.0;
 
 static bool gQuit = false;
@@ -1055,6 +1058,15 @@ static void RenderScene() {
   static bool gEnvMapDrawn = false;
   static double gEnvMapTime = 0.0;
   static int gEnvMapW = 0, gEnvMapH = 0;
+  // ---- per-frame timing: CPU frame time and, where the driver has it, the
+  // GPU time actually spent inside this frame's passes ----
+  static double gLastFrameTime = -1.0;
+  if (gLastFrameTime < 0.0) gLastFrameTime = now;
+  gStats.Add(now - gLastFrameTime);
+  gLastFrameTime = now;
+  gGpu.Init();
+  gGpu.Begin();
+
   SCENE1_PHASE("env probe");
   Mat4 envProj;
   Mat4Perspective(envProj, 90.0f, 1.0f, 0.1f, 20.0f);
@@ -1081,6 +1093,8 @@ static void RenderScene() {
   if (hdr) postproc::End(gPost, gPostSettings, t);
   SCENE1_PHASE("hud pass");
   RenderHUD();
+  gGpu.End();
+  gGpu.Collect();
 
     if (gScreenshotPath && gNextShot < gShotTimes.size() &&
         now - gStartTime >= (double)gShotTimes[gNextShot]) {
@@ -1111,6 +1125,14 @@ static void RenderScene() {
     gFps = (int)std::lround(gFrameAccum / dt);
     SCENE1_LOG("scene1: t=%.1f fps=%d frames=%lld",
                now - gStartTime, gFps, (long long)gFrame);
+    {
+      char stats[256];
+      gStats.Format(stats, sizeof(stats), "scene 1");
+      SCENE1_LOG("scene1: %s", stats);
+    }
+    if (gGpu.Samples() > 0)
+      SCENE1_LOG("scene1: gpu %.2f ms last, %.2f ms mean over %lld frames",
+                 gGpu.LastMs(), gGpu.AverageMs(), gGpu.Samples());
     double inst = gFrameAccum / dt;
     gSmoothFps = gSmoothFps > 0.0 ? gSmoothFps * 0.8 + inst * 0.2 : inst;
     gFrameAccum = 0;
@@ -1126,6 +1148,17 @@ static void RenderScene() {
     std::printf("Benchmark Results - Time : %.1fs, Average FPS : %.1f, Score : %.2f\n",
                 elapsed, fps, score);
     std::fflush(stdout);
+    gStats.Print("scene 1");
+    {
+      char stats[256];
+      gStats.Format(stats, sizeof(stats), "scene 1");
+      SCENE1_LOG("%s", stats);
+      if (gGpu.Samples() > 0)
+        SCENE1_LOG("scene1: gpu %.2f ms mean over %lld frames",
+                   gGpu.AverageMs(), gGpu.Samples());
+      else
+        SCENE1_LOG("scene1: gpu timing unavailable on this driver");
+    }
     gFusedTideScore = score; 
     gResultsElapsed = elapsed;
     gResultsFps = fps;
