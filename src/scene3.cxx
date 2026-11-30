@@ -333,13 +333,6 @@ static Vec3 CrossLookPoint(float t, const Vec3 &eye, const Vec3 &corridorLook) {
     f = std::min(std::max(f, 0.0f), 1.0f);
     return f * f * (3.0f - 2.0f * f);
   };
-  // Positive is the east arm (+X). The junction deck runs kRoadHalf either side
-  // of kCrossZ, about a second of travel: that is the whole window in which a
-  // look down an arm is a look down a street, and both holds sit inside it. The
-  // east look lands just before the eye is level with the centre, the swing
-  // across happens while it is standing in the mouth, and the west arm is held
-  // as it leaves: further back the eye is out the far side and the road turns
-  // into a band under the frame.
   float w;
   if (u < 0.0f) w = seg(-1.2f, -0.45f);
   else if (u < 0.85f) w = 1.0f - 2.0f * seg(0.0f, 0.85f);
@@ -355,12 +348,6 @@ static Vec3 CrossLookPoint(float t, const Vec3 &eye, const Vec3 &corridorLook) {
 
 static const float kPaintY = 0.050f;
 static const float kKerbTopY = 0.190f;
-
-// The cross street is built in the corridor's own frame (street running along
-// +Z, road centred on local x = 0) and then rotated a quarter turn into place.
-// That way it reuses exactly the same pole hardware, houses, kerbs and span
-// logic as the main run instead of carrying a second rotated copy of all of
-// it - the rotation is applied as the vertices are pushed.
 static bool gXformOn = false;
 static float gXfS = 0.0f, gXfC = 1.0f, gXfPx = 0.0f, gXfPz = 0.0f;
 static void BeginCrossFrame(float px, float pz) {
@@ -609,14 +596,9 @@ static Vec3 Arm2InsulatorTop(const PoleSpec &p, float reach) {
   return {a.x + PoleRoadSide(p) * reach, p.height - 0.87f, a.z};
 }
 
-
-// geometry and the wire attachment cannot drift apart again.
 static void AddInsulator(const Vec3 &ib) {
   AddCylinder(ib, Vec3Add(ib, Vec3{0, 0.055f, 0}), 0.040f, 0.034f, 6, kMetal,
               kMatMetal);
-  // Three stacked ceramic sheds rather than one smooth cone: a pin insulator
-  // reads by its ribs at any distance, and the smooth version looked like a
-  // glazed light bulb on a stick.
   float iy = ib.y + 0.055f;
   for (int i = 0; i < 3; i++) {
     float f = (float)i;
@@ -626,7 +608,6 @@ static void AddInsulator(const Vec3 &ib) {
   }
   AddCylinder({ib.x, iy, ib.z}, {ib.x, iy + 0.050f, ib.z}, 0.050f, 0.030f, 8,
               kCeramic, kMatCeramic);
-  // the tie wire that lashes the conductor into the pin groove
   Vec3 top = Vec3Add(ib, Vec3{0, 0.205f, 0});
   for (float s : {-1.0f, 1.0f})
     AddWire(top, {ib.x + s * 0.080f, ib.y + 0.150f, ib.z + 0.030f}, 0.004f,
@@ -796,12 +777,6 @@ static void AddPylon(float x, float z, float height) {
 }
 
 // ---------------------------------------------------- modern pole hardware
-// A distribution pole on a Japanese street carries far more than a shaft and
-// two arms: a fat spun-concrete column poured in two lengths, galvanised band
-// clamps, a transformer bank under the primary arm, station cutouts above it,
-// a PVC riser duct strapped down one side and the small plates every pole
-// wears. These builders add that hardware so the corridor's poles read as
-// working apparatus instead of bare masts.
 static void AddConcreteShaft(const PoleSpec &p) {
   const float jointH = p.height * 0.46f;
   Vec3 b = PoleAxisAt(p, kGroundY);
@@ -930,8 +905,6 @@ static void AddTransformerBank(const PoleSpec &p, const Vec3 &armC, float armY,
   const float cx = armC.x + side * 0.70f;
   const float cy = armY - 1.16f;
   {
-    // the mounting bridge the two cans hang from: a channel bolted under the
-    // arm, running out from the shaft, with a diagonal stay back to the pole
     float br = TrunkRadius(p, armY - 0.52f);
     Vec3 bc = PoleAxisAt(p, armY - 0.52f);
     AddBox({bc.x + side * (br + 0.44f), armY - 0.52f, bc.z}, {0.50f, 0.045f, 0.55f},
@@ -942,13 +915,11 @@ static void AddTransformerBank(const PoleSpec &p, const Vec3 &armC, float armY,
   }
   for (float dz : {-0.36f, 0.36f}) {
     Vec3 c{cx, cy, armC.z + dz};
-    // hanger channels from the bridge down onto the tank lid
     for (float dx : {-0.14f, 0.14f})
       AddBox({c.x + dx, armY - 0.59f, c.z}, {0.035f, 0.075f, 0.045f}, kSteelArm,
              kMatSteel);
     AddBox({c.x, armY - 0.63f, c.z}, {0.42f, 0.032f, 0.30f}, kSteelArm,
            kMatSteel);
-    // the can itself, with its rolled ends and finned faces
     AddCylinder({c.x, c.y - canH * 0.5f, c.z}, {c.x, c.y + canH * 0.5f, c.z},
                 canR, canR * 0.985f, 16, tank, kMatMetal);
     AddCylinder({c.x, c.y + canH * 0.5f, c.z},
@@ -2032,11 +2003,6 @@ static void BuildSceneGeometry() {
   glVertexAttribPointer(4, 1, GL_FLOAT, GL_FALSE, sizeof(ObjVertex), (void *)(10 * sizeof(float)));
   glBindVertexArray(0);
   gObjIndexCount = (int)gIdx.size();
-
-  // Casters only: the ground, road and paint are dropped from the shadow pass.
-  // At this sun elevation a ground-level plate is almost edge-on to the light, so
-  // the depth it stores along a ray is metres away from where the surface is,
-  // and every receiver behind that depth turns black in one large blob.
   gCasterIdx.clear();
   gCasterIdx.reserve(gIdx.size());
   for (size_t i = 0; i + 2 < gIdx.size(); i += 3) {
@@ -2354,10 +2320,6 @@ static void UpdateLightMatrix(const Vec3 &sunDir) {
   const Mat4 lightView = ShadowLightView(sunDir);
   float box[6];
   LightBox(lightView, box);
-  // Whole-texel alignment in light space. The bounds and the sun are the only
-  // inputs, so this grid is fixed in the world: as the simulated sun creeps the
-  // alignment is recomputed from scratch rather than accumulated, and shadow
-  // edges do not shimmer.
   const float texel = gShadowTexelWorld;
   const float l = std::floor(box[0] / texel) * texel;
   const float b = std::floor(box[2] / texel) * texel;
@@ -2404,7 +2366,7 @@ static void CreateShadowResources(const Vec3 &sunDir) {
   gShadowReady = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
   glBindFramebuffer(GL_FRAMEBUFFER, 0);
   if (!gShadowReady)
-    std::fprintf(stderr, "pole scene: shadow map unavailable, falling back to no shadows\n");
+    std::fprintf(stderr, "lain scene: shadow map unavailable, falling back to no shadows\n");
   else
     std::printf("Shadows: %dx%d sun map, %.1f cm per texel over %.0f m, %d caster triangles\n",
                 gShadowTexSize, gShadowTexSize, gShadowTexelWorld * 100.0f, side,
@@ -2413,26 +2375,17 @@ static void CreateShadowResources(const Vec3 &sunDir) {
 
 static void RenderShadowMap() {
   if (!gShadowReady || !gShadowProg || gShadowBuilt) return;
-  // The sun is fixed and the geometry is static, so the map is built once: there
-  // is nothing left that could make it drift, with time or with the camera.
   gShadowBuilt = true;
   UpdateLightMatrix(SunDir());
 
   glBindFramebuffer(GL_FRAMEBUFFER, gShadowFbo);
   glViewport(0, 0, gShadowTexSize, gShadowTexSize);
-  // The map's background must be the far plane whatever the last pass left in
-  // the clear value, or every receiver compares against depth 0 and goes black.
   glClearDepth(1.0);
   glClear(GL_DEPTH_BUFFER_BIT);
   glEnable(GL_DEPTH_TEST);
   glDepthMask(GL_TRUE);
   glDisable(GL_BLEND);
-  // Two-sided casting: cables and signs are single-sided, and culling either
-  // face leaves holes in the map that look like detached or missing shadows.
   glDisable(GL_CULL_FACE);
-  // Slope-scaled offset only. A large constant bias drags every caster's depth
-  // towards the light, which lifts the shadow off the ground at its contact
-  // point; the receivers that needed a big bias do not cast at all.
   glEnable(GL_POLYGON_OFFSET_FILL);
   glPolygonOffset(1.5f, 4.0f);
 
@@ -2510,10 +2463,6 @@ static void DumpShadowMap() {
 }
 
 // ---------------------------------------------------------- pole shadows
-// These are master's pole shadows, unchanged in intent: a fading strip laid on
-// the ground from each pole's base, away from the sun. They are the corridor's
-// only cast shadows now - the sun map that used to shade everything else drifted
-// with the camera, so it was removed rather than kept alongside them.
 static void DrawGroundShadows(const Mat4 &view, const Vec3 &eye, double timeSec) {
   static GLuint vao = 0, vbo = 0, ibo = 0;
   const float kDecalY = 0.08f; // above the road (0.03) and its paint (0.05)
@@ -2525,12 +2474,6 @@ static void DrawGroundShadows(const Mat4 &view, const Vec3 &eye, double timeSec)
   Vec3 sunDir = SunDir();
   Vec3 sun = Vec3Norm({sunDir.x, 0.0f, sunDir.z});
   Vec3 perp{-sun.z, 0.0f, sun.x};
-  // Blend is (GL_ZERO, GL_ONE_MINUS_SRC_ALPHA), so alpha is how much of the
-  // ground's light the strip removes. Each station across the strip is five
-  // vertices - transparent rim, dark shoulder, dark centre, shoulder, rim - so
-  // the shadow holds its weight across most of its width and still feathers
-  // out at the edges. Flat quads with one alpha each show their own edges as
-  // wedges as soon as the shadow is dark enough to matter.
   const int kStations = 14;
   const int kAcross = 5;
 
@@ -2885,33 +2828,15 @@ static void Setup() {
   glCullFace(GL_BACK);
   glClearColor(0.60f, 0.30f, 0.10f, 1.0f);
 
-  // Exposure is the one photographic control shared by all three GL 3.3
-  // scenes; scene 3 is a bright low sun, so it sits a little under 1.0. The
-  // threshold at 1.0 means only genuine highlights (sun disc, speculars,
-  // glazed insulators) seed the bloom, not the whole orange sky.
-  // The cables' sun glints were blooming into glowing tubes; a tighter
-  // threshold and a lighter bloom keep the glare while staying photographic.
   gPostSettings.exposure = 1.05f;
   gPostSettings.bloom = 0.024f;
-  // A grazing reflection of the bright horizon on a wall cap used to cross this
-  // threshold and draw a neon line along every wall top.
   gPostSettings.threshold = 1.60f;
   gPostSettings.knee = 0.60f;
-  // Lateral chromatic aberration is off here. Every frame of this scene is
-  // full of one-pixel bright lines against near-black - kerb paint, wall caps,
-  // window frames, the wires - and sampling red and blue a fraction of a pixel
-  // either side of a line that thin splits it into separate red and blue
-  // ghosts, which read as coloured confetti scattered along the road and the
-  // foot of the houses. The bloom and the flare still carry the lens.
   gPostSettings.aberration = 0.0f;
   gPostSettings.vignette = 0.22f;
   gPostSettings.grain = 0.018f;
   // The flare ghosts were reading as pale sheets of glass over the sky.
   gPostSettings.flare = 0.42f;
-  // Sample count for the HDR target. Four is the default; the documentation
-  // stills are rendered without multisampling at twice the size and box-filtered
-  // down instead, so thin bright geometry (kerb paint, wall caps, the wires)
-  // keeps its tone instead of breaking into a line of white dots.
   int hdrSamples = 4;
   if (const char *s = std::getenv("ELECTROBENCH_MSAA")) hdrSamples = std::atoi(s);
   if (postproc::Init(gPost, gWindowWidth, gWindowHeight, hdrSamples)) {
@@ -2974,7 +2899,7 @@ int RunPoleScene(bool *gaveUpOut) {
     msaa = false;
   }
   if (!gContext) {
-    std::printf("Power lines scene: OpenGL 3.3 core context unavailable — skipping this scene\n");
+    std::printf("Lain scene: OpenGL 3.3 core context unavailable — skipping this scene\n");
     std::fflush(stdout);
     SDL_Quit();
     if (gaveUpOut) *gaveUpOut = true;
