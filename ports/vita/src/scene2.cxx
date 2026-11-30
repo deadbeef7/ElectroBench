@@ -556,26 +556,32 @@ static Vec3 PoleSurfaceToward(const PoleSpec &p, float h, const Vec3 &toward) {
   const float r = TrunkRadius(p, h) + 0.012f;  // the cable sits on the surface
   return {axis.x + dx / d * r, h, axis.z + dz / d * r};
 }
-static Vec3 TelecomBracketTop(const PoleSpec &p, float off) {
+static float PoleRoadSide(const PoleSpec &p) { return p.x < kRoadX ? 1.0f : -1.0f; }
+static const float kArmReach = 1.25f;
+static const float kArmPins[3] = {0.45f, 0.82f, 1.14f};
+static const float kArm2Reach = 0.85f;
+static const float kArm2Pins[2] = {0.32f, 0.78f};
+static const float kTelecomReach = 0.95f;
+static const float kTelecomPins[3] = {0.14f, 0.48f, 0.82f};
+static Vec3 TelecomBracketTop(const PoleSpec &p, float reach) {
   float telY = p.height - 0.55f - 1.30f;
   Vec3 a = PoleAxisAt(p, telY);
-  return {a.x + off, telY + 0.15f, a.z};
+  return {a.x + PoleRoadSide(p) * reach, telY + 0.15f, a.z};
 }
-static Vec3 ArmInsulatorTop(const PoleSpec &p, float off) {
+static Vec3 ArmInsulatorTop(const PoleSpec &p, float reach) {
   Vec3 a = PoleAxisAt(p, p.height - 0.25f);
-  return {a.x + off, p.height - 0.25f, a.z};
+  return {a.x + PoleRoadSide(p) * reach, p.height - 0.25f, a.z};
 }
 static Vec3 PoleTopInsulatorTop(const PoleSpec &p) {
   Vec3 a = PoleAxisAt(p, p.height + 0.24f);
   return {a.x, p.height + 0.24f, a.z};
 }
-static Vec3 Arm2InsulatorTop(const PoleSpec &p, float off) {
+static Vec3 Arm2InsulatorTop(const PoleSpec &p, float reach) {
   Vec3 a = PoleAxisAt(p, p.height - 0.87f);
-  return {a.x + off, p.height - 0.87f, a.z};
+  return {a.x + PoleRoadSide(p) * reach, p.height - 0.87f, a.z};
 }
 
-static std::vector<PoleSpec> gLineA, gLineB;  
-static float PoleRoadSide(const PoleSpec &p) { return p.x < kRoadX ? 1.0f : -1.0f; }
+static std::vector<PoleSpec> gLineA, gLineB;
 
 
 // geometry and the wire attachment cannot drift apart again.
@@ -765,26 +771,25 @@ static void AddPole(const PoleSpec &p, bool concrete = false) {
 
   float armY = p.height - 0.55f;
   Vec3 armC = PoleAxisAt(p, armY);
-  AddBox({armC.x, armY, armC.z}, {1.25f, 0.075f, 0.013f}, kSteelArm, kMatSteel);
-  AddBox({armC.x, armY + 0.072f, armC.z}, {1.25f, 0.013f, 0.058f}, kSteelArm,
+  const float armMid = side * kArmReach * 0.5f;
+  AddBox({armC.x + armMid, armY, armC.z}, {kArmReach * 0.5f, 0.075f, 0.013f}, kSteelArm, kMatSteel);
+  AddBox({armC.x + armMid, armY + 0.072f, armC.z}, {kArmReach * 0.5f, 0.013f, 0.058f}, kSteelArm,
          kMatSteel);
-  AddBox({armC.x, armY - 0.072f, armC.z}, {1.25f, 0.013f, 0.058f}, kSteelArm,
+  AddBox({armC.x + armMid, armY - 0.072f, armC.z}, {kArmReach * 0.5f, 0.013f, 0.058f}, kSteelArm,
          kMatSteel);
   float arm2Y = armY - 0.62f;
   Vec3 arm2C = PoleAxisAt(p, arm2Y);
-  AddBox({arm2C.x, arm2Y, arm2C.z}, {0.85f, 0.075f, 0.013f}, kSteelArm, kMatSteel);
-  AddBox({arm2C.x, arm2Y + 0.072f, arm2C.z}, {0.85f, 0.013f, 0.052f}, kSteelArm,
+  const float arm2Mid = side * kArm2Reach * 0.5f;
+  AddBox({arm2C.x + arm2Mid, arm2Y, arm2C.z}, {kArm2Reach * 0.5f, 0.075f, 0.013f}, kSteelArm, kMatSteel);
+  AddBox({arm2C.x + arm2Mid, arm2Y + 0.072f, arm2C.z}, {kArm2Reach * 0.5f, 0.013f, 0.052f}, kSteelArm,
          kMatSteel);
-  AddBox({arm2C.x, arm2Y - 0.072f, arm2C.z}, {0.85f, 0.013f, 0.052f}, kSteelArm,
+  AddBox({arm2C.x + arm2Mid, arm2Y - 0.072f, arm2C.z}, {kArm2Reach * 0.5f, 0.013f, 0.052f}, kSteelArm,
          kMatSteel);
   // diagonal knee braces, flat bar this time
   Vec3 brT = PoleAxisAt(p, armY - 0.05f);
   Vec3 brB = PoleAxisAt(p, armY - 0.57f);
-  AddCylinder({brT.x - 0.34f, brT.y, brT.z + 0.05f},
-              {brB.x - 0.94f, brB.y, brB.z + 0.05f}, 0.028f, 0.028f, 6,
-              kSteelArm, kMatSteel);
-  AddCylinder({brT.x + 0.34f, brT.y, brT.z + 0.05f},
-              {brB.x + 0.94f, brB.y, brB.z + 0.05f}, 0.028f, 0.028f, 6,
+  AddCylinder({brT.x + side * 0.30f, brT.y, brT.z + 0.05f},
+              {brB.x + side * 0.92f, brB.y, brB.z + 0.05f}, 0.028f, 0.028f, 6,
               kSteelArm, kMatSteel);
   // bolted arm-to-shaft clamps: two bands and a nut each
   for (float by : {armY + 0.075f, arm2Y + 0.075f}) {
@@ -793,16 +798,23 @@ static void AddPole(const PoleSpec &p, bool concrete = false) {
     AddCylinder({ba.x, by - 0.030f, ba.z}, {ba.x, by + 0.030f, ba.z},
                 br2 + 0.035f, br2 + 0.035f, 8, kSteelArm, kMatSteel);
   }
-  for (float off : {-1.05f, 0.0f, 1.05f})
-    AddInsulator({armC.x + off, armY + 0.087f, armC.z});
-  for (float off : {-0.55f, 0.55f})
-    AddInsulator({arm2C.x + off, arm2Y + 0.087f, arm2C.z});
+  for (float reach : kArmPins)
+    AddInsulator({armC.x + side * reach, armY + 0.087f, armC.z});
+  for (float reach : kArm2Pins)
+    AddInsulator({arm2C.x + side * reach, arm2Y + 0.087f, arm2C.z});
+  // arm end cap and U-bolt clamps, on the bolted side only
+  AddBox({armC.x + side * kArmReach, armY, armC.z}, {0.032f, 0.092f, 0.064f},
+         kSteelArm, kMatSteel);
+  AddBox({armC.x + side * 0.16f, armY, armC.z}, {0.030f, 0.098f, 0.070f},
+         kMetal, kMatMetal);
+  AddBox({arm2C.x + side * 0.16f, arm2Y, arm2C.z}, {0.028f, 0.098f, 0.062f},
+         kMetal, kMatMetal);
   AddCylinder(top, Vec3Add(top, Vec3{0, 0.18f, 0}), 0.05f, 0.058f, 8, kCeramic,
               kMatCeramic);
   AddCylinder(Vec3Add(top, Vec3{0, 0.18f, 0}), Vec3Add(top, Vec3{0, 0.24f, 0}),
               0.058f, 0.038f, 8, kCeramic, kMatCeramic);
-  AddCylinder({top.x + 0.06f, p.height - 0.20f, top.z},
-              {top.x + 0.13f, p.height + 0.60f, top.z}, 0.021f, 0.010f, 5,
+  AddCylinder({top.x + side * 0.06f, p.height - 0.20f, top.z},
+              {top.x + side * 0.13f, p.height + 0.60f, top.z}, 0.021f, 0.010f, 5,
               kSteelGalv, kMatSteel);
 
   {
@@ -859,13 +871,14 @@ static void AddPole(const PoleSpec &p, bool concrete = false) {
   }
   float telY = armY - 1.30f;
   Vec3 telC = PoleAxisAt(p, telY);
-  AddBox({telC.x, telY, telC.z}, {0.95f, 0.05f, 0.014f}, kSteelArm, kMatSteel);
-  AddBox({telC.x, telY + 0.045f, telC.z}, {0.95f, 0.012f, 0.048f}, kSteelArm,
-         kMatSteel);
-  for (float off : {-0.70f, 0.0f, 0.70f}) {
-    AddCylinder({telC.x + off, telY + 0.05f, telC.z},
-                {telC.x + off, telY + 0.15f, telC.z}, 0.038f, 0.032f, 6, kMetal,
-                kMatMetal);
+  AddBox({telC.x + side * kTelecomReach * 0.5f, telY, telC.z},
+         {kTelecomReach * 0.5f, 0.05f, 0.014f}, kSteelArm, kMatSteel);
+  AddBox({telC.x + side * kTelecomReach * 0.5f, telY + 0.045f, telC.z},
+         {kTelecomReach * 0.5f, 0.012f, 0.048f}, kSteelArm, kMatSteel);
+  for (float reach : kTelecomPins) {
+    AddCylinder({telC.x + side * reach, telY + 0.05f, telC.z},
+                {telC.x + side * reach, telY + 0.15f, telC.z}, 0.038f, 0.032f, 6,
+                kMetal, kMatMetal);
   }
   if (((int(p.z * 7.0f)) % 3) == 0) {
     Vec3 ca = PoleAxisAt(p, 3.9f);
@@ -905,7 +918,7 @@ static void AddPole(const PoleSpec &p, bool concrete = false) {
       AddCylinder(bt, Vec3Add(bt, Vec3{0, 0.16f, 0}), 0.045f, 0.038f, 6,
                   kCeramic, kMatCeramic);
       AddWire(Vec3Add(bt, Vec3{0, 0.17f, 0}),
-              ArmInsulatorTop(p, bz < 0.0f ? 0.0f : 1.05f), 0.05f, 0.011f, 6,
+              ArmInsulatorTop(p, bz < 0.0f ? kArmPins[1] : kArmPins[2]), 0.05f, 0.011f, 6,
               kCable, kMatCable);
     }
     for (float cx : {-0.42f, 0.42f}) {
@@ -1245,20 +1258,20 @@ static void BuildCrossStreet(const std::vector<PoleSpec> &lineA,
     for (int i = 0; i + 1 < (int)line->size(); i++) {
       const PoleSpec &p = (*line)[i];
       const PoleSpec &q = (*line)[i + 1];
-      for (float off : {-1.05f, 0.0f, 1.05f})
-        AddWire(ArmInsulatorTop(p, off), ArmInsulatorTop(q, off), 0.52f, 0.030f,
+      for (float reach : kArmPins)
+        AddWire(ArmInsulatorTop(p, reach), ArmInsulatorTop(q, reach), 0.52f, 0.030f,
                 12, kCable, kMatCable);
       AddWire(PoleTopInsulatorTop(p), PoleTopInsulatorTop(q), 0.42f, 0.035f, 12,
               kCableOld, kMatCable);
-      for (float off : {-0.55f, 0.55f})
-        AddWire(Arm2InsulatorTop(p, off), Arm2InsulatorTop(q, off), 0.38f, 0.027f,
+      for (float reach : kArm2Pins)
+        AddWire(Arm2InsulatorTop(p, reach), Arm2InsulatorTop(q, reach), 0.38f, 0.027f,
                 12, kCableOld, kMatCable);
       for (int k = 0; k < 14; k++) {
         float u0 = (float)k * 0.37f;  u0 -= std::floor(u0);
         float u1 = (float)k * 0.61f + 0.23f; u1 -= std::floor(u1);
         float u2 = (float)k * 0.83f;  u2 -= std::floor(u2);
-        AddWire(TelecomBracketTop(p, -0.66f + 1.32f * u0),
-                TelecomBracketTop(q, -0.66f + 1.32f * u1), 0.16f + 0.20f * u2,
+        AddWire(TelecomBracketTop(p, 0.10f + 0.78f * u0),
+                TelecomBracketTop(q, 0.10f + 0.78f * u1), 0.16f + 0.20f * u2,
                 0.019f + 0.010f * u2, 9, (k % 4 == 0) ? kCable : kCableOld,
                 kMatCable);
       }
@@ -1271,8 +1284,8 @@ static void BuildCrossStreet(const std::vector<PoleSpec> &lineA,
                 0.009f, 9, kCableOld, kMatCable);
       }
     }
-    AddTelecomBundle(TelecomBracketTop((*line)[0], -0.35f),
-                     TelecomBracketTop((*line)[1], -0.35f), 5, 0.024f, 11, kCable);
+    AddTelecomBundle(TelecomBracketTop((*line)[0], 0.35f),
+                     TelecomBracketTop((*line)[1], 0.35f), 5, 0.024f, 11, kCable);
   }
   // horizontal spans straight across the side road between the two lines
   for (int i = 0; i < (int)nearLine.size(); i++) {
@@ -1365,13 +1378,13 @@ static void BuildSceneGeometry() {
     const PoleSpec &p = lineA[i];
     const PoleSpec &q = lineA[i + 1];
     float sag = 0.78f + 0.12f * ((i * 3) % 3);
-    for (float off : {-1.05f, 0.0f, 1.05f})
-      AddWire(ArmInsulatorTop(p, off), ArmInsulatorTop(q, off), sag, 0.032f,
+    for (float reach : kArmPins)
+      AddWire(ArmInsulatorTop(p, reach), ArmInsulatorTop(q, reach), sag, 0.032f,
               14, kCable, kMatCable);
     AddWire(PoleTopInsulatorTop(p), PoleTopInsulatorTop(q), sag * 0.8f, 0.037f,
             14, kCableOld, kMatCable);
-    for (float off : {-0.55f, 0.55f})
-      AddWire(Arm2InsulatorTop(p, off), Arm2InsulatorTop(q, off), sag * 0.74f,
+    for (float reach : kArm2Pins)
+      AddWire(Arm2InsulatorTop(p, reach), Arm2InsulatorTop(q, reach), sag * 0.74f,
               0.028f, 12, kCable, kMatCable);
   }
 
@@ -1384,8 +1397,8 @@ static void BuildSceneGeometry() {
       float u1 = fk * 0.61f + 0.23f; u1 -= std::floor(u1);
       float u2 = fk * 0.29f;  u2 -= std::floor(u2);
       float u3 = fk * 0.83f;  u3 -= std::floor(u3);
-      Vec3 a = TelecomBracketTop(p, -0.66f + 1.32f * u0);
-      Vec3 b = TelecomBracketTop(q, -0.66f + 1.32f * u1);
+      Vec3 a = TelecomBracketTop(p, 0.10f + 0.78f * u0);
+      Vec3 b = TelecomBracketTop(q, 0.10f + 0.78f * u1);
       float r = 0.021f + 0.011f * u3;
       float sag = 0.18f + 0.62f * u2;
       AddWire(a, b, sag, r, 10, kCableOld, kMatCable);
@@ -1402,19 +1415,19 @@ static void BuildSceneGeometry() {
   for (int i = 0; i + 1 < (int)lineB.size(); i++) {
     const PoleSpec &p = lineB[i];
     const PoleSpec &q = lineB[i + 1];
-    for (float off : {-1.05f, 1.05f})
-      AddWire(ArmInsulatorTop(p, off), ArmInsulatorTop(q, off), 0.88f, 0.030f,
+    for (float reach : {kArmPins[0], kArmPins[2]})
+      AddWire(ArmInsulatorTop(p, reach), ArmInsulatorTop(q, reach), 0.88f, 0.030f,
               12, kCableOld, kMatCable);
     AddWire(PoleTopInsulatorTop(p), PoleTopInsulatorTop(q), 0.70f, 0.035f, 12,
             kCableOld, kMatCable);
-    for (float off : {-0.55f, 0.55f})
-      AddWire(Arm2InsulatorTop(p, off), Arm2InsulatorTop(q, off), 0.62f, 0.028f,
+    for (float reach : kArm2Pins)
+      AddWire(Arm2InsulatorTop(p, reach), Arm2InsulatorTop(q, reach), 0.62f, 0.028f,
               12, kCableOld, kMatCable);
   }
   for (int i = 0; i < 4; i++) {
     const PoleSpec &p = lineB[i];
     const PoleSpec &q = lineA[i + 1];
-    AddWire(ArmInsulatorTop(p, 1.05f), ArmInsulatorTop(q, -1.05f), 1.30f,
+    AddWire(ArmInsulatorTop(p, kArmPins[2]), ArmInsulatorTop(q, kArmPins[2]), 1.30f,
             0.028f, 16, kCable, kMatCable);
   }
 
@@ -1453,9 +1466,8 @@ static void BuildSceneGeometry() {
       if ((i % 2) == 0) {
         AddWire(PoleTopInsulatorTop(a), PoleTopInsulatorTop(b), 0.06f, 0.026f,
                 16, kCableOld, kMatCable);
-        // 0.45 m along the arm is empty air above the crossarm: only -1.05,
-        // 0 and 1.05 m carry an insulator, so the run ends on the middle one.
-        AddWire(ArmInsulatorTop(a, 0.0f), ArmInsulatorTop(b, 0.0f), 0.05f,
+        // End the run on the middle insulator the arm actually carries.
+        AddWire(ArmInsulatorTop(a, kArmPins[1]), ArmInsulatorTop(b, kArmPins[1]), 0.05f,
                 0.021f, 16, kCable, kMatCable);
       }
     }
@@ -1482,24 +1494,24 @@ static void BuildSceneGeometry() {
   for (int i = 0; i + 1 < (int)lineA.size(); i++) {
     const PoleSpec &p = lineA[i];
     const PoleSpec &q = lineA[i + 1];
-    AddTelecomBundle(TelecomBracketTop(p, -0.70f), TelecomBracketTop(q, -0.70f),
+    AddTelecomBundle(TelecomBracketTop(p, 0.20f), TelecomBracketTop(q, 0.20f),
                      i * 2 + 1, 0.027f, 12, kCable);
-    AddTelecomBundle(TelecomBracketTop(p, 0.70f), TelecomBracketTop(q, 0.70f),
+    AddTelecomBundle(TelecomBracketTop(p, 0.85f), TelecomBracketTop(q, 0.85f),
                      i * 2 + 2, 0.027f, 12, kCable);
     if ((i % 2) == 0)
-      AddTelecomBundle(TelecomBracketTop(p, 0.0f), TelecomBracketTop(q, 0.0f),
+      AddTelecomBundle(TelecomBracketTop(p, 0.50f), TelecomBracketTop(q, 0.50f),
                        i * 2 + 13, 0.024f, 12, kCableOld);
   }
   for (int i = 0; i + 1 < (int)lineB.size(); i++) {
     const PoleSpec &p = lineB[i];
     const PoleSpec &q = lineB[i + 1];
-    AddTelecomBundle(TelecomBracketTop(p, 0.0f), TelecomBracketTop(q, 0.0f),
+    AddTelecomBundle(TelecomBracketTop(p, 0.45f), TelecomBracketTop(q, 0.45f),
                      i * 3 + 40, 0.024f, 10, kCableOld);
   }
   for (int i = 0; i < 5; i++) {
     const PoleSpec &p = lineB[i];
     const PoleSpec &q = lineA[i + 1];
-    AddTelecomBundle(TelecomBracketTop(p, -0.70f), TelecomBracketTop(q, -0.70f),
+    AddTelecomBundle(TelecomBracketTop(p, 0.20f), TelecomBracketTop(q, 0.20f),
                      i * 5 + 77, 0.022f, 14, kCable);
   }
   for (int side = 0; side < 2; side++) {
@@ -1514,7 +1526,7 @@ static void BuildSceneGeometry() {
     if (best >= 0) {
       const Vec3 &a = gDropAnchors[best];
       AddWire(PoleAxisAt(p, 5.4f), a, 0.55f, 0.024f, 12, kCableOld, kMatCable);
-      AddWire(ArmInsulatorTop(p, 1.05f), a, 0.48f, 0.024f, 12, kCableOld,
+      AddWire(ArmInsulatorTop(p, kArmPins[2]), a, 0.48f, 0.024f, 12, kCableOld,
               kMatCable);
     }
     Vec3 ja = PoleAxisAt(p, 3.05f);
@@ -1729,16 +1741,37 @@ static void RenderResults() {
   glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
   char big[96], timeLine[128], hint[96];
+  char frameLine[160], gpuLine[128];
   std::snprintf(big, sizeof(big), "SCORE : %.2f", gResultsScore);
   std::snprintf(timeLine, sizeof(timeLine), "Time : %.1fs   Average FPS : %.1f",
                 gResultsElapsed, gResultsFps);
   std::snprintf(hint, sizeof(hint), "Scene 2 score");
+  // The average alone hides the stutter: repeat the run's spread and what the
+  // GPU actually spent on a frame next to it.
+  std::snprintf(frameLine, sizeof(frameLine),
+                "1%% low %.1f FPS   p99 %.2f ms   p99.9 %.2f ms", gStats.LowFps(),
+                gStats.PercentileMs(0.99), gStats.PercentileMs(0.999));
+  if (gGpu.Samples() > 0)
+    std::snprintf(gpuLine, sizeof(gpuLine), "GPU %.2f ms average over %lld frames",
+                  gGpu.AverageMs(), gGpu.Samples());
+  else
+    std::snprintf(gpuLine, sizeof(gpuLine), "GPU timing unavailable on this driver");
 
   float cx = 0.5f * (float)gWindowWidth;
   float cy = 0.5f * (float)gWindowHeight;
   RenderText(cx - (float)std::strlen(big) * 8.0f * 2.0f, cy - 42.0f, big, 4.0f);
   RenderText(cx - (float)std::strlen(timeLine) * 8.0f, cy + 30.0f, timeLine);
   RenderText(cx - (float)std::strlen(hint) * 8.0f, cy + 64.0f, hint);
+  // Narrow windows (the Vita's 960 px) take a smaller face rather than running
+  // off the edge.
+  const float frameScale = std::min(
+      2.0f, ((float)gWindowWidth - 40.0f) / (8.0f * (float)std::strlen(frameLine)));
+  RenderText(cx - 4.0f * frameScale * (float)std::strlen(frameLine), cy + 98.0f,
+             frameLine, frameScale);
+  const float gpuScale = std::min(
+      2.0f, ((float)gWindowWidth - 40.0f) / (8.0f * (float)std::strlen(gpuLine)));
+  RenderText(cx - 4.0f * gpuScale * (float)std::strlen(gpuLine), cy + 132.0f,
+             gpuLine, gpuScale);
 }
 
 // -------------------------------------------------------------- render passes
