@@ -2133,7 +2133,7 @@ static void RenderText(float x, float y, const char *text, float scale = 2.0f) {
 
 static void RenderHUD() {
   char line1[128];
-  std::snprintf(line1, sizeof(line1), "FPS: %d   Scene 3   Release 1 v0.6", gFps);
+  std::snprintf(line1, sizeof(line1), "FPS: %d   Scene 3   Release 1 v0.7", gFps);
   RenderText(16.0f, 16.0f, line1);
 }
 
