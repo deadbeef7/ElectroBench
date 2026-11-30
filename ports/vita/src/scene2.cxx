@@ -534,6 +534,22 @@ static float TrunkRadius(const PoleSpec &p, float h) {
   float f = h / p.height;
   return kShaftRBase + (kShaftRTop - kShaftRBase) * f;
 }
+
+// Where a span with no insulator to hang from actually meets the shaft.
+// A span that ends on PoleAxisAt() disappears into the pole and looks attached;
+// one that ends a fixed offset away from the axis (0.2 m, 0.9 m, whatever the
+// scatter picked) leaves a gap of daylight between cable and pole and reads as
+// hanging in midair. This returns the point on the trunk's surface facing
+// `toward`, so the run visibly starts and stops on the pole it names.
+static Vec3 PoleSurfaceToward(const PoleSpec &p, float h, const Vec3 &toward) {
+  const Vec3 axis = PoleAxisAt(p, h);
+  const float dx = toward.x - axis.x;
+  const float dz = toward.z - axis.z;
+  const float d = std::sqrt(dx * dx + dz * dz);
+  if (d < 1e-4f) return axis;
+  const float r = TrunkRadius(p, h) + 0.012f;  // the cable sits on the surface
+  return {axis.x + dx / d * r, h, axis.z + dz / d * r};
+}
 static Vec3 TelecomBracketTop(const PoleSpec &p, float off) {
   float telY = p.height - 0.55f - 1.30f;
   Vec3 a = PoleAxisAt(p, telY);
@@ -1243,11 +1259,10 @@ static void BuildCrossStreet(const std::vector<PoleSpec> &lineA,
       for (int k = 0; k < 5; k++) {
         float u0 = (float)k * 0.41f + 0.07f; u0 -= std::floor(u0);
         float h = 5.4f + 2.1f * u0;
-        Vec3 a = PoleAxisAt(p, h);
-        Vec3 b = PoleAxisAt(q, h);
-        a.x += PoleRoadSide(p) * (0.28f + 0.62f * u0);
-        b.x += PoleRoadSide(q) * (0.28f + 0.62f * u0);
-        AddWire(a, b, 0.22f, 0.009f, 9, kCableOld, kMatCable);
+        const Vec3 pa = PoleAxisAt(p, h);
+        const Vec3 pb = PoleAxisAt(q, h);
+        AddWire(PoleSurfaceToward(p, h, pb), PoleSurfaceToward(q, h, pa), 0.22f,
+                0.009f, 9, kCableOld, kMatCable);
       }
     }
     AddTelecomBundle(TelecomBracketTop((*line)[0], -0.35f),
@@ -1260,11 +1275,10 @@ static void BuildCrossStreet(const std::vector<PoleSpec> &lineA,
     for (int k = 0; k < 6; k++) {
       float u = (float)k / 6.0f;
       float h = 4.6f + 4.0f * u;
-      Vec3 a = PoleAxisAt(p, h);
-      Vec3 b = PoleAxisAt(q, h);
-      a.x += 0.30f + 0.55f * u;
-      b.x -= 0.30f + 0.55f * u;
-      AddWire(a, b, 0.12f + 0.05f * (float)(k % 3),
+      const Vec3 pa = PoleAxisAt(p, h);
+      const Vec3 pb = PoleAxisAt(q, h);
+      AddWire(PoleSurfaceToward(p, h, pb), PoleSurfaceToward(q, h, pa),
+              0.12f + 0.05f * (float)(k % 3),
               0.009f + 0.005f * (float)((k + i) % 3), 10,
               (k % 2 == 0) ? kCable : kCableOld, kMatCable);
     }
@@ -1417,12 +1431,14 @@ static void BuildSceneGeometry() {
         const float u = (float)k / 9.0f;
         float h = 4.15f + 4.6f * u + 0.16f * std::sin((float)i * 1.9f + u * 6.0f);
         h = std::min(h, topH);
-        Vec3 p = PoleAxisAt(a, h);
-        Vec3 q = PoleAxisAt(b, h);
-        p.x += PoleRoadSide(a) * (0.20f + 0.92f * (float)((k * 3) % 5) / 5.0f);
-        q.x += PoleRoadSide(b) * (0.20f + 0.92f * (float)((k * 7) % 5) / 5.0f);
-        p.z += 0.10f * (float)((k + i) % 5) - 0.20f;
-        q.z -= 0.10f * (float)((k * 2 + i) % 5) - 0.20f;
+        const Vec3 pa = PoleAxisAt(a, h);
+        const Vec3 pb = PoleAxisAt(b, h);
+        Vec3 p = PoleSurfaceToward(a, h, pb);
+        Vec3 q = PoleSurfaceToward(b, h, pa);
+        // A little scatter keeps the runs off each other, but it has to stay
+        // well inside the shaft radius or the end pulls away from the pole.
+        p.z += 0.025f * (float)((k + i) % 5) - 0.05f;
+        q.z -= 0.025f * (float)((k * 2 + i) % 5) - 0.05f;
         AddWire(p, q, 0.09f + 0.05f * (float)(k % 3),
                 0.008f + 0.006f * (float)((k + i) % 3), 12,
                 (k % 3 == 0) ? kCable : kCableOld, kMatCable);
@@ -1431,7 +1447,9 @@ static void BuildSceneGeometry() {
       if ((i % 2) == 0) {
         AddWire(PoleTopInsulatorTop(a), PoleTopInsulatorTop(b), 0.06f, 0.026f,
                 16, kCableOld, kMatCable);
-        AddWire(ArmInsulatorTop(a, 0.45f), ArmInsulatorTop(b, 0.45f), 0.05f,
+        // 0.45 m along the arm is empty air above the crossarm: only -1.05,
+        // 0 and 1.05 m carry an insulator, so the run ends on the middle one.
+        AddWire(ArmInsulatorTop(a, 0.0f), ArmInsulatorTop(b, 0.0f), 0.05f,
                 0.021f, 16, kCable, kMatCable);
       }
     }
