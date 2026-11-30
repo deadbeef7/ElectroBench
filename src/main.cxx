@@ -318,7 +318,7 @@ int main(int argc, char **argv) {
     PoleSceneSetShotTime(gShotTime);
   }
 
-  std::printf("ElectroBench version 0.6 build R2 (Release) (2026-11-18)\n");
+  std::printf("ElectroBench version 0.7 build R2 (Release) (2026-11-18)\n");
   {
     static const char *kKey[] = {
         "shaders/range/uzi_frag.glsl", "shaders/ps14/sea_frag.glsl",

@@ -362,7 +362,9 @@ void main() {
                                 max(uEnvMaxLod - 2.0, 0.0)).rgb * vec3(0.30, 0.24, 0.18);
     vec3 ambient = mix(groundAmb, skyAmb, 0.5 + 0.5 * N.y);
     ambient = mix(ambient, ambient * vec3(1.22, 1.02, 0.78), 0.45);
-    ambient *= mix(1.0, 0.55 + 0.45 * shadow, 0.55); // shadowed areas see less sky
+    // Shade keeps far less sky light than a lit surface, so a pole's shadow
+    // reads as a dark cast instead of only a slightly cooler patch of ground.
+    ambient *= mix(1.0, 0.18 + 0.82 * shadow, 0.85);
 
     // ---- sky reflection (roughness-matched) ----
     vec3 Nr = N;
@@ -391,6 +393,10 @@ void main() {
 
     vec3 col = diffuse + specSun + specEnv + s.emission;
     col += ambient * albedo * (1.0 - metal) * (0.55 + 0.45 * NoV);
+
+    // Cast shade sits under a darker sky than open ground, so the shadow holds
+    // its weight against the sunlit road instead of reading as pale concrete.
+    col *= mix(0.42, 1.0, shadow);
 
     // Metal reflections also carry the sky, tinted by albedo.
     if (metal > 0.01) {
