@@ -226,6 +226,20 @@ static int gSkyIndexCount = 0;
 static GLuint gObjVao = 0, gObjVbo = 0, gObjIbo = 0;
 static int gObjIndexCount = 0;
 
+// The batch is one draw call, which is already the best batching the API can
+// give this scene. What it cannot do is skip anything: every triangle behind
+// the dolly is still submitted. So the index buffer is reordered into a bucket
+// of long triangles that always draw (the ground, the road, the long kerbs) and
+// a run of short-depth z-bands. Each frame the bands behind the eye are dropped,
+// at most a handful of draws, and a single whole-buffer draw is used whenever
+// the first live band is band 0 so the near end pays nothing.
+struct DrawBand { unsigned int first; unsigned int count; unsigned int essential; };
+static const int kBandCount = 5;
+static const float kBandZ0 = -20.0f, kBandZSize = 45.0f;
+static DrawBand gBands[kBandCount];
+static unsigned int gSpanCount = 0, gSpanFirst = 0;
+static bool gBanded = false;
+
 // Static sun shadow map (built once, see the section after UploadSceneGeometry).
 static GLuint gSunShadowVao = 0, gSunShadowIbo = 0;
 static std::vector<unsigned int> gSunCasterIdx;
@@ -1242,6 +1256,139 @@ static void AddTreeline() {
            {0.215f, 0.185f, 0.175f}, kMatLeaf);
   }
 }
+
+// --------------------------------------------------------------- ground cover
+// The verge between the walk and the property walls was bare gravel, and gravel
+// is the one surface the ground shader reads as a smooth plane however hard it
+// works the noise. A scatter of dry grass tufts, weeds in the kerb joint and a
+// few clods gives the near ground a silhouette again - the detail you actually
+// stand next to, instead of more polygons on the poles.
+static float CoverHash01(unsigned int x) {
+  x ^= x >> 16;
+  x *= 0x7feb352du;
+  x ^= x >> 15;
+  x *= 0x846ca68bu;
+  x ^= x >> 16;
+  return (float)(x & 0xFFFFFFu) / (float)0xFFFFFFu;
+}
+
+// One grass blade, drawn two-sided (the scene culls back faces, and a tuft has
+// to read from any azimuth the eye passes at). Alpha 0 keeps the blade out of
+// the shadow caster pass: a 5 cm blade thinner than a shadow texel only makes
+// the dashed comb the casters already guard against.
+static void AddBlade(const Vec3 &base, float yaw, float w, float h,
+                     const Vec3 &col, float lean) {
+  const float cs = std::cos(yaw), sn = std::sin(yaw);
+  const Vec3 r{w * 0.5f * cs, 0.0f, w * 0.5f * sn};
+  const Vec3 t{lean * cs, h, lean * sn};
+  const Vec3 p0{base.x - r.x, base.y, base.z - r.z};
+  const Vec3 p1{base.x + r.x, base.y, base.z + r.z};
+  const Vec3 p2{p1.x + t.x, p1.y + t.y, p1.z + t.z};
+  const Vec3 p3{p0.x + t.x, p0.y + t.y, p0.z + t.z};
+  // Bias the blade's normal upward so it takes the sky ambient instead of
+  // reading as a black stroke against the ground: a tuft is a volume of soft
+  // leaves, not a mirror held edge-on to the sun.
+  const Vec3 n = Vec3Norm(Vec3Add(
+      Vec3Norm(Vec3Cross(Vec3Sub(p1, p0), Vec3Sub(p3, p0))),
+      Vec3{0.0f, 1.7f, 0.0f}));
+  for (int side = 0; side < 2; side++) {
+    unsigned int s = (unsigned int)gVerts.size();
+    if (side == 0) {
+      PushVert(p0, n, col, kMatLeaf, 0.0f);
+      PushVert(p1, n, col, kMatLeaf, 0.0f);
+      PushVert(p2, n, col, kMatLeaf, 0.0f);
+      PushVert(p3, n, col, kMatLeaf, 0.0f);
+    } else {
+      PushVert(p3, Vec3Scale(n, -1.0f), col, kMatLeaf, 0.0f);
+      PushVert(p2, Vec3Scale(n, -1.0f), col, kMatLeaf, 0.0f);
+      PushVert(p1, Vec3Scale(n, -1.0f), col, kMatLeaf, 0.0f);
+      PushVert(p0, Vec3Scale(n, -1.0f), col, kMatLeaf, 0.0f);
+    }
+    gIdx.push_back(s); gIdx.push_back(s + 1); gIdx.push_back(s + 2);
+    gIdx.push_back(s); gIdx.push_back(s + 2); gIdx.push_back(s + 3);
+  }
+}
+
+static void AddGrassTuft(float x, float z, float baseY, float h,
+                         const Vec3 &col, float lean) {
+  // Four broad, short leaves in a tight rosette. Narrow blades read from a
+  // distance as dark check marks; wide short ones overlap into a low clump that
+  // sits against the gravel instead of drawing a stroke on it.
+  const unsigned int seed = (unsigned int)(x * 977.0f + z * 131.0f);
+  for (int b = 0; b < 4; b++) {
+    const float f = CoverHash01(seed + (unsigned int)b * 2654435761u);
+    const float ang = lean + (float)b * 1.5708f + (f - 0.5f) * 0.8f;
+    const float hh = h * (0.55f + 0.45f * CoverHash01(seed * 3u + (unsigned int)b));
+    const float ox = (f - 0.5f) * 0.12f;
+    const float oz = (CoverHash01(seed * 7u + (unsigned int)b) - 0.5f) * 0.12f;
+    AddBlade({x + ox, baseY, z + oz}, ang, 0.095f + 0.05f * f, hh,
+             Vec3Scale(col, 0.86f + 0.20f * f), 0.05f + 0.04f * (f - 0.5f));
+  }
+}
+
+static void AddGroundCover() {
+  const Vec3 grass{0.190f, 0.212f, 0.104f};
+  const Vec3 grassDry{0.262f, 0.238f, 0.128f};
+  const Vec3 litter{0.140f, 0.100f, 0.058f};
+  // Outer edges of the poured walk: grass grows beyond them, out to the walls.
+  const float leftOuter = kRoadX - kRoadHalf - 0.32f - 1.35f;
+  const float rightOuter = kRoadX + kRoadHalf + 0.32f + 1.35f;
+
+  for (int i = 0; i < 140; i++) {
+    const float z = -8.0f + 1.36f * (float)i;
+    const unsigned int s = (unsigned int)(i * 2654435761u + 12345u);
+    const float lx = leftOuter - 0.22f - 5.6f * CoverHash01(s);
+    AddGrassTuft(lx, z + 0.5f * CoverHash01(s * 7u), 0.006f,
+                 0.055f + 0.075f * CoverHash01(s ^ 0x9e3779b9u),
+                 CoverHash01(s * 3u) > 0.7f ? grassDry : grass,
+                 0.6f + 3.0f * CoverHash01(s * 11u));
+    const float rx = rightOuter + 0.22f + 5.6f * CoverHash01(s * 5u);
+    AddGrassTuft(rx, z + 0.5f * CoverHash01(s * 13u), 0.006f,
+                 0.055f + 0.075f * CoverHash01(s * 17u),
+                 CoverHash01(s * 19u) > 0.7f ? grassDry : grass,
+                 0.6f + 3.0f * CoverHash01(s * 23u));
+  }
+
+  // Weeds pushing up through the kerb/walk joint, at the paving's own height.
+  for (int i = 0; i < 70; i++) {
+    const unsigned int s = (unsigned int)(i * 40503u + 7u);
+    const float z = -8.0f + 2.7f * (float)i + 1.2f * CoverHash01(s);
+    const float e = CoverHash01(s * 3u) > 0.5f ? 1.0f : -1.0f;
+    AddGrassTuft(kRoadX + e * (kRoadHalf + 0.34f), z, kKerbTopY + 0.004f,
+                 0.035f + 0.055f * CoverHash01(s * 5u), grassDry,
+                 1.0f + 3.0f * CoverHash01(s * 7u));
+  }
+
+  // Small clods and stones on the verge, so the gravel has pebbles to catch a
+  // shadow and break the flat read of the ground plane.
+  for (int i = 0; i < 90; i++) {
+    const unsigned int s = (unsigned int)(i * 2246822519u + 99u);
+    const float z = -8.0f + 1.9f * (float)i;
+    const bool right = CoverHash01(s * 3u) > 0.5f;
+    const float x = right ? rightOuter + 0.3f + 5.0f * CoverHash01(s * 5u)
+                          : leftOuter - 0.3f - 5.0f * CoverHash01(s * 7u);
+    const float r = 0.030f + 0.055f * CoverHash01(s * 11u);
+    AddBox({x, r * 0.55f, z}, {r, r * 0.55f, r * 0.9f},
+           {0.100f + 0.045f * CoverHash01(s * 13u),
+            0.096f + 0.030f * CoverHash01(s * 17u), 0.086f},
+           kMatGround);
+  }
+
+  // Dry leaf litter on the poured walk: flat quads, clear of the shadow pass.
+  for (int i = 0; i < 64; i++) {
+    const unsigned int s = (unsigned int)(i * 668265263u + 31u);
+    const float z = -6.0f + 2.9f * (float)i;
+    const float side = CoverHash01(s * 3u);
+    const float x = side > 0.5f
+                        ? kRoadX + kRoadHalf + 0.45f + 1.15f * CoverHash01(s * 5u)
+                        : kRoadX - kRoadHalf - 0.45f - 1.15f * CoverHash01(s * 7u);
+    const float y = kKerbTopY + 0.003f;
+    const float w = 0.03f + 0.03f * CoverHash01(s * 11u);
+    const float d = 0.05f + 0.04f * CoverHash01(s * 13u);
+    AddQuad({x - w, y, z - d}, {x + w, y, z - d}, {x + w, y, z + d},
+            {x - w, y, z + d}, litter, kMatLeaf);
+  }
+}
 // ------------------------------------------------------------ cross street
 // A second street meets the corridor at kCrossZ: a road with its own kerbs and
 // centre line, a line of poles down each footpath, houses on both sides and its
@@ -1758,9 +1905,81 @@ static void BuildSceneGeometry() {
     }
   }
 
+  // Verge grass, kerb weeds, stones and litter, once the road and walk exist so
+  // they sit on the finished paving rather than under it.
+  AddGroundCover();
+}
+
+// Reorder the index buffer into the always-draw span plus the z-bands. A
+// triangle whose depth extent is wider than a band goes in the span bucket: a
+// long road or kerb quad assigned to one band would vanish when that band is
+// culled, leaving a hole across the whole width. Everything else lands by
+// centroid, which is safe because a triangle can only be a few metres deep.
+// One triangle is "fine" when its own bounding box is under 12 cm: step bolts,
+// insulator sheds, small clamps, the last three centimetres of a fitting. Those
+// are invisible from seventy metres, so a far band stores them after the coarse
+// ones and the draw stops at the coarse count. Wires and arm steel are metres
+// long, so they stay in the coarse set at every range.
+static bool TriangleIsFine(const ObjVertex &a, const ObjVertex &b,
+                           const ObjVertex &c) {
+  const float dx = std::max(a.x, std::max(b.x, c.x)) - std::min(a.x, std::min(b.x, c.x));
+  const float dy = std::max(a.y, std::max(b.y, c.y)) - std::min(a.y, std::min(b.y, c.y));
+  const float dz = std::max(a.z, std::max(b.z, c.z)) - std::min(a.z, std::min(b.z, c.z));
+  return std::max(dx, std::max(dy, dz)) < 0.12f;
+}
+
+static void BuildDrawBands() {
+  const size_t tris = gIdx.size() / 3;
+  if (tris == 0) return;
+  std::vector<unsigned int> span;
+  std::vector<unsigned int> bands[kBandCount];
+  for (size_t t = 0; t < tris; t++) {
+    const unsigned int i0 = gIdx[t * 3 + 0], i1 = gIdx[t * 3 + 1], i2 = gIdx[t * 3 + 2];
+    const ObjVertex &a = gVerts[i0];
+    const ObjVertex &b = gVerts[i1];
+    const ObjVertex &c = gVerts[i2];
+    const float zmin = std::min(a.z, std::min(b.z, c.z));
+    const float zmax = std::max(a.z, std::max(b.z, c.z));
+    int which;
+    if (zmax - zmin > 22.0f) {
+      which = -1;                                  // the always-draw span
+    } else {
+      const float cz = (a.z + b.z + c.z) * (1.0f / 3.0f);
+      which = (int)std::floor((cz - kBandZ0) / kBandZSize);
+      if (which < 0 || which >= kBandCount) which = -1;
+    }
+    std::vector<unsigned int> &dst = (which < 0) ? span : bands[which];
+    dst.push_back(i0); dst.push_back(i1); dst.push_back(i2);
+  }
+  std::vector<unsigned int> ordered;
+  ordered.reserve(gIdx.size());
+  gSpanFirst = 0;
+  gSpanCount = (unsigned int)span.size();
+  ordered.insert(ordered.end(), span.begin(), span.end());
+  for (int b = 0; b < kBandCount; b++) {
+    std::vector<unsigned int> coarse, fine;
+    coarse.reserve(bands[b].size());
+    for (size_t k = 0; k < bands[b].size(); k += 3) {
+      const ObjVertex &a = gVerts[bands[b][k + 0]];
+      const ObjVertex &bb = gVerts[bands[b][k + 1]];
+      const ObjVertex &c = gVerts[bands[b][k + 2]];
+      std::vector<unsigned int> &dst = TriangleIsFine(a, bb, c) ? fine : coarse;
+      dst.push_back(bands[b][k + 0]);
+      dst.push_back(bands[b][k + 1]);
+      dst.push_back(bands[b][k + 2]);
+    }
+    gBands[b].first = (unsigned int)ordered.size();
+    gBands[b].essential = (unsigned int)coarse.size();
+    gBands[b].count = (unsigned int)(coarse.size() + fine.size());
+    ordered.insert(ordered.end(), coarse.begin(), coarse.end());
+    ordered.insert(ordered.end(), fine.begin(), fine.end());
+  }
+  gIdx.swap(ordered);
+  gBanded = true;
 }
 
 static void UploadSceneGeometry() {
+  BuildDrawBands();
   glGenVertexArrays(1, &gObjVao);
   glGenBuffers(1, &gObjVbo);
   glGenBuffers(1, &gObjIbo);
@@ -1844,12 +2063,25 @@ static const int kSunShadowMaxSize = 1024;
 static const int kSunShadowMaxSize = 2048;
 #endif
 
-static GLuint gSunShadowFbo = 0, gSunShadowTex = 0, gSunShadowDepthRb = 0;
+// Two cascades. The corridor is long and the sun is low, so in light space the
+// run's length folds into the map's lateral axis: a single map has to cover the
+// full 110 m extent and ends up at ~10 cm a texel. Splitting the light-space
+// footprint in half and giving each half its own map halves that texel. The two
+// maps share a light-space depth range, so the fragment shader picks the half
+// from the projected coordinate and the depth comparison is unchanged.
+static const int kSunCascades = 2;
+static GLuint gSunShadowFbo[kSunCascades] = {0, 0};
+static GLuint gSunShadowTex[kSunCascades] = {0, 0};
+static GLuint gSunShadowDepthRb[kSunCascades] = {0, 0};
 static Program gSunShadowProg;
 static int gSunShadowSize = 0;
 static bool gSunShadowReady = false, gSunShadowBuilt = false;
+// gSunLightVP fits the whole footprint: sampling uses it, so the split in the
+// shader is a plain 0.5 in projected space. gSunCascadeVP renders each half.
 static Mat4 gSunLightVP;
+static Mat4 gSunCascadeVP[kSunCascades];
 static float gSunShadowTexelWorld = 0.0f, gSunShadowBias = 0.0f, gSunShadowPush = 0.0f;
+static float gSunShadowSplit = 0.5f;
 
 // Bounding box of the corridor's world corners in light space. z is flipped to
 // a positive depth because a look-at view looks down its own -z.
@@ -1885,22 +2117,35 @@ static void UpdateSunLightMatrix(const Vec3 &sunDir) {
   // Whole-texel alignment in light space. The bounds and the sun are the only
   // inputs, so this grid is fixed in the world and never accumulates.
   const float side = std::max(box[1] - box[0], box[3] - box[2]);
-  gSunShadowTexelWorld = side / (float)gSunShadowSize;
-  const float texel = gSunShadowTexelWorld;
-  const float l = std::floor(box[0] / texel) * texel;
-  const float b = std::floor(box[2] / texel) * texel;
-  const float r = l + (float)gSunShadowSize * texel;
-  const float t = b + (float)gSunShadowSize * texel;
+  const float fullTexel = side / (float)gSunShadowSize;
+  const float l0 = std::floor(box[0] / fullTexel) * fullTexel;
+  const float b0 = std::floor(box[2] / fullTexel) * fullTexel;
+  const float r0 = l0 + (float)gSunShadowSize * fullTexel;
+  const float t0 = b0 + (float)gSunShadowSize * fullTexel;
   const float zn = box[4] - 2.0f, zf = box[5] + 2.0f;
-  Mat4 lightProj;
-  Mat4Ortho(lightProj, l, r, b, t, zn, zf);
-  Mat4Multiply(gSunLightVP, lightProj, lightView);
-  // One texel of depth, in the [0,1] units the shader compares against, and a
-  // caster push of about a texel and a half away from the sun (NDC is linear in
-  // this orthographic frustum).
+  // The full-footprint matrix is what the shader projects with, so its split at
+  // 0.5 lands exactly between the two halves.
+  Mat4 fullProj;
+  Mat4Ortho(fullProj, l0, r0, b0, t0, zn, zf);
+  Mat4Multiply(gSunLightVP, fullProj, lightView);
+
+  // Each cascade renders half the width at the same texture size: the stored
+  // texel is half the full map's. Both share the depth range, so the z the
+  // shader reads back is the depth either cascade wrote.
+  const float halfSpan = 0.5f * (r0 - l0);
+  for (int c = 0; c < kSunCascades; c++) {
+    const float lc = l0 + halfSpan * (float)c;
+    const float rc = lc + halfSpan;
+    Mat4 proj;
+    Mat4Ortho(proj, lc, rc, b0, t0, zn, zf);
+    Mat4Multiply(gSunCascadeVP[c], proj, lightView);
+  }
+  gSunShadowTexelWorld = halfSpan / (float)gSunShadowSize;
+  const float texel = gSunShadowTexelWorld;
   const float range = std::max(zf - zn, 1.0f);
   gSunShadowBias = texel / range;
   gSunShadowPush = 2.0f * (1.5f * texel + 0.02f) / range;
+  gSunShadowSplit = 0.5f;
 }
 
 static void CreateSunShadowResources() {
@@ -1925,28 +2170,33 @@ static void CreateSunShadowResources() {
     size *= 2;
   gSunShadowSize = size;
 
-  glGenTextures(1, &gSunShadowTex);
-  glBindTexture(GL_TEXTURE_2D, gSunShadowTex);
-  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, gSunShadowSize, gSunShadowSize, 0,
-               GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+  gSunShadowReady = true;
+  for (int c = 0; c < kSunCascades; c++) {
+    glGenTextures(1, &gSunShadowTex[c]);
+    glBindTexture(GL_TEXTURE_2D, gSunShadowTex[c]);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, gSunShadowSize, gSunShadowSize, 0,
+                 GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 
-  glGenRenderbuffers(1, &gSunShadowDepthRb);
-  glBindRenderbuffer(GL_RENDERBUFFER, gSunShadowDepthRb);
-  glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, gSunShadowSize,
-                        gSunShadowSize);
+    glGenRenderbuffers(1, &gSunShadowDepthRb[c]);
+    glBindRenderbuffer(GL_RENDERBUFFER, gSunShadowDepthRb[c]);
+    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, gSunShadowSize,
+                          gSunShadowSize);
 
-  glGenFramebuffers(1, &gSunShadowFbo);
-  glBindFramebuffer(GL_FRAMEBUFFER, gSunShadowFbo);
-  glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
-                         gSunShadowTex, 0);
-  glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER,
-                            gSunShadowDepthRb);
-  gSunShadowReady = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
-  glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glGenFramebuffers(1, &gSunShadowFbo[c]);
+    glBindFramebuffer(GL_FRAMEBUFFER, gSunShadowFbo[c]);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+                           gSunShadowTex[c], 0);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER,
+                              gSunShadowDepthRb[c]);
+    gSunShadowReady =
+        gSunShadowReady &&
+        glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  }
   if (!gSunShadowReady)
     SCENE2_LOG("scene2: shadow target is incomplete - the poles keep their painted "
                "ground strips");
@@ -1957,8 +2207,6 @@ static void BuildSunShadowMap() {
   gSunShadowBuilt = true;
   UpdateSunLightMatrix(SunDirFixed());
 
-  glBindFramebuffer(GL_FRAMEBUFFER, gSunShadowFbo);
-  glViewport(0, 0, gSunShadowSize, gSunShadowSize);
   glDisable(GL_BLEND);
   // Two-sided casting: wires and signs are single-sided, and culling either
   // face would punch holes that read as detached shadows.
@@ -1966,17 +2214,24 @@ static void BuildSunShadowMap() {
   glEnable(GL_DEPTH_TEST);
   glDepthMask(GL_TRUE);
   glDepthFunc(GL_LEQUAL);
-  // Far = the packed depth of 1.0: red and green both saturate, so a texel no
-  // caster covered reads as "nothing in the way".
-  glClearColor(1.0f, 1.0f, 0.0f, 1.0f);
-  glClearDepthf(1.0f);
-  glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-
   glUseProgram(gSunShadowProg.handle);
-  glUniformMatrix4fv(gSunShadowProg.loc("uLightVP"), 1, GL_FALSE, gSunLightVP.data());
   glUniform1f(gSunShadowProg.loc("uDepthPush"), gSunShadowPush);
   glBindVertexArray(gSunShadowVao);
-  glDrawElements(GL_TRIANGLES, gSunShadowIndexCount, GL_UNSIGNED_INT, nullptr);
+  // Both halves see the whole caster list: each caster's shadow lands under
+  // its own light-space footprint, so the half's frustum drops the casters
+  // that cannot reach it and keeps the rest. Rendering runs once at load.
+  for (int c = 0; c < kSunCascades; c++) {
+    glBindFramebuffer(GL_FRAMEBUFFER, gSunShadowFbo[c]);
+    glViewport(0, 0, gSunShadowSize, gSunShadowSize);
+    // Far = the packed depth of 1.0: red and green both saturate, so a texel
+    // no caster covered reads as "nothing in the way".
+    glClearColor(1.0f, 1.0f, 0.0f, 1.0f);
+    glClearDepthf(1.0f);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    glUniformMatrix4fv(gSunShadowProg.loc("uLightVP"), 1, GL_FALSE,
+                       gSunCascadeVP[c].data());
+    glDrawElements(GL_TRIANGLES, gSunShadowIndexCount, GL_UNSIGNED_INT, nullptr);
+  }
   glBindVertexArray(0);
 
   glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -1985,9 +2240,10 @@ static void BuildSunShadowMap() {
   glEnable(GL_CULL_FACE);
   glCullFace(GL_BACK);
   glDepthFunc(GL_LEQUAL);
-  SCENE2_LOG("scene2: sun shadow map %dx%d, %.1f cm per texel, %d caster triangles",
-             gSunShadowSize, gSunShadowSize, gSunShadowTexelWorld * 100.0f,
-             gSunShadowIndexCount / 3);
+  SCENE2_LOG("scene2: sun shadow map %d cascades at %dx%d, %.1f cm per texel, "
+             "%d caster triangles each",
+             kSunCascades, gSunShadowSize, gSunShadowSize,
+             gSunShadowTexelWorld * 100.0f, gSunShadowIndexCount / 3);
 }
 
 // ------------------------------------------------------------------- sky mesh
@@ -2287,17 +2543,50 @@ static void DrawGrid(const Mat4 &view, const Vec3 &eye, double timeSec) {
   // analytic path never samples the cube and a failed map leaves the shadow
   // path disabled.
   glActiveTexture(GL_TEXTURE2);
-  glBindTexture(GL_TEXTURE_2D, gSunShadowTex);
+  glBindTexture(GL_TEXTURE_2D, gSunShadowTex[0]);
   glUniform1i(gObjProg.loc("uShadowMap"), 2);
+  glActiveTexture(GL_TEXTURE3);
+  glBindTexture(GL_TEXTURE_2D, gSunShadowTex[1]);
+  glUniform1i(gObjProg.loc("uShadowMapB"), 3);
   glActiveTexture(GL_TEXTURE1);
   glUniform1i(gObjProg.loc("uSkyEnvTex"), 1);
   glActiveTexture(GL_TEXTURE0);
+  glUniform1f(gObjProg.loc("uShadowSplit"), gSunShadowSplit);
   if (gSunShadowReady)
     glUniform2f(gObjProg.loc("uShadowTexel"), 1.0f / (float)gSunShadowSize,
                 1.0f / (float)gSunShadowSize);
   else
     glUniform2f(gObjProg.loc("uShadowTexel"), 1.0f / 1024.0f, 1.0f / 1024.0f);
-  glDrawElements(GL_TRIANGLES, gObjIndexCount, GL_UNSIGNED_INT, nullptr);
+  if (!gBanded) {
+    glDrawElements(GL_TRIANGLES, gObjIndexCount, GL_UNSIGNED_INT, nullptr);
+  } else {
+    // Keep the bands down to forty metres behind the eye. A short triangle can
+    // only reach eleven metres past its centroid, so anything lower than that
+    // is entirely behind the dolly and cannot be seen. When that is band 0 the
+    // whole buffer goes in one call, so the near end of the run costs exactly
+    // what it did before.
+    const float need = (eye.z - 40.0f - kBandZ0) / kBandZSize - 1.0f;
+    int first = (int)std::ceil(need);
+    if (first > kBandCount) first = kBandCount;
+    if (first <= 0) {
+      glDrawElements(GL_TRIANGLES, gObjIndexCount, GL_UNSIGNED_INT, nullptr);
+    } else {
+      if (gSpanCount)
+        glDrawElements(GL_TRIANGLES, (GLsizei)gSpanCount, GL_UNSIGNED_INT,
+                       (void *)(size_t)(gSpanFirst * sizeof(unsigned int)));
+      for (int b = first; b < kBandCount; b++) {
+        const float bandStart = kBandZ0 + (float)b * kBandZSize;
+        // Past eighty metres the sub-12 cm hardware is gone: draw the coarse
+        // front of the band and stop. Nearer bands draw every triangle.
+        const bool far = bandStart > eye.z + 80.0f;
+        const GLsizei count =
+            (GLsizei)(far ? gBands[b].essential : gBands[b].count);
+        if (!count) continue;
+        glDrawElements(GL_TRIANGLES, count, GL_UNSIGNED_INT,
+                       (void *)(size_t)(gBands[b].first * sizeof(unsigned int)));
+      }
+    }
+  }
   glBindVertexArray(0);
   glEnable(GL_CULL_FACE);
 }

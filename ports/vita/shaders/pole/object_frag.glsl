@@ -43,12 +43,14 @@ uniform mediump samplerCube uSkyEnvTex;
 uniform float uEnvMaxLod;
 uniform float uEnvCube;      // 1 = sample the cube, 0 = analytic dusk sky
 
-uniform highp sampler2D uShadowMap;
+uniform highp sampler2D uShadowMap;   // cascade 0: light-space x < 0.5
+uniform highp sampler2D uShadowMapB;  // cascade 1: light-space x > 0.5
 uniform mat4  uLightVP;
 uniform vec2  uShadowTexel;
 uniform float uShadowBias;
 uniform float uShadowNoffset;
 uniform float uShadowEnabled;
+uniform float uShadowSplit;
 
 const float kMatPaint     = 0.0;
 const float kMatWood      = 1.0;
@@ -136,6 +138,9 @@ float unpackShadowDepth(vec4 p) {
 
 float shadowFactor(vec3 P, vec3 N, float NoL, float dist) {
     if (uShadowEnabled < 0.5) return 1.0;
+    // Project with the whole-footprint matrix; its x splits the two cascades at
+    // uShadowSplit (0.5). Each half is stored at full resolution, so a half map
+    // is sampled with x stretched back across its own [0,1].
     vec4 lp = uLightVP * vec4(P + N * uShadowNoffset, 1.0);
     vec3 sc = lp.xyz / max(lp.w, 1e-5);
     sc = sc * 0.5 + 0.5;
@@ -155,16 +160,38 @@ float shadowFactor(vec3 P, vec3 N, float NoL, float dist) {
     mat2 rot = mat2(cos(angle), sin(angle), -sin(angle), cos(angle));
     const int kTaps = 16;
     float radius = 2.8 + clamp(dist * 0.09, 0.0, 3.2);
-    float sum = 0.0;
-    for (int i = 0; i < kTaps; i++) {
-        float fi = float(i) + 0.5;
-        float r = sqrt(fi / float(kTaps)) * radius;
-        float theta = fi * 2.39996323; // golden angle, evenly spread
-        vec2 o = rot * vec2(cos(theta), sin(theta)) * r;
-        sum += step(sc.z - bias,
-                    unpackShadowDepth(texture2D(uShadowMap, sc.xy + o * uShadowTexel)));
+    // Blend a couple of texels either side of the split so a shadow crossing it
+    // does not show a step. Away from the band only the near cascade is read.
+    float band = uShadowTexel.x;
+    float t = smoothstep(uShadowSplit - band, uShadowSplit + band, sc.x);
+    float sumA = 1.0, sumB = 1.0;
+    if (sc.x < uShadowSplit + band) {
+        vec2 uv = vec2(clamp(sc.x * 2.0, 0.0, 1.0), sc.y);
+        float sum = 0.0;
+        for (int i = 0; i < kTaps; i++) {
+            float fi = float(i) + 0.5;
+            float r = sqrt(fi / float(kTaps)) * radius;
+            float theta = fi * 2.39996323;
+            vec2 o = rot * vec2(cos(theta), sin(theta)) * r;
+            sum += step(sc.z - bias,
+                        unpackShadowDepth(texture2D(uShadowMap, uv + o * uShadowTexel)));
+        }
+        sumA = sum / float(kTaps);
     }
-    return sum / float(kTaps);
+    if (sc.x > uShadowSplit - band) {
+        vec2 uv = vec2(clamp((sc.x - uShadowSplit) * 2.0, 0.0, 1.0), sc.y);
+        float sum = 0.0;
+        for (int i = 0; i < kTaps; i++) {
+            float fi = float(i) + 0.5;
+            float r = sqrt(fi / float(kTaps)) * radius;
+            float theta = fi * 2.39996323;
+            vec2 o = rot * vec2(cos(theta), sin(theta)) * r;
+            sum += step(sc.z - bias,
+                        unpackShadowDepth(texture2D(uShadowMapB, uv + o * uShadowTexel)));
+        }
+        sumB = sum / float(kTaps);
+    }
+    return mix(sumA, sumB, t);
 }
 
 // ------------------------------------------------------------------ materials
