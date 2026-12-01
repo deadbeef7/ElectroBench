@@ -34,6 +34,7 @@
 #endif
 
 #include "../lib/asset_path.hxx"
+#include "../lib/framestats.hxx"
 #include "post.hxx"
 
 extern bool gWindowedMode;
@@ -664,6 +665,9 @@ static double gResultsElapsed = 0.0, gResultsFps = 0.0, gResultsScore = 0.0;
 static double gResultsShownAt = 0.0;
 static const double kResultsScreenSeconds = 4.0;
 double gFusedOgScore = 0.0; // read by main.cxx for the combined results screen
+framestats::Summary gFusedOgTiming;  // ... and for its frame-time / GPU block
+static framestats::Stats gFrameStats;
+static framestats::GpuTimer gGpuTimer;
 
 static void RenderHUD();
 static void RenderResults();
@@ -1171,6 +1175,9 @@ static void RenderScene() {
   lastFrame = now;
   if (dt > 0.1) dt = 0.1;
   gSimTime += dt;
+  gFrameStats.Add(dt);
+  // Time this frame's GL work on the GPU, from here to just before the swap.
+  gGpuTimer.Begin();
 
   const float t = (float)gSimTime;
   UpdateCamera(t);
@@ -1255,6 +1262,7 @@ static void RenderScene() {
     }
   }
 
+  gGpuTimer.End();
   SDL_GL_SwapWindow(gWindow);
 
   gFrameCount++;
@@ -1279,6 +1287,8 @@ static void RenderScene() {
                 elapsed, fps, score);
     std::fflush(stdout);
     gFusedOgScore = score;
+    framestats::Fill(gFusedOgTiming, gFrameStats, gGpuTimer);
+    framestats::Print(gFusedOgTiming, "scene 1 (range)");
     gResultsElapsed = elapsed;
     gResultsFps = fps;
     gResultsScore = score;

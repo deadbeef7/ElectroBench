@@ -23,6 +23,7 @@
 #include <SDL2/SDL_opengl.h>
 
 #include "../lib/asset_path.hxx"
+#include "../lib/framestats.hxx"
 #include "post.hxx"
 
 extern bool gWindowedMode;
@@ -426,6 +427,9 @@ static double gResultsShownAt = 0.0;
 static const double kResultsScreenSeconds = 4.0;
 static const char *gSceneName = "Scene 2";
 double gFusedTideScore = 0.0;
+framestats::Summary gFusedTideTiming;  // read by main.cxx for its frame-time block
+static framestats::Stats gFrameStats;
+static framestats::GpuTimer gGpuTimer;
 static bool gFusedDone = false;
 static bool gStandaloneScene = false;
 static int gFrame = 0, gFps = 0, gFrameAccum = 0;
@@ -818,6 +822,14 @@ static void RenderScene() {
     return;
   }
 
+  static double lastFrame = -1.0;
+  if (lastFrame < 0.0) lastFrame = now;
+  double frameDt = now - lastFrame;
+  lastFrame = now;
+  gFrameStats.Add(frameDt);
+  // Time this frame's GL work on the GPU, from here to just before the swap.
+  gGpuTimer.Begin();
+
   float t = (float)(now - gStartTime); 
   if (!gShotTimes.empty() && gNextShot < gShotTimes.size() &&
       t >= gShotTimes[gNextShot]) {
@@ -868,6 +880,7 @@ static void RenderScene() {
       }
     }
 
+    gGpuTimer.End();
     SDL_GL_SwapWindow(gWindow);
 
   // ---- fps + benchmark timer ----
@@ -892,6 +905,8 @@ static void RenderScene() {
                 elapsed, fps, score);
     std::fflush(stdout);
     gFusedTideScore = score; 
+    framestats::Fill(gFusedTideTiming, gFrameStats, gGpuTimer);
+    framestats::Print(gFusedTideTiming, "scene 2 (ocean)");
     gResultsElapsed = elapsed;
     gResultsFps = fps;
     gResultsScore = score;

@@ -310,6 +310,7 @@ static const float kMatConcrete = 16.0f;
 static const Vec3 kConcreteGrey{0.212f, 0.216f, 0.218f};
 
 static const Vec3 kCeramic{0.780f, 0.760f, 0.700f};   // insulator glaze
+static const Vec3 kPolymer{0.360f, 0.368f, 0.378f};   // grey silicone insulator
 static const Vec3 kCable{0.055f, 0.050f, 0.055f};    // rubber wire
 static const Vec3 kCableOld{0.085f, 0.075f, 0.070f};
 static const Vec3 kMetal{0.190f, 0.195f, 0.200f};   
@@ -504,6 +505,11 @@ static void AddWire(const Vec3 &a, const Vec3 &b, float sag, float radius,
     centres[i] = WirePoint(a, b, sag, (float)i / samples);
   }
   unsigned int start = (unsigned int)gVerts.size();
+  // A drop thinner than a shadow-map texel cannot hold a shadow of its own: it
+  // only covers part of one cell, so the comparison flips across the whole cell
+  // and the run reads on the ground as a dashed comb. Mark those vertices so the
+  // caster pass skips them (alpha is unused by the cable material itself).
+  const float casterAlpha = (mat == kMatCable && radius < 0.018f) ? 0.0f : 1.0f;
   for (int i = 0; i <= samples; i++) {
     Vec3 t0 = centres[i < samples ? i + 1 : i];
     Vec3 t1 = centres[i > 0 ? i - 1 : i];
@@ -513,7 +519,7 @@ static void AddWire(const Vec3 &a, const Vec3 &b, float sag, float radius,
     for (int k = 0; k < 4; k++) {
       float a2 = (float)k * 1.5707963f;
       Vec3 n = Vec3Add(Vec3Scale(s2, std::cos(a2)), Vec3Scale(u2, std::sin(a2)));
-      PushVert(Vec3Add(centres[i], Vec3Scale(n, radius)), n, color, mat);
+      PushVert(Vec3Add(centres[i], Vec3Scale(n, radius)), n, color, mat, casterAlpha);
     }
   }
   for (int i = 0; i < samples; i++) {
@@ -612,12 +618,22 @@ static std::vector<PoleSpec> gLineA, gLineB;
 
 // geometry and the wire attachment cannot drift apart again.
 static void AddInsulator(const Vec3 &ib) {
-  AddCylinder(ib, Vec3Add(ib, Vec3{0, 0.055f, 0}), 0.044f, 0.040f, 6, kMetal,
+  // Polymer post insulator: a slim fibreglass rod under three silicone sheds and
+  // a covered top clamp, in place of the glazed ceramic stack the run used to
+  // carry. It keeps the same 0.213 m height, so every wire that ends on it and
+  // every arm hole it bolts into stays exactly where it was.
+  AddCylinder(ib, Vec3Add(ib, Vec3{0, 0.050f, 0}), 0.044f, 0.040f, 6, kMetal,
               kMatMetal);
-  AddCylinder(Vec3Add(ib, Vec3{0, 0.055f, 0}), Vec3Add(ib, Vec3{0, 0.175f, 0}),
-              0.050f, 0.061f, 8, kCeramic, kMatCeramic);
+  AddCylinder(Vec3Add(ib, Vec3{0, 0.050f, 0}), Vec3Add(ib, Vec3{0, 0.175f, 0}),
+              0.023f, 0.021f, 6, kPolymer, kMatPaint);
+  for (int s = 0; s < 3; s++) {
+    const float y = 0.066f + 0.036f * (float)s;
+    AddCylinder(Vec3Add(ib, Vec3{0, y, 0}), Vec3Add(ib, Vec3{0, y + 0.026f, 0}),
+                0.060f - 0.005f * (float)s, 0.046f - 0.004f * (float)s, 8,
+                kPolymer, kMatPaint);
+  }
   AddCylinder(Vec3Add(ib, Vec3{0, 0.175f, 0}), Vec3Add(ib, Vec3{0, 0.213f, 0}),
-              0.061f, 0.038f, 8, kCeramic, kMatCeramic);
+              0.038f, 0.034f, 6, kMetal, kMatMetal);
 }
 
 static void AddStepBolts(const PoleSpec &p, float from, float to, float side) {
@@ -687,6 +703,29 @@ static void AddSlackLoop(const PoleSpec &p, float h, float side, float radius) {
   }
   AddWire(prev, a, 0.0f, 0.0115f, 2, kCable, kMatCable);
 }
+// The fibre splice closure that a modernised run wears: a black gel-sealed
+// cylinder in a stainless band on a short bracket, with its drop tails leaving
+// the bottom cap. It sits where the old cast-iron junction boxes did.
+static void AddFiberClosure(const PoleSpec &p, float side) {
+  const float h = p.height - 2.05f;
+  const Vec3 a = PoleAxisAt(p, h);
+  const float r = TrunkRadius(p, h);
+  const float cx = a.x + side * (r + 0.14f);
+  AddCylinder({a.x, h - 0.06f, a.z}, {a.x, h + 0.06f, a.z}, r + 0.030f,
+              r + 0.030f, 8, kSteelArm, kMatSteel);
+  AddBox({a.x + side * (r + 0.06f), h, a.z}, {0.075f, 0.030f, 0.050f}, kSteelArm,
+         kMatSteel);
+  const Vec3 black{0.045f, 0.046f, 0.052f};
+  AddCylinder({cx, h - 0.30f, a.z}, {cx, h + 0.30f, a.z}, 0.108f, 0.108f, 10,
+              black, kMatPaint);
+  for (float dy : {-0.30f, 0.30f})
+    AddCylinder({cx, h + dy - 0.028f, a.z}, {cx, h + dy + 0.028f, a.z}, 0.118f,
+                0.118f, 10, kMetal, kMatMetal);
+  for (float dz : {-0.045f, 0.045f})
+    AddWire({cx, h - 0.33f, a.z + dz}, {cx - side * 0.06f, h - 0.62f, a.z + dz},
+            0.04f, 0.009f, 5, kCable, kMatCable);
+}
+
 static void AddPylon(float x, float z, float height) {
   const Vec3 steel{0.170f, 0.172f, 0.180f};
   const Vec3 galv{0.215f, 0.220f, 0.232f};
@@ -835,10 +874,18 @@ static void AddPole(const PoleSpec &p, bool concrete = false) {
          kMetal, kMatMetal);
   AddBox({arm2C.x + side * 0.16f, arm2Y, arm2C.z}, {0.028f, 0.098f, 0.062f},
          kMetal, kMatMetal);
-  AddCylinder(top, Vec3Add(top, Vec3{0, 0.18f, 0}), 0.05f, 0.058f, 8, kCeramic,
-              kMatCeramic);
+  // Pole-top post: the same polymer insulator as the arms, standing on the
+  // shaft cap, with the steel top fitting the top wire lands on.
+  AddCylinder(top, Vec3Add(top, Vec3{0, 0.18f, 0}), 0.034f, 0.028f, 6, kPolymer,
+              kMatPaint);
+  for (int s = 0; s < 3; s++) {
+    const float y = 0.030f + 0.042f * (float)s;
+    AddCylinder(Vec3Add(top, Vec3{0, y, 0}), Vec3Add(top, Vec3{0, y + 0.030f, 0}),
+                0.062f - 0.006f * (float)s, 0.047f - 0.004f * (float)s, 8, kPolymer,
+                kMatPaint);
+  }
   AddCylinder(Vec3Add(top, Vec3{0, 0.18f, 0}), Vec3Add(top, Vec3{0, 0.24f, 0}),
-              0.058f, 0.038f, 8, kCeramic, kMatCeramic);
+              0.040f, 0.032f, 6, kMetal, kMatMetal);
   AddCylinder({top.x + side * 0.06f, p.height - 0.20f, top.z},
               {top.x + side * 0.13f, p.height + 0.60f, top.z}, 0.021f, 0.010f, 5,
               kSteelGalv, kMatSteel);
@@ -919,6 +966,10 @@ static void AddPole(const PoleSpec &p, bool concrete = false) {
                 kSteelArm, kMatSteel);
     AddBox({cx, 4.06f, ca.z}, {0.055f, 0.045f, 0.115f}, kSteelArm, kMatSteel);
   }
+
+  // A modernised run carries its fibre in a closure on the road face of every
+  // third pole, next to the telecom bracket it feeds.
+  if ((((int)(p.z * 6.0f)) % 3) == 2) AddFiberClosure(p, side);
 
   if (p.transformer) {
     Vec3 tc{armC.x + 0.62f, armY - 1.42f, armC.z + 0.44f};
@@ -1126,12 +1177,17 @@ static void AddStreetLight(const PoleSpec &p, float side) {
   float armY = p.height - 2.35f;
   Vec3 a = PoleAxisAt(p, armY);
   float tipx = a.x + side * 2.15f;
-  AddCylinder({a.x, armY, a.z}, {tipx, armY + 0.30f, a.z}, 0.055f, 0.045f, 6,
-              {0.140f, 0.138f, 0.135f}, kMatMetal);
-  AddBox({tipx + side * 0.12f, armY + 0.26f, a.z}, {0.26f, 0.07f, 0.15f},
-         {0.150f, 0.148f, 0.145f}, kMatMetal);
-  AddBox({tipx + side * 0.12f, armY + 0.145f, a.z}, {0.21f, 0.045f, 0.12f},
-         {0.88f, 0.68f, 0.42f}, kMatGlow);
+  // Modern flat LED luminaire on a taper aluminium arm: a thin housing with a
+  // wide lens under it and a photocell on top, where the old cobra head sat.
+  AddCylinder({a.x, armY, a.z}, {tipx, armY + 0.26f, a.z}, 0.052f, 0.034f, 6,
+              {0.245f, 0.252f, 0.262f}, kMatMetal);
+  AddBox({tipx + side * 0.16f, armY + 0.222f, a.z}, {0.30f, 0.030f, 0.108f},
+         {0.255f, 0.262f, 0.272f}, kMatMetal);
+  AddBox({tipx + side * 0.16f, armY + 0.180f, a.z}, {0.265f, 0.014f, 0.092f},
+         {0.92f, 0.90f, 0.84f}, kMatGlow);
+  AddCylinder({tipx + side * 0.02f, armY + 0.252f, a.z},
+              {tipx + side * 0.02f, armY + 0.290f, a.z}, 0.026f, 0.020f, 6,
+              {0.30f, 0.30f, 0.31f}, kMatMetal);
 }
 static void AddVendingMachine(float x, float z, float face) {
   AddBox({x, 0.78f, z}, {0.42f, 0.78f, 0.32f}, {0.185f, 0.150f, 0.120f},
@@ -1472,8 +1528,8 @@ static void BuildSceneGeometry() {
       const PoleSpec &a = lineA[i];
       const PoleSpec &b = *nearestOnB(a.z);
       const float topH = std::min(a.height, b.height) - 0.45f;
-      for (int k = 0; k < 9; k++) {
-        const float u = (float)k / 9.0f;
+      for (int k = 0; k < 14; k++) {
+        const float u = (float)k / 14.0f;
         float h = 4.15f + 4.6f * u + 0.16f * std::sin((float)i * 1.9f + u * 6.0f);
         h = std::min(h, topH);
         const Vec3 pa = PoleAxisAt(a, h);
@@ -1487,6 +1543,22 @@ static void BuildSceneGeometry() {
         AddWire(p, q, 0.09f + 0.05f * (float)(k % 3),
                 0.008f + 0.006f * (float)((k + i) % 3), 12,
                 (k % 3 == 0) ? kCable : kCableOld, kMatCable);
+      }
+      // A lower tier of service crossings at head height: the short drops
+      // that jump the road between the poles, where the telecom bundles peel
+      // off. They fill the gap between the conductors and the street and are
+      // what makes the run read as a modern, heavily wired corridor.
+      for (int k = 0; k < 5; k++) {
+        const float u = (float)k / 5.0f;
+        float h = 3.30f + 0.80f * u + 0.10f * std::sin((float)i * 2.3f + u * 5.0f);
+        const Vec3 pa = PoleAxisAt(a, h);
+        const Vec3 pb = PoleAxisAt(b, h);
+        Vec3 p = PoleSurfaceToward(a, h, pb);
+        Vec3 q = PoleSurfaceToward(b, h, pa);
+        p.z += 0.020f * (float)((k + i) % 3) - 0.03f;
+        q.z -= 0.020f * (float)((k + 2 * i) % 3) - 0.03f;
+        AddWire(p, q, 0.15f + 0.05f * (float)(k % 2),
+                0.009f + 0.005f * (float)((k + i) % 2), 10, kCableOld, kMatCable);
       }
       // a fat static wire right across the tops, every other bay
       if ((i % 2) == 0) {
@@ -1524,6 +1596,8 @@ static void BuildSceneGeometry() {
                      i * 2 + 1, 0.027f, 12, kCable);
     AddTelecomBundle(TelecomBracketTop(p, 0.85f), TelecomBracketTop(q, 0.85f),
                      i * 2 + 2, 0.027f, 12, kCable);
+    AddTelecomBundle(TelecomBracketTop(p, 0.62f), TelecomBracketTop(q, 0.62f),
+                     i * 2 + 7, 0.024f, 12, kCable);
     if ((i % 2) == 0)
       AddTelecomBundle(TelecomBracketTop(p, 0.50f), TelecomBracketTop(q, 0.50f),
                        i * 2 + 13, 0.024f, 12, kCableOld);
@@ -1667,15 +1741,15 @@ static void UploadSceneGeometry() {
   gSunCasterIdx.clear();
   gSunCasterIdx.reserve(gIdx.size());
   for (size_t i = 0; i + 2 < gIdx.size(); i += 3) {
-    bool flatReceiver = true;
+    bool flatReceiver = true, tooThin = false;
     for (int k = 0; k < 3; k++) {
       const ObjVertex &v = gVerts[gIdx[i + (size_t)k]];
+      if (v.alpha < 0.5f) tooThin = true;
       if (std::fabs(v.y) > 0.06f || std::fabs(v.ny) < 0.9f) {
         flatReceiver = false;
-        break;
       }
     }
-    if (flatReceiver) continue;
+    if (flatReceiver || tooThin) continue;
     gSunCasterIdx.push_back(gIdx[i]);
     gSunCasterIdx.push_back(gIdx[i + 1]);
     gSunCasterIdx.push_back(gIdx[i + 2]);
@@ -1704,8 +1778,13 @@ static void UploadSceneGeometry() {
 // The bounds cover the stretch of corridor the camera actually travels and the
 // houses either side of it; the scene's backdrop runs out to 900 m, which would
 // push a single map to half a metre per texel.
-static const Vec3 kSunShadowMin{-45.0f, 0.0f, -10.0f};
-static const Vec3 kSunShadowMax{45.0f, 26.0f, 200.0f};
+// The box is fitted to the casters, not to the backdrop: the poles are under
+// 9 m, the houses under 7 m, and nothing outside the corridor's own five-metre
+// setback casts into it. A tall box is expensive here because the sun sits
+// close to the horizon, so every metre of height folds back into the map's
+// footprint and coarsens every texel the ground is compared against.
+static const Vec3 kSunShadowMin{-26.0f, 0.0f, -6.0f};
+static const Vec3 kSunShadowMax{30.0f, 12.0f, 178.0f};
 #ifdef ELECTROBENCH_VITA
 // The Vita's GL textures and the map's depth surface both live in its 112 MB of
 // CDRAM, next to the HDR targets and the scene batch.
@@ -1770,7 +1849,7 @@ static void UpdateSunLightMatrix(const Vec3 &sunDir) {
   // this orthographic frustum).
   const float range = std::max(zf - zn, 1.0f);
   gSunShadowBias = texel / range;
-  gSunShadowPush = 2.0f * (1.5f * texel + 0.05f) / range;
+  gSunShadowPush = 2.0f * (1.5f * texel + 0.02f) / range;
 }
 
 static void CreateSunShadowResources() {
@@ -1788,8 +1867,10 @@ static void CreateSunShadowResources() {
   GLint maxTex = 1024;
   glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxTex);
   int size = 512;
+  // Aim for three centimetres a texel: the ground here is seen from 1.5 m, so
+  // a coarser map is what turns a pole's cast into a row of blocks.
   while (size < kSunShadowMaxSize && size * 2 <= maxTex &&
-         (float)size < side / 0.06f)
+         (float)size < side / 0.03f)
     size *= 2;
   gSunShadowSize = size;
 

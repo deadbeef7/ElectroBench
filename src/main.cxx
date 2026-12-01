@@ -7,6 +7,7 @@
 // OpenGL 2.1 compatibility context after the three scenes have finished.
 
 #include "../lib/asset_path.hxx"
+#include "../lib/framestats.hxx" // frame-time percentiles and the GPU timer summary
 #include "../lib/util.hxx" // owns the lodepng definitions the scenes decode with
 #include "font_atlas.hxx"
 
@@ -64,6 +65,7 @@ void BenchApplyDesktopFullscreen(SDL_Window *win) {
 // ------------------------------------------------------------- scene entry
 int RunGunScene(bool *gaveUpOut);              // scene 1 (GL 3.3 range)
 extern double gFusedOgScore;                   // scene 1's final score
+extern framestats::Summary gFusedOgTiming;
 int  GunSceneParseArgs(int argc, char **argv);
 void GunSceneSetScreenshot(const char *path);
 void GunSceneSetShotTime(float t);
@@ -71,6 +73,7 @@ void GunSceneSetStandalone(bool standalone);
 
 int RunOceanScene(bool *gaveUpOut);            // scene 2 (GL 3.3 ocean)
 extern double gFusedTideScore;
+extern framestats::Summary gFusedTideTiming;
 int  OceanSceneParseArgs(int argc, char **argv);
 void OceanSceneSetScreenshot(const char *path);
 void OceanSceneSetShotTime(float t);
@@ -78,6 +81,7 @@ void OceanSceneSetStandalone(bool standalone);
 
 int RunPoleScene(bool *gaveUpOut);             // scene 3 (GL 3.3 power lines)
 extern double gFusedPoleScore;
+extern framestats::Summary gFusedPoleTiming;
 int  PoleSceneParseArgs(int argc, char **argv);
 void PoleSceneSetScreenshot(const char *path);
 void PoleSceneSetShotTime(float t);
@@ -175,6 +179,15 @@ static void RenderResults() {
   glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
   char big[96], hint[96], line1[96], line2[96], line3[96];
+  char frameLine[192] = "", gpuLine[160] = "";
+  framestats::Summary timing;
+  framestats::Accumulate(timing, gFusedOgTiming);
+  if (gFusedTideRan) framestats::Accumulate(timing, gFusedTideTiming);
+  if (gFusedPoleRan) framestats::Accumulate(timing, gFusedPoleTiming);
+  if (timing.ran) {
+    framestats::FormatFrame(timing, frameLine, sizeof(frameLine));
+    framestats::FormatGpu(timing, gpuLine, sizeof(gpuLine));
+  }
   int scenesRan = 1 + (gFusedTideRan ? 1 : 0) + (gFusedPoleRan ? 1 : 0);
   double sum = gFusedOgScore;
   if (gFusedTideRan) sum += gFusedTideScore;
@@ -210,8 +223,15 @@ static void RenderResults() {
   HudText(cx - HudTextWidth(line1, 2.0f) * 0.5f, cy + 8.0f, line1);
   HudText(cx - HudTextWidth(line2, 2.0f) * 0.5f, cy + 34.0f, line2);
   HudText(cx - HudTextWidth(line3, 2.0f) * 0.5f, cy + 60.0f, line3);
+
+  // Frame-time spread and what the GPU itself spent per frame, folded over
+  // every scene this run actually played.
+  glColor4f(0.48f, 0.62f, 0.70f, 1.0f);
+  if (frameLine[0]) HudText(cx - HudTextWidth(frameLine, 2.0f) * 0.5f, cy + 92.0f, frameLine);
+  if (gpuLine[0]) HudText(cx - HudTextWidth(gpuLine, 2.0f) * 0.5f, cy + 118.0f, gpuLine);
+
   glColor4f(0.40f, 0.48f, 0.55f, 1.0f);
-  HudText(cx - HudTextWidth(hint, 2.0f) * 0.5f, cy + 132.0f, hint);
+  HudText(cx - HudTextWidth(hint, 2.0f) * 0.5f, cy + 150.0f, hint);
 
   glEnable(GL_DEPTH_TEST);
   glMatrixMode(GL_PROJECTION);
@@ -396,6 +416,13 @@ int main(int argc, char **argv) {
   std::printf("Fused Results - Range : %.0f | Ocean : %.0f | "
               "Power lines : %.0f\n",
               gFusedOgScore, gFusedTideScore, gFusedPoleScore);
+  {
+    framestats::Summary timing;
+    framestats::Accumulate(timing, gFusedOgTiming);
+    if (gFusedTideRan) framestats::Accumulate(timing, gFusedTideTiming);
+    if (gFusedPoleRan) framestats::Accumulate(timing, gFusedPoleTiming);
+    framestats::Print(timing, "combined run");
+  }
   std::fflush(stdout);
 
   RunResultsScreen();
