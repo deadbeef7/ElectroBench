@@ -54,6 +54,12 @@ At the junction, the eye turning down the side street's own line of poles:
 
 ![Scene 3 in motion](docs/screenshots/lain_lines.gif)
 
+# Scores
+
+- Toshiba P200 with overclocked ATI GPU (650 MHz core, 560 MHz memory):
+
+<img width="1440" height="900" alt="electrobench-results" src="https://github.com/user-attachments/assets/6cdb7981-75a5-4746-aea3-8e02773341fc" />
+
 # How to build ?
 
 Dependencies : `make`, `g++`, SDL2, GLEW, GLU (+ dev headers). On Debian/Ubuntu that is
