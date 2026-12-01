@@ -231,6 +231,7 @@ static GLuint gSunShadowVao = 0, gSunShadowIbo = 0;
 static std::vector<unsigned int> gSunCasterIdx;
 static int gSunShadowIndexCount = 0;
 
+
 static SDL_Window *gWindow = nullptr;
 static SDL_GLContext gContext = nullptr;
 static int gWindowWidth = WIDTH, gWindowHeight = HEIGHT;
@@ -617,11 +618,22 @@ static std::vector<PoleSpec> gLineA, gLineB;
 
 
 // geometry and the wire attachment cannot drift apart again.
-static void AddInsulator(const Vec3 &ib) {
+static void AddInsulator(const Vec3 &ib, bool detail = true) {
   // Polymer post insulator: a slim fibreglass rod under three silicone sheds and
   // a covered top clamp, in place of the glazed ceramic stack the run used to
   // carry. It keeps the same 0.213 m height, so every wire that ends on it and
   // every arm hole it bolts into stays exactly where it was.
+  if (!detail) {
+    // A pole on the cross street is twenty metres out at its closest: 3 cm of
+    // shed is a pixel, and three separate sheds cost a hundred vertices the eye
+    // never resolves. One tapered body of the same height and colour reads
+    // identically at that range.
+    AddCylinder(ib, Vec3Add(ib, Vec3{0, 0.213f, 0}), 0.048f, 0.030f, 6, kPolymer,
+                kMatPaint);
+    AddCylinder(ib, Vec3Add(ib, Vec3{0, 0.052f, 0}), 0.044f, 0.040f, 6, kMetal,
+                kMatMetal);
+    return;
+  }
   AddCylinder(ib, Vec3Add(ib, Vec3{0, 0.050f, 0}), 0.044f, 0.040f, 6, kMetal,
               kMatMetal);
   AddCylinder(Vec3Add(ib, Vec3{0, 0.050f, 0}), Vec3Add(ib, Vec3{0, 0.175f, 0}),
@@ -821,7 +833,11 @@ static void AddPylon(float x, float z, float height) {
   }
 }
 
-static void AddPole(const PoleSpec &p, bool concrete = false) {
+// `detail` is the near-field switch: the corridor's own line keeps every step
+// bolt, plate, service drop and moulded shed, while the cross street - which is
+// never nearer than about twenty metres, and is glanced down at that - gets the
+// same silhouette without the hardware it cannot resolve.
+static void AddPole(const PoleSpec &p, bool concrete = false, bool detail = true) {
   Vec3 base = PoleAxisAt(p, kGroundY);
   Vec3 top = PoleAxisAt(p, p.height);
   const float side = PoleRoadSide(p);
@@ -864,9 +880,9 @@ static void AddPole(const PoleSpec &p, bool concrete = false) {
                 br2 + 0.035f, br2 + 0.035f, 8, kSteelArm, kMatSteel);
   }
   for (float reach : kArmPins)
-    AddInsulator({armC.x + side * reach, armY + 0.087f, armC.z});
+    AddInsulator({armC.x + side * reach, armY + 0.087f, armC.z}, detail);
   for (float reach : kArm2Pins)
-    AddInsulator({arm2C.x + side * reach, arm2Y + 0.087f, arm2C.z});
+    AddInsulator({arm2C.x + side * reach, arm2Y + 0.087f, arm2C.z}, detail);
   // arm end cap and U-bolt clamps, on the bolted side only
   AddBox({armC.x + side * kArmReach, armY, armC.z}, {0.032f, 0.092f, 0.064f},
          kSteelArm, kMatSteel);
@@ -890,7 +906,7 @@ static void AddPole(const PoleSpec &p, bool concrete = false) {
               {top.x + side * 0.13f, p.height + 0.60f, top.z}, 0.021f, 0.010f, 5,
               kSteelGalv, kMatSteel);
 
-  {
+  if (detail) {
     const float eside = -side;
     Vec3 prev = PoleAxisAt(p, 0.32f);
     prev.x += eside * (TrunkRadius(p, 0.32f) + 0.024f);
@@ -907,8 +923,8 @@ static void AddPole(const PoleSpec &p, bool concrete = false) {
       prev = cur;
     }
   }
-  AddStepBolts(p, 3.15f, 6.15f, side);
-  {
+  if (detail) AddStepBolts(p, 3.15f, 6.15f, side);
+  if (detail) {
     Vec3 pa = PoleAxisAt(p, 2.35f);
     float pr = TrunkRadius(p, 2.35f);
     AddCylinder({pa.x + pr, 2.35f, pa.z}, {pa.x + pr + 0.035f, 2.35f, pa.z},
@@ -921,9 +937,9 @@ static void AddPole(const PoleSpec &p, bool concrete = false) {
     AddBox({pa.x + pr + 0.058f, 2.545f, pa.z}, {0.006f, 0.012f, 0.050f},
            {0.075f, 0.070f, 0.065f}, kMatMetal);
   }
-  if (concrete && ((((int)(p.z * 0.5f)) % 3) == 0))
+  if (detail && concrete && ((((int)(p.z * 0.5f)) % 3) == 0))
     AddSlackCoil(p, 5.2f, -side, 6, 0.30f, 1.15f);
-  if (concrete && ((((int)(p.z * 0.7f)) % 4) == 1))
+  if (detail && concrete && ((((int)(p.z * 0.7f)) % 4) == 1))
     AddSlackLoop(p, 6.5f, side, 0.85f);
   if ((((int)(p.z * 0.4f)) % 3) == 0) {
     AddGuyWire(p, side, 1.0f);
@@ -969,7 +985,7 @@ static void AddPole(const PoleSpec &p, bool concrete = false) {
 
   // A modernised run carries its fibre in a closure on the road face of every
   // third pole, next to the telecom bracket it feeds.
-  if ((((int)(p.z * 6.0f)) % 3) == 2) AddFiberClosure(p, side);
+  if (detail && ((((int)(p.z * 6.0f)) % 3) == 2)) AddFiberClosure(p, side);
 
   if (p.transformer) {
     Vec3 tc{armC.x + 0.62f, armY - 1.42f, armC.z + 0.44f};
@@ -1306,8 +1322,8 @@ static void BuildCrossStreet(const std::vector<PoleSpec> &lineA,
                        i == 6, 0.07f * (float)((i * 3) % 3 - 1),
                        0.06f * (float)((i * 11) % 3 - 1)});
   }
-  for (const PoleSpec &p : nearLine) AddPole(p, true);
-  for (const PoleSpec &p : farLine) AddPole(p, true);
+  for (const PoleSpec &p : nearLine) AddPole(p, true, false);
+  for (const PoleSpec &p : farLine) AddPole(p, true, false);
   for (int i = 0; i < (int)nearLine.size(); i += 2)
     AddStreetLight(nearLine[i], 1.0f);
 
@@ -1367,7 +1383,7 @@ static void BuildCrossStreet(const std::vector<PoleSpec> &lineA,
       }
     }
     AddTelecomBundle(TelecomBracketTop((*line)[0], 0.35f),
-                     TelecomBracketTop((*line)[1], 0.35f), 5, 0.024f, 11, kCable);
+                     TelecomBracketTop((*line)[1], 0.35f), 5, 0.024f, 9, kCable);
   }
   // horizontal spans straight across the side road between the two lines
   for (int i = 0; i < (int)nearLine.size(); i++) {
@@ -1483,7 +1499,7 @@ static void BuildSceneGeometry() {
       Vec3 b = TelecomBracketTop(q, 0.10f + 0.78f * u1);
       float r = 0.021f + 0.011f * u3;
       float sag = 0.18f + 0.62f * u2;
-      AddWire(a, b, sag, r, 10, kCableOld, kMatCable);
+      AddWire(a, b, sag, r, 8, kCableOld, kMatCable);
     }
   }
   AddPylon(48.0f, 140.0f, 26.0f);
@@ -1541,7 +1557,7 @@ static void BuildSceneGeometry() {
         p.z += 0.025f * (float)((k + i) % 5) - 0.05f;
         q.z -= 0.025f * (float)((k * 2 + i) % 5) - 0.05f;
         AddWire(p, q, 0.09f + 0.05f * (float)(k % 3),
-                0.008f + 0.006f * (float)((k + i) % 3), 12,
+                0.008f + 0.006f * (float)((k + i) % 3), 9,
                 (k % 3 == 0) ? kCable : kCableOld, kMatCable);
       }
       // A lower tier of service crossings at head height: the short drops
@@ -1558,7 +1574,7 @@ static void BuildSceneGeometry() {
         p.z += 0.020f * (float)((k + i) % 3) - 0.03f;
         q.z -= 0.020f * (float)((k + 2 * i) % 3) - 0.03f;
         AddWire(p, q, 0.15f + 0.05f * (float)(k % 2),
-                0.009f + 0.005f * (float)((k + i) % 2), 10, kCableOld, kMatCable);
+                0.009f + 0.005f * (float)((k + i) % 2), 8, kCableOld, kMatCable);
       }
       // a fat static wire right across the tops, every other bay
       if ((i % 2) == 0) {
@@ -1593,26 +1609,26 @@ static void BuildSceneGeometry() {
     const PoleSpec &p = lineA[i];
     const PoleSpec &q = lineA[i + 1];
     AddTelecomBundle(TelecomBracketTop(p, 0.20f), TelecomBracketTop(q, 0.20f),
-                     i * 2 + 1, 0.027f, 12, kCable);
+                     i * 2 + 1, 0.027f, 9, kCable);
     AddTelecomBundle(TelecomBracketTop(p, 0.85f), TelecomBracketTop(q, 0.85f),
-                     i * 2 + 2, 0.027f, 12, kCable);
+                     i * 2 + 2, 0.027f, 9, kCable);
     AddTelecomBundle(TelecomBracketTop(p, 0.62f), TelecomBracketTop(q, 0.62f),
-                     i * 2 + 7, 0.024f, 12, kCable);
+                     i * 2 + 7, 0.024f, 9, kCable);
     if ((i % 2) == 0)
       AddTelecomBundle(TelecomBracketTop(p, 0.50f), TelecomBracketTop(q, 0.50f),
-                       i * 2 + 13, 0.024f, 12, kCableOld);
+                       i * 2 + 13, 0.024f, 9, kCableOld);
   }
   for (int i = 0; i + 1 < (int)lineB.size(); i++) {
     const PoleSpec &p = lineB[i];
     const PoleSpec &q = lineB[i + 1];
     AddTelecomBundle(TelecomBracketTop(p, 0.45f), TelecomBracketTop(q, 0.45f),
-                     i * 3 + 40, 0.024f, 10, kCableOld);
+                     i * 3 + 40, 0.024f, 8, kCableOld);
   }
   for (int i = 0; i < 5; i++) {
     const PoleSpec &p = lineB[i];
     const PoleSpec &q = lineA[i + 1];
     AddTelecomBundle(TelecomBracketTop(p, 0.20f), TelecomBracketTop(q, 0.20f),
-                     i * 5 + 77, 0.022f, 14, kCable);
+                     i * 5 + 77, 0.022f, 10, kCable);
   }
   for (int side = 0; side < 2; side++) {
     const PoleSpec &p = lineA[side == 0 ? 3 : 9];
@@ -1685,6 +1701,38 @@ static void BuildSceneGeometry() {
                {0.245f, 0.238f, 0.225f}, kMatKerb);
       }
     }
+    // A poured walk behind each kerb, 1.35 m wide and flushing into the kerb
+    // top, with the one exposed edge dropped to the verge: the poles, the plates
+    // and the vending machines stand on paving, not on gravel out to the kerb. It
+    // breaks at the junction with the kerbs, and costs eight triangles a side.
+    {
+      const Vec3 walkTop{0.300f, 0.290f, 0.272f};
+      const Vec3 walkEdge{0.215f, 0.208f, 0.196f};
+      for (int e = 0; e < 2; e++) {
+        const float sgn = e ? 1.0f : -1.0f;
+        const float xIn = (e ? kRoadX + kRoadHalf : kRoadX - kRoadHalf) + sgn * 0.32f;
+        const float xOut = xIn + sgn * 1.35f;
+        for (int seg = 0; seg < 2; seg++) {
+          const float a = seg ? kCrossZ + kGate : z0;
+          const float b = seg ? z1 : kCrossZ - kGate;
+          unsigned int ws = (unsigned int)gVerts.size();
+          PushVert({xIn, kKerbTopY, a}, n, walkTop, kMatKerb);
+          PushVert({xOut, kKerbTopY, a}, n, walkTop, kMatKerb);
+          PushVert({xOut, kKerbTopY, b}, n, walkTop, kMatKerb);
+          PushVert({xIn, kKerbTopY, b}, n, walkTop, kMatKerb);
+          gIdx.push_back(ws); gIdx.push_back(ws + 1); gIdx.push_back(ws + 2);
+          gIdx.push_back(ws); gIdx.push_back(ws + 2); gIdx.push_back(ws + 3);
+          const Vec3 outN{sgn, 0.0f, 0.0f};
+          unsigned int es = (unsigned int)gVerts.size();
+          PushVert({xOut, kKerbTopY, a}, outN, walkEdge, kMatKerb);
+          PushVert({xOut, 0.0f, a}, outN, walkEdge, kMatKerb);
+          PushVert({xOut, 0.0f, b}, outN, walkEdge, kMatKerb);
+          PushVert({xOut, kKerbTopY, b}, outN, walkEdge, kMatKerb);
+          gIdx.push_back(es); gIdx.push_back(es + 1); gIdx.push_back(es + 2);
+          gIdx.push_back(es); gIdx.push_back(es + 2); gIdx.push_back(es + 3);
+        }
+      }
+    }
     for (float z = -60.0f; z < 400.0f; z += 8.0f) {
       unsigned int ds = (unsigned int)gVerts.size();
       PushVert({kRoadX - 0.09f, kPaintY, z}, n, paint, kMatLine);
@@ -1720,7 +1768,8 @@ static void UploadSceneGeometry() {
   glBindBuffer(GL_ARRAY_BUFFER, gObjVbo);
   glBufferData(GL_ARRAY_BUFFER, gVerts.size() * sizeof(ObjVertex), gVerts.data(), GL_STATIC_DRAW);
   glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, gObjIbo);
-  glBufferData(GL_ELEMENT_ARRAY_BUFFER, gIdx.size() * sizeof(unsigned int), gIdx.data(), GL_STATIC_DRAW);
+  glBufferData(GL_ELEMENT_ARRAY_BUFFER, gIdx.size() * sizeof(unsigned int),
+               gIdx.data(), GL_STATIC_DRAW);
   glEnableVertexAttribArray(0);
   glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(ObjVertex), (void *)0);
   glEnableVertexAttribArray(1);
@@ -1733,6 +1782,8 @@ static void UploadSceneGeometry() {
   glVertexAttribPointer(4, 1, GL_FLOAT, GL_FALSE, sizeof(ObjVertex), (void *)(10 * sizeof(float)));
   glBindVertexArray(0);
   gObjIndexCount = (int)gIdx.size();
+  SCENE2_LOG("scene2: %u vertices, %u triangles in the static batch",
+             (unsigned)gVerts.size(), (unsigned)gIdx.size() / 3u);
 
   // Casters only: the ground, the road and the paint are flat plates, and at
   // this sun elevation a plate is almost edge-on to the light, so the depth it
@@ -1940,7 +1991,10 @@ static void BuildSunShadowMap() {
 }
 
 // ------------------------------------------------------------------- sky mesh
-static const int kDomeRings = 24, kDomeSeg = 32, kDomeRadius = 400;
+// The dome only carries the raymarched sky, whose only gradient is smooth and
+// vertical: 16 x 24 is already far finer than the shading needs, and the 1,500
+// triangles the old 24 x 32 dome spent on it bought nothing the eye could see.
+static const int kDomeRings = 16, kDomeSeg = 24, kDomeRadius = 400;
 static void BuildSkyMesh() {
   std::vector<float> verts;
   std::vector<unsigned int> idx;

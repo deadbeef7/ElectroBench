@@ -37,8 +37,15 @@ extern bool gWindowedMode;
 #define HEIGHT 768
 #define BENCH_MILLISECONDS 45000 // 45 s like the original ElectroBench
 
+#ifdef ELECTROBENCH_VITA
+// 288² instead of 384², and warped (see BuildSeaMesh): the console pays for every
+// vertex twice, once here and once displaced in the vertex shader, and the outer
+// half of this patch is sub-pixel at an eye height of 7.5 m in any case.
+static const int kSeaResolution = 288;
+#else
 static const int kSeaResolution = 384;   // vertices per side of the ocean grid (2.25x the
                                          // vertex count of 256 — pushed for realism)
+#endif
 static const float kSeaSize = 4096.0f;   // world size of the ocean patch: reaches past the
 #ifndef ELECTROBENCH_VITA
 // The reflection probe renders the raymarched sky into six faces every time it
@@ -401,22 +408,55 @@ struct Mesh {
 static Mesh gSeaMesh, gDomeMesh;
 static GLuint gEmptyVao = 0;
 
+// The grid is uniform everywhere but on the Vita, where it is warped: nodes
+// crowd around the stretch of water the shot is framed on and stretch out to the
+// patch's rim, where one cell covers a fraction of a pixel. That is where the
+// old uniform grid spent most of its vertices, and the warp lets the Vita draw
+// 44% fewer of them while resolving the crests near the camera several times
+// finer. Every node carries the size of its own cell, because the vertex stage
+// band-limits waves against the grid and one global cell size would throw away
+// the near detail the warp just bought.
+#ifdef ELECTROBENCH_VITA
+static const float kWarpCentreX = 52.0f, kWarpCentreZ = 6.0f;  // the dolly's own run
+#endif
 static void BuildSeaMesh() {
   const int res = kSeaResolution;
   const float size = kSeaSize;
   const int quads = res - 1;
+  std::vector<float> coords((size_t)res), cells((size_t)res);
+  for (int i = 0; i < res; i++) {
+    const float u = 2.0f * (float)i / (float)quads - 1.0f;
+#ifdef ELECTROBENCH_VITA
+    float w = std::pow(std::fabs(u), 1.7f);
+    if (u < 0.0f) w = -w;
+    coords[(size_t)i] = 0.5f * size * w;
+#else
+    coords[(size_t)i] = 0.5f * size * u;
+#endif
+  }
+  for (int i = 0; i < res; i++) {
+    const float back = std::fabs(coords[(size_t)i] -
+                                 coords[(size_t)(i > 0 ? i - 1 : i)]);
+    const float fwd = std::fabs(coords[(size_t)(i + 1 < res ? i + 1 : i)] -
+                                coords[(size_t)i]);
+    cells[(size_t)i] = back > fwd ? back : fwd;
+  }
   std::vector<float> verts;
   std::vector<unsigned int> idx;
-  verts.reserve((size_t)res * res * 4);
+  verts.reserve((size_t)res * res * 3);
   idx.reserve((size_t)quads * quads * 6);
   for (int z = 0; z < res; z++) {
     for (int x = 0; x < res; x++) {
-      float fx = ((float)x / (float)quads - 0.5f) * size;
-      float fz = ((float)z / (float)quads - 0.5f) * size;
+      float fx = coords[(size_t)x];
+      float fz = coords[(size_t)z];
+#ifdef ELECTROBENCH_VITA
+      fx += kWarpCentreX;
+      fz += kWarpCentreZ;
+#endif
       verts.push_back(fx);
       verts.push_back(fz);
-      verts.push_back(x / (float)quads); // uv
-      verts.push_back(z / (float)quads);
+      verts.push_back(cells[(size_t)x] > cells[(size_t)z] ? cells[(size_t)x]
+                                                         : cells[(size_t)z]);
     }
   }
   for (int z = 0; z < quads; z++)
@@ -426,6 +466,9 @@ static void BuildSeaMesh() {
       idx.push_back(i0 + 1); idx.push_back(i0 + res); idx.push_back(i0 + res + 1);
     }
   gSeaMesh.indexCount = (int)idx.size();
+  std::printf("scene1: sea grid %dx%d, %d vertices, %d triangles\n", res, res,
+              (int)(verts.size() / 3), gSeaMesh.indexCount / 3);
+  std::fflush(stdout);
   glGenVertexArrays(1, &gSeaMesh.vao);
   glGenBuffers(1, &gSeaMesh.vbo);
   glBindVertexArray(gSeaMesh.vao);
@@ -436,15 +479,21 @@ static void BuildSeaMesh() {
   glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ebo);
   glBufferData(GL_ELEMENT_ARRAY_BUFFER, idx.size() * sizeof(unsigned int), idx.data(), GL_STATIC_DRAW);
   glEnableVertexAttribArray(0); // aXZ
-  glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), (void *)0);
-  glEnableVertexAttribArray(1); // aUV
-  glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), (void *)(2 * sizeof(float)));
+  glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 3 * sizeof(float), (void *)0);
+  glEnableVertexAttribArray(1); // aCell
+  glVertexAttribPointer(1, 1, GL_FLOAT, GL_FALSE, 3 * sizeof(float), (void *)(2 * sizeof(float)));
   glBindVertexArray(0);
   (void)ebo; // owned by the VAO
 }
 
 static void BuildDomeMesh() {
+#ifdef ELECTROBENCH_VITA
+  // The sky behind it is raymarched per pixel; the sphere just has to cover the
+  // frame, and 48 x 24 does that with 2,300 triangles instead of 5,200.
+  const int seg = 48, rings = 24;
+#else
   const int seg = 72, rings = 36; // full sphere; enough for the sun disc
+#endif
   std::vector<float> verts;
   std::vector<unsigned int> idx;
   for (int r = 0; r <= rings; r++) {
@@ -929,9 +978,9 @@ static void DrawSea(const Mat4 &view, double timeSec, const Vec3 &eye) {
   glDepthMask(GL_TRUE);
   glUniformMatrix4fv(gSeaProg.loc("uViewProj"), 1, GL_FALSE, vp.data());
   glUniform1f(gSeaProg.loc("uTime"), (float)timeSec);
-  // v0.6's vertex band limit drops waves shorter than a few quads; the port's
-  // grid is kSeaSize across kSeaResolution vertices.
-  glUniform1f(gSeaProg.loc("uGridCell"), kSeaSize / (float)(kSeaResolution - 1));
+  // v0.6's vertex band limit drops waves shorter than a few quads. The grid's
+  // cell size is a per-vertex attribute now: the Vita's grid is warped, so no
+  // single number describes it.
   glUniform1f(gSeaProg.loc("uHdrOut"), gPost.ready ? 1.0f : 0.0f);
   glUniform3f(gSeaProg.loc("uEyePos"), eye.x, eye.y, eye.z);
   glUniform3f(gSeaProg.loc("uSunDir"), gSunDir.x, gSunDir.y, gSunDir.z);

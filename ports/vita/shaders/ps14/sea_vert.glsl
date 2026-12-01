@@ -8,21 +8,23 @@
 //
 // ES 1.00 rewrites, and only these:
 //   * in/layout -> attribute, out -> varying, version 100 + precision;
-//   * uEyePos / uGridCell / vDist added: v0.6 needs the per-vertex distance for
-//     the band limit, which the v0.3 port computed nowhere. The C++ uploads both.
+//   * uEyePos / vDist added: v0.6 needs the per-vertex distance for the band
+//     limit, which the v0.3 port computed nowhere. aCell carries the grid's own
+//     cell size per vertex, because the Vita's grid is warped and a uniform cell
+//     size would band-limit the near water against the far grid's spacing.
 // The math is v0.6's, unchanged.
 #version 100
 precision highp float;
 
-attribute vec2 aXZ; // world-space XZ position of the grid node
-attribute vec2 aUV; // large-scale water UV
+attribute vec2 aXZ;   // world-space XZ position of the grid node
+attribute float aCell; // world size of this node's own quad (m)
 
 uniform mat4 uViewProj;
 // highp on both stages: these are shared with the fragment shader, whose float
 // default is highp here, and an ES 3.0 linker rejects mismatched precision.
 uniform highp float uTime;
 uniform highp vec3 uEyePos;
-uniform highp float uGridCell; // world size of one quad (m)
+
 
 varying highp vec3 vWorld;
 varying highp vec2 vUV;
@@ -34,7 +36,7 @@ const float kWavePixelAngle = 0.0018; // radians per pixel at the reference FOV
 float bandFade(float k, float dist) {
     float lambda = 6.2831853 / k;
     float pixelFade = smoothstep(1.5, 4.0, lambda / max(dist * kWavePixelAngle, 1e-3));
-    float gridFade = smoothstep(2.2, 4.2, lambda / max(uGridCell, 1e-3));
+    float gridFade = smoothstep(2.2, 4.2, lambda / max(aCell, 1e-3));
     return pixelFade * gridFade;
 }
 
