@@ -30,6 +30,7 @@ extern bool gWindowedMode;
 #include "jobs.hxx"      // startup CPU work on the spare cores (see Setup)
 #include "post.hxx"      // shared HDR camera (see its header for what it replaces)
 #include "frame_stats.hxx" // frame-time percentiles and the GPU timer
+#include "shader_cache.hxx" // Vita: GXM programs compiled once, then loaded from disk
 
 
 #define NAME "ElectroBench - Scene 1"
@@ -187,21 +188,38 @@ struct Program {
   }
 };
 
-static GLuint CompileShader(GLenum type, const char *src, const char *name) {
+static GLuint CompileShader(GLenum type, const char *src, const char *name,
+                            bool *okOut = nullptr) {
   GLuint sh = glCreateShader(type);
+  const double started = NowSeconds();
+  // The Vita recompiled these programs from scratch on every launch, which for
+  // the two scene 1 shaders meant minutes of black screen before the first
+  // frame. A cached GXM program skips SceShaccCg entirely.
+  if (shadercache::Load(sh, src, type)) {
+    if (okOut) *okOut = true;
+    SCENE1_LOG("scene1: shader %s loaded from cache (%.0f ms)", name,
+               (NowSeconds() - started) * 1000.0);
+    return sh;
+  }
   glShaderSource(sh, 1, &src, nullptr);
   glCompileShader(sh);
   GLint ok = GL_FALSE;
   glGetShaderiv(sh, GL_COMPILE_STATUS, &ok);
+  const double ms = (NowSeconds() - started) * 1000.0;
   if (!ok) {
     char log[4096];
     glGetShaderInfoLog(sh, sizeof(log), nullptr, log);
     std::fprintf(stderr, "%s shader (%s) failed to compile:\n%s\n",
                  type == GL_VERTEX_SHADER ? "Vertex" : "Fragment", name, log);
-    SCENE1_LOG("scene1: %s shader %s failed to compile",
-               type == GL_VERTEX_SHADER ? "vertex" : "fragment", name);
+    SCENE1_LOG("scene1: %s shader %s failed to compile after %.0f ms",
+               type == GL_VERTEX_SHADER ? "vertex" : "fragment", name, ms);
     SCENE1_LOG("scene1: %s", log);
+  } else {
+    shadercache::Save(sh, src, type);
+    SCENE1_LOG("scene1: %s shader %s compiled in %.0f ms (saved for the next launch)",
+               type == GL_VERTEX_SHADER ? "vertex" : "fragment", name, ms);
   }
+  if (okOut) *okOut = ok != GL_FALSE;
   return sh;
 }
 
@@ -223,15 +241,15 @@ static Program LinkProgram(const char *vsPath, const char *fsPath) {
     SCENE1_LOG("scene1: cannot read shaders %s / %s", vsPath, fsPath);
     std::exit(EXIT_FAILURE);
   }
-  GLuint v = CompileShader(GL_VERTEX_SHADER, vs, vsPath);
-  GLuint f = CompileShader(GL_FRAGMENT_SHADER, fs, fsPath);
+  bool vertexOk = false, fragmentOk = false;
+  GLuint v = CompileShader(GL_VERTEX_SHADER, vs, vsPath, &vertexOk);
+  GLuint f = CompileShader(GL_FRAGMENT_SHADER, fs, fsPath, &fragmentOk);
   // vitaGL's glLinkProgram walks the compiled GXP program's parameter list
   // without checking that compilation produced one. When SceShaccCg rejects a
   // shader the GXP pointer is NULL and that walk data-aborts inside sceGxm, so
-  // check the compile result here and let the caller take its fallback.
-  GLint vertexOk = GL_FALSE, fragmentOk = GL_FALSE;
-  glGetShaderiv(v, GL_COMPILE_STATUS, &vertexOk);
-  glGetShaderiv(f, GL_COMPILE_STATUS, &fragmentOk);
+  // check the compile result here and let the caller take its fallback. A
+  // shader rebuilt from the cache counts as compiled: it already carries a
+  // registered GXM program, it simply has no COMPILE_STATUS to report.
   if (!vertexOk || !fragmentOk) {
     SCENE1_LOG("scene1: not linking %s + %s: the %s shader did not compile",
                vsPath, fsPath, !vertexOk ? "vertex" : "fragment");
@@ -863,7 +881,11 @@ static postproc::Settings gPostSettings;
 // black screen says which call killed it instead of ending at vglInitExtended.
 #ifdef ELECTROBENCH_VITA
 static void LogStep(const char *step) {
-  SCENE1_LOG("scene1: %s [vitaGL free ram %u KB, vram %u KB]", step,
+  // The elapsed time is what tells a spinlog where a slow start went: the
+  // shader steps carry SceShaccCg's whole cost, the rest are milliseconds.
+  static const double started = NowSeconds();
+  SCENE1_LOG("scene1: %s [+%d ms, vitaGL free ram %u KB, vram %u KB]", step,
+             (int)((NowSeconds() - started) * 1000.0),
              (unsigned)(vglMemFree(VGL_MEM_RAM) >> 10),
              (unsigned)(vglMemFree(VGL_MEM_VRAM) >> 10));
 }

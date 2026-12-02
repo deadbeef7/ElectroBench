@@ -26,6 +26,7 @@ extern bool gWindowedMode;
 #include "jobs.hxx" // startup CPU work on the spare cores 
 #include "post.hxx" // shared HDR camera 
 #include "frame_stats.hxx" // frame-time percentiles and the GPU timer
+#include "shader_cache.hxx" // Vita: GXM programs compiled once, then loaded from disk
 
 #if defined(__ANDROID__)
 void PortLog(const char *fmt, ...);  // android/jni/android_sdl.cxx
@@ -127,8 +128,14 @@ struct Program {
   }
 };
 
-static GLuint CompileShader(GLenum type, const char *src, const char *name) {
+static GLuint CompileShader(GLenum type, const char *src, const char *name,
+                            bool *okOut = nullptr) {
   GLuint sh = glCreateShader(type);
+  if (shadercache::Load(sh, src, type)) {
+    if (okOut) *okOut = true;
+    SCENE2_LOG("scene2: shader %s loaded from cache", name);
+    return sh;
+  }
   glShaderSource(sh, 1, &src, nullptr);
   glCompileShader(sh);
   GLint ok = 0;
@@ -139,7 +146,10 @@ static GLuint CompileShader(GLenum type, const char *src, const char *name) {
     std::fprintf(stderr, "pole scene: shader %s failed:\n%s\n", name, log);
     SCENE2_LOG("scene2: shader %s failed to compile", name);
     SCENE2_LOG("scene2: %s", log);
+  } else {
+    shadercache::Save(sh, src, type);
   }
+  if (okOut) *okOut = ok != 0;
   return sh;
 }
 
@@ -164,14 +174,12 @@ static Program LinkProgram(const char *vsPath, const char *fsPath) {
   std::fclose(f);
 
   Program p;
-  GLuint v = CompileShader(GL_VERTEX_SHADER, vs.c_str(), vsPath);
-  GLuint fr = CompileShader(GL_FRAGMENT_SHADER, fs.c_str(), fsPath);
+  bool vertexOk = false, fragmentOk = false;
+  GLuint v = CompileShader(GL_VERTEX_SHADER, vs.c_str(), vsPath, &vertexOk);
+  GLuint fr = CompileShader(GL_FRAGMENT_SHADER, fs.c_str(), fsPath, &fragmentOk);
   // glLinkProgram walks the compiled GXP program without checking that
   // compilation produced one: a rejected shader leaves it NULL and the walk
   // data-aborts inside sceGxm. Refuse to link instead.
-  GLint vertexOk = GL_FALSE, fragmentOk = GL_FALSE;
-  glGetShaderiv(v, GL_COMPILE_STATUS, &vertexOk);
-  glGetShaderiv(fr, GL_COMPILE_STATUS, &fragmentOk);
   if (!vertexOk || !fragmentOk) {
     SCENE2_LOG("scene2: not linking %s + %s: the %s shader did not compile",
                vsPath, fsPath, !vertexOk ? "vertex" : "fragment");
@@ -2660,7 +2668,9 @@ static void WriteScreenshotPPM(const char *path) {
 // black screen says which call killed it.
 static void LogStep(const char *step) {
 #ifdef ELECTROBENCH_VITA
-  SCENE2_LOG("scene2: %s [vitaGL free ram %u KB, vram %u KB]", step,
+  static const double started = NowSeconds();
+  SCENE2_LOG("scene2: %s [+%d ms, vitaGL free ram %u KB, vram %u KB]", step,
+             (int)((NowSeconds() - started) * 1000.0),
              (unsigned)(vglMemFree(VGL_MEM_RAM) >> 10),
              (unsigned)(vglMemFree(VGL_MEM_VRAM) >> 10));
 #else

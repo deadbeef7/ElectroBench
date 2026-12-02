@@ -22,6 +22,8 @@
 
 #include <cstdio>
 
+#include "shader_cache.hxx"
+
 namespace postproc {
 
 constexpr int kLevels = 5;
@@ -246,6 +248,9 @@ struct Pipeline {
 
 static inline GLuint CompileStage(GLenum type, const char *src, const char *label) {
   GLuint sh = glCreateShader(type);
+  // A cached GXM program carries no COMPILE_STATUS: it was compiled on an
+  // earlier launch and is already registered with the shader patcher.
+  if (shadercache::Load(sh, src, type)) return sh;
   glShaderSource(sh, 1, &src, nullptr);
   glCompileShader(sh);
   GLint ok = GL_FALSE;
@@ -259,6 +264,7 @@ static inline GLuint CompileStage(GLenum type, const char *src, const char *labe
     glDeleteShader(sh);
     return 0;
   }
+  shadercache::Save(sh, src, type);
   return sh;
 }
 
