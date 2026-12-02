@@ -129,10 +129,12 @@ struct Program {
 };
 
 static GLuint CompileShader(GLenum type, const char *src, const char *name,
-                            bool *okOut = nullptr) {
+                            bool *okOut = nullptr, bool reuseCache = true,
+                            bool *cachedOut = nullptr) {
   GLuint sh = glCreateShader(type);
-  if (shadercache::Load(sh, src, type)) {
+  if (reuseCache && shadercache::Load(sh, src, type)) {
     if (okOut) *okOut = true;
+    if (cachedOut) *cachedOut = true;
     SCENE2_LOG("scene2: shader %s loaded from cache", name);
     return sh;
   }
@@ -174,32 +176,45 @@ static Program LinkProgram(const char *vsPath, const char *fsPath) {
   std::fclose(f);
 
   Program p;
-  bool vertexOk = false, fragmentOk = false;
-  GLuint v = CompileShader(GL_VERTEX_SHADER, vs.c_str(), vsPath, &vertexOk);
-  GLuint fr = CompileShader(GL_FRAGMENT_SHADER, fs.c_str(), fsPath, &fragmentOk);
-  // glLinkProgram walks the compiled GXP program without checking that
-  // compilation produced one: a rejected shader leaves it NULL and the walk
-  // data-aborts inside sceGxm. Refuse to link instead.
-  if (!vertexOk || !fragmentOk) {
-    SCENE2_LOG("scene2: not linking %s + %s: the %s shader did not compile",
-               vsPath, fsPath, !vertexOk ? "vertex" : "fragment");
+  // A program rebuilt from the cache that will not link means the entry is
+  // unusable: compile both stages from source once (which also rewrites the
+  // cache) instead of dropping the program.
+  for (int attempt = 0; attempt < 2; attempt++) {
+    bool vertexOk = false, fragmentOk = false;
+    bool vertexCached = false, fragmentCached = false;
+    const bool reuseCache = attempt == 0;
+    GLuint v = CompileShader(GL_VERTEX_SHADER, vs.c_str(), vsPath, &vertexOk,
+                             reuseCache, &vertexCached);
+    GLuint fr = CompileShader(GL_FRAGMENT_SHADER, fs.c_str(), fsPath, &fragmentOk,
+                              reuseCache, &fragmentCached);
+    // glLinkProgram walks the compiled GXP program without checking that
+    // compilation produced one: a rejected shader leaves it NULL and the walk
+    // data-aborts inside sceGxm. Refuse to link instead.
+    if (!vertexOk || !fragmentOk) {
+      SCENE2_LOG("scene2: not linking %s + %s: the %s shader did not compile",
+                 vsPath, fsPath, !vertexOk ? "vertex" : "fragment");
+      glDeleteShader(v);
+      glDeleteShader(fr);
+      break;
+    }
+    p.handle = glCreateProgram();
+    glAttachShader(p.handle, v);
+    glAttachShader(p.handle, fr);
+    glLinkProgram(p.handle);
+    GLint ok = 0;
+    glGetProgramiv(p.handle, GL_LINK_STATUS, &ok);
     glDeleteShader(v);
     glDeleteShader(fr);
-    return p;
-  }
-  p.handle = glCreateProgram();
-  glAttachShader(p.handle, v);
-  glAttachShader(p.handle, fr);
-  glLinkProgram(p.handle);
-  GLint ok = 0;
-  glGetProgramiv(p.handle, GL_LINK_STATUS, &ok);
-  if (!ok) {
+    if (ok) break;
     char log[2048];
     glGetProgramInfoLog(p.handle, sizeof(log), nullptr, log);
     std::fprintf(stderr, "pole scene: link %s+%s failed:\n%s\n", vsPath, fsPath, log);
+    glDeleteProgram(p.handle);
+    p.handle = 0;
+    if (!vertexCached && !fragmentCached) break;
+    SCENE2_LOG("scene2: %s + %s came from the shader cache - recompiling from source",
+               vsPath, fsPath);
   }
-  glDeleteShader(v);
-  glDeleteShader(fr);
   return p;
 }
 

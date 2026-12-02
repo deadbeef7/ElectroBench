@@ -189,14 +189,16 @@ struct Program {
 };
 
 static GLuint CompileShader(GLenum type, const char *src, const char *name,
-                            bool *okOut = nullptr) {
+                            bool *okOut = nullptr, bool reuseCache = true,
+                            bool *cachedOut = nullptr) {
   GLuint sh = glCreateShader(type);
   const double started = NowSeconds();
   // The Vita recompiled these programs from scratch on every launch, which for
   // the two scene 1 shaders meant minutes of black screen before the first
   // frame. A cached GXM program skips SceShaccCg entirely.
-  if (shadercache::Load(sh, src, type)) {
+  if (reuseCache && shadercache::Load(sh, src, type)) {
     if (okOut) *okOut = true;
+    if (cachedOut) *cachedOut = true;
     SCENE1_LOG("scene1: shader %s loaded from cache (%.0f ms)", name,
                (NowSeconds() - started) * 1000.0);
     return sh;
@@ -241,41 +243,53 @@ static Program LinkProgram(const char *vsPath, const char *fsPath) {
     SCENE1_LOG("scene1: cannot read shaders %s / %s", vsPath, fsPath);
     std::exit(EXIT_FAILURE);
   }
-  bool vertexOk = false, fragmentOk = false;
-  GLuint v = CompileShader(GL_VERTEX_SHADER, vs, vsPath, &vertexOk);
-  GLuint f = CompileShader(GL_FRAGMENT_SHADER, fs, fsPath, &fragmentOk);
-  // vitaGL's glLinkProgram walks the compiled GXP program's parameter list
-  // without checking that compilation produced one. When SceShaccCg rejects a
-  // shader the GXP pointer is NULL and that walk data-aborts inside sceGxm, so
-  // check the compile result here and let the caller take its fallback. A
-  // shader rebuilt from the cache counts as compiled: it already carries a
-  // registered GXM program, it simply has no COMPILE_STATUS to report.
-  if (!vertexOk || !fragmentOk) {
-    SCENE1_LOG("scene1: not linking %s + %s: the %s shader did not compile",
-               vsPath, fsPath, !vertexOk ? "vertex" : "fragment");
+  // A program rebuilt from the cache that will not link means the entry is
+  // unusable (a stale blob, a different compiler): compile both stages from
+  // source once, which also rewrites the cache, rather than losing the scene.
+  for (int attempt = 0; attempt < 2; attempt++) {
+    bool vertexOk = false, fragmentOk = false;
+    bool vertexCached = false, fragmentCached = false;
+    const bool reuseCache = attempt == 0;
+    GLuint v = CompileShader(GL_VERTEX_SHADER, vs, vsPath, &vertexOk, reuseCache,
+                             &vertexCached);
+    GLuint f = CompileShader(GL_FRAGMENT_SHADER, fs, fsPath, &fragmentOk, reuseCache,
+                             &fragmentCached);
+    // vitaGL's glLinkProgram walks the compiled GXP program's parameter list
+    // without checking that compilation produced one. When SceShaccCg rejects a
+    // shader the GXP pointer is NULL and that walk data-aborts inside sceGxm, so
+    // check the compile result here and let the caller take its fallback. A
+    // shader rebuilt from the cache counts as compiled: it already carries a
+    // registered GXM program, it simply has no COMPILE_STATUS to report.
+    if (!vertexOk || !fragmentOk) {
+      SCENE1_LOG("scene1: not linking %s + %s: the %s shader did not compile",
+                 vsPath, fsPath, !vertexOk ? "vertex" : "fragment");
+      glDeleteShader(v);
+      glDeleteShader(f);
+      break;
+    }
+    p.handle = glCreateProgram();
+    glAttachShader(p.handle, v);
+    glAttachShader(p.handle, f);
+    glLinkProgram(p.handle);
+    GLint ok = GL_FALSE;
+    glGetProgramiv(p.handle, GL_LINK_STATUS, &ok);
     glDeleteShader(v);
     glDeleteShader(f);
-    std::free(vs);
-    std::free(fs);
-    return p;
-  }
-  p.handle = glCreateProgram();
-  glAttachShader(p.handle, v);
-  glAttachShader(p.handle, f);
-  glLinkProgram(p.handle);
-  GLint ok = GL_FALSE;
-  glGetProgramiv(p.handle, GL_LINK_STATUS, &ok);
-  if (!ok) {
+    if (ok) {
+      SCENE1_LOG("scene1: program %s + %s linked", vsPath, fsPath);
+      break;
+    }
     char log[4096];
     glGetProgramInfoLog(p.handle, sizeof(log), nullptr, log);
     std::fprintf(stderr, "Program %s/%s failed to link:\n%s\n", vsPath, fsPath, log);
     SCENE1_LOG("scene1: program %s + %s failed to link", vsPath, fsPath);
     SCENE1_LOG("scene1: %s", log);
-  } else {
-    SCENE1_LOG("scene1: program %s + %s linked", vsPath, fsPath);
+    glDeleteProgram(p.handle);
+    p.handle = 0;
+    if (!vertexCached && !fragmentCached) break;
+    SCENE1_LOG("scene1: %s + %s came from the shader cache - recompiling from source",
+               vsPath, fsPath);
   }
-  glDeleteShader(v);
-  glDeleteShader(f);
   std::free(vs);
   std::free(fs);
   return p;
