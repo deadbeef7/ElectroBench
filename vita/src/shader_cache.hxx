@@ -19,6 +19,16 @@
 //
 // The key hashes the shader source, its stage and kVersion, so editing a
 // shader -- or the compiler settings it is built with -- invalidates it.
+//
+// Not every shader can be restored this way. This vitaGL builds a sampler list
+// while it compiles a stage (`sceShaccCgGetParameterBufferIndex` + parameter
+// name) and glLinkProgram uses it to map texture units to samplers; the shader
+// blob does not carry that list, so a cached *textured* stage links but binds
+// no textures -- the scene draws black. Only stages without sampler
+// declarations are cached, which keeps the two raymarched sky/sea vertex
+// passes and the sky fragment pass off the compiler; textured stages (sea
+// fragment, HUD, scene 2 objects, the HDR/bloom passes) still compile at
+// startup but are small next to the atmosphere shader.
 // =============================================================================
 #pragma once
 
@@ -89,10 +99,17 @@ inline void PathFor(char *out, size_t size, const char *src, GLenum stage) {
                 (unsigned long long)Hash(src, std::strlen(src), stage));
 }
 
+// Textured stages lose their sampler list when rebuilt from a blob (see the
+// note above), so they are never written to or read from the cache.
+inline bool HasSamplers(const char *src) {
+  return std::strstr(src, "sampler") != nullptr;
+}
+
 // Rebuilds `shader` from its cached program. Returns true when the handle now
 // carries a GXM program, in which case the caller must not call
 // glCompileShader: the handle has no source to translate.
 inline bool Load(GLuint shader, const char *src, GLenum stage) {
+  if (HasSamplers(src)) return false;
   EnsureDir();
   char path[128];
   PathFor(path, sizeof(path), src, stage);
@@ -120,6 +137,7 @@ inline bool Load(GLuint shader, const char *src, GLenum stage) {
 
 // Saves the program `shader` just compiled, for the next launch.
 inline void Save(GLuint shader, const char *src, GLenum stage) {
+  if (HasSamplers(src)) return;
   EnsureDir();
   // vitaGL ignores the buffer size it is handed and copies the whole program,
   // so the scratch is generous (the console's GXM programs are tens of KB) and
