@@ -1,0 +1,2 @@
+# Drop the .gxp files from ux0:/data/ELEB00002/shaders here to ship them
+# inside the VPK as app0:/shaders/cache.
