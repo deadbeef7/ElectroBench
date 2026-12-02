@@ -25,6 +25,7 @@ extern bool gWindowedMode;
 #include "font_atlas.hxx"
 #include "jobs.hxx" // startup CPU work on the spare cores 
 #include "post.hxx" // shared HDR camera 
+#include "prewarm.hxx" // first-launch shader compile screen
 #include "frame_stats.hxx" // frame-time percentiles and the GPU timer
 #include "shader_cache.hxx" // Vita: GXM programs compiled once, then loaded from disk
 
@@ -2849,6 +2850,11 @@ int RunPoleScene(bool *gaveUpOut) {
 
   std::printf("Renderer: %s | %s\n", glGetString(GL_RENDERER), glGetString(GL_VERSION));
   std::fflush(stdout);
+#ifdef EB_SHADER_CACHE
+  // A launch that starts with this scene (L held) still gets the whole cache
+  // warmed, so scene 1 does not pay for it afterwards.
+  prewarm::Run(gWindow);
+#endif
   std::printf("scene 2: setup start (geometry, font atlas, three programs)\n");
   std::fflush(stdout);
   if (!Setup()) {

@@ -29,6 +29,7 @@ extern bool gWindowedMode;
 #include "font_atlas.hxx" // shared HUD font data and atlas layout
 #include "jobs.hxx"      // startup CPU work on the spare cores (see Setup)
 #include "post.hxx"      // shared HDR camera (see its header for what it replaces)
+#include "prewarm.hxx"     // first-launch shader compile screen
 #include "frame_stats.hxx" // frame-time percentiles and the GPU timer
 #include "shader_cache.hxx" // Vita: GXM programs compiled once, then loaded from disk
 
@@ -1420,6 +1421,13 @@ int RunOceanScene(bool *gaveUpOut) {
   }
 
   std::printf("Renderer: %s | %s\n", glGetString(GL_RENDERER), glGetString(GL_VERSION));
+
+#ifdef EB_SHADER_CACHE
+  // Both scenes' programs, before the first frame: on a fresh install this is
+  // the whole SceShaccCg bill, paid once with a bar on screen instead of
+  // twice behind a black one.
+  prewarm::Run(gWindow);
+#endif
 
   if (!Setup()) {
     SCENE1_LOG("scene1: setup incomplete - scene skipped");
