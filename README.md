@@ -65,6 +65,10 @@ At the junction, the eye turning down the side street's own line of poles:
 
 <img width="1920" height="1080" alt="electrobench-results" src="https://github.com/user-attachments/assets/318b4489-30ea-4d46-a449-60757dec76ea" />
 
+- HP ProBook 800 G6
+
+<img width="1366" height="768" alt="electrobench-results" src="https://github.com/user-attachments/assets/6508a599-ee5f-4f37-a96a-cb8258e29a54" />
+
 # How to build ?
 
 Dependencies : `make`, `g++`, SDL2, GLEW, GLU (+ dev headers). On Debian/Ubuntu that is
