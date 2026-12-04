@@ -162,6 +162,20 @@ int SDL_GL_GetAttribute(int attr, int *value) {
   }
 }
 
+// vitaGL paints its own animated boot splash on the display and keeps drawing
+// it for a moment after vglInit* returns; frames the app swaps while it is up
+// are never shown. That put the prewarm bar behind the splash, so the bar only
+// appeared once the compiles were nearly done. Take the splash over and end it
+// on its first frame instead: after that the display belongs to the app.
+GLboolean SplashNoOp(const vglSplashDetails *details) {
+  (void)details;
+  return GL_TRUE;
+}
+GLboolean SplashStopNow(const vglSplashDetails *details) {
+  const_cast<vglSplashDetails *>(details)->must_stop = GL_TRUE;
+  return GL_TRUE;
+}
+
 SDL_GLContext SDL_GL_CreateContext(SDL_Window *window) {
   (void)window;
   if (!gGlReady) {
@@ -196,6 +210,9 @@ SDL_GLContext SDL_GL_CreateContext(SDL_Window *window) {
     vglSetSemanticBindingMode(VGL_MODE_SHADER_PAIR);
     PortTrace("shader mode: VGL_MODE_SHADER_PAIR");
     vglUseCachedMem(GL_TRUE);
+    // Must be installed before the first vglInit* call to replace the splash.
+    vglSetupCustomSplashscreen(SplashNoOp, SplashNoOp, SplashStopNow, GL_TRUE);
+    PortTrace("vitaGL boot splash: handed to the app, ends on its first frame");
     struct InitStep {
       const char *name;
       SceGxmMultisampleMode msaa;
