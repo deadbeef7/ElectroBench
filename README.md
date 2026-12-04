@@ -1,3 +1,4 @@
+
 # ElectroBench
 
 **PS : For the Android, PSVITA and PSP versions check here : [ports repo](https://github.com/deadbeef7/ElectroBench-ports)** or the **[ports branch](https://github.com/deadbeef7/ElectroBench/tree/ports)**
@@ -59,6 +60,10 @@ At the junction, the eye turning down the side street's own line of poles:
 - Toshiba P200 with overclocked ATI GPU (650 MHz core, 560 MHz memory):
 
 <img width="1440" height="900" alt="electrobench-results" src="https://github.com/user-attachments/assets/6cdb7981-75a5-4746-aea3-8e02773341fc" />
+
+- Lenovo ThinkCentre G-something with Intel HD 4400:
+
+<img width="1280" height="1024" alt="electrobench-results" src="https://github.com/user-attachments/assets/ca79c720-89cf-49a3-8b3e-4184553446b7" />
 
 # How to build ?
 
