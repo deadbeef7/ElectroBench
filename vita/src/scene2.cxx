@@ -1383,9 +1383,12 @@ static void BuildCrossStreet(const std::vector<PoleSpec> &lineA,
       AddHouse(15.0f + 1.8f * (float)(i % 2), z + 3.0f, w1, d1,
                3.0f + 0.9f * (float)((i * 5) % 3), -1.0f);
   }
-  // This street carries no boundary walls or hedges of its own: the corridor's
-  // property lines stop at the junction, and the side road runs open past its
-  // houses.
+  for (int seg = 0; seg < 2; seg++) {
+    float a = seg ? 14.0f : z0;
+    float b = seg ? z1 : -14.0f;
+    AddPropertyLine(-10.2f, a, b, -1.0f);
+    AddPropertyLine(11.6f, a, b, 1.0f);
+  }
 
   // its own conductors, comms bundles and loose spans, pole to pole
   for (const std::vector<PoleSpec> *line : {&nearLine, &farLine}) {
