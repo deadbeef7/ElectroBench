@@ -51,10 +51,6 @@ At the junction, the eye turning down the side street's own line of poles:
 
 ![ElectroBench scene 3, looking down the side street at the junction](docs/screenshots/lain_lines_junction.png)
 
-**In motion - but very slow**: the auto-dolly walking the corridor (four positions down the run, through the junction and its look left and right): the cable web sweeping overhead pole after pole, slack coils swinging past, guy wires pulling into their anchor blocks, and the telecom bundles peeling off toward the eaves:
-
-![Scene 3 in motion](docs/screenshots/lain_lines.gif)
-
 # Scores
 
 - Toshiba P200 with overclocked ATI GPU (650 MHz core, 560 MHz memory):
@@ -64,6 +60,10 @@ At the junction, the eye turning down the side street's own line of poles:
 - Lenovo ThinkCentre G-something with Intel HD 4400:
 
 <img width="1280" height="1024" alt="electrobench-results" src="https://github.com/user-attachments/assets/ca79c720-89cf-49a3-8b3e-4184553446b7" />
+
+- HP EliteOne 800 with Intel HD 4600:
+
+<img width="1920" height="1080" alt="electrobench-results" src="https://github.com/user-attachments/assets/318b4489-30ea-4d46-a449-60757dec76ea" />
 
 # How to build ?
 
