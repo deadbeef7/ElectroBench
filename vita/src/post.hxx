@@ -140,9 +140,9 @@ static const char *kFinalFrag =
     "                  dot(c, vec3(0.07600, 0.90834, 0.01566)),\n"
     "                  dot(c, vec3(0.02840, 0.13383, 0.83777)));\n"
     "    v = RrtOdt(v);\n"
-    "    return clamp(vec3(dot(v, vec3( 1.60475, -0.53108, -0.07367)),\n"
-    "                      dot(v, vec3(-0.10208,  1.10813, -0.00605)),\n"
-    "                      dot(v, vec3(-0.00327, -0.07276,  1.07602))),\n"
+    "    return clamp(vec3(dot(v, vec3( 1.60475, -0.10208, -0.00327)),\n"
+    "                      dot(v, vec3(-0.53108,  1.10813, -0.07276)),\n"
+    "                      dot(v, vec3(-0.07367, -0.00605,  1.07602))),\n"
     "                 0.0, 1.0);\n"
     "}\n"
     "vec3 EncodeSrgb(vec3 c) {\n"
@@ -287,7 +287,20 @@ static inline GLuint BuildProgram(const char *frag, const char *label) {
     return cached;
   }
   if (cached) glDeleteProgram(cached);
-  GLuint vs = CompileStage(GL_VERTEX_SHADER, kFullscreenVert, "fullscreen vert");
+  GLuint vs = glCreateShader(GL_VERTEX_SHADER);
+  glShaderSource(vs, 1, &kFullscreenVert, nullptr);
+  glCompileShader(vs);
+  GLint vsOk = GL_FALSE;
+  glGetShaderiv(vs, GL_COMPILE_STATUS, &vsOk);
+  if (!vsOk) {
+    char log[2048];
+    GLsizei n = 0;
+    glGetShaderInfoLog(vs, (GLsizei)sizeof(log) - 1, &n, log);
+    log[n < (GLsizei)sizeof(log) ? n : (GLsizei)sizeof(log) - 1] = 0;
+    std::fprintf(stderr, "post: fullscreen vert shader failed:\n%s\n", log);
+    glDeleteShader(vs);
+    return 0;
+  }
   GLuint fs = CompileStage(GL_FRAGMENT_SHADER, frag, label);
   if (!vs || !fs) return 0;
   GLuint prog = glCreateProgram();

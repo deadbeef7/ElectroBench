@@ -903,83 +903,6 @@ static void RenderText(float x, float y, const char *text, float scale = 2.0f) {
   glDisable(GL_BLEND);
 }
 
-#ifdef ELECTROBENCH_VITA
-// One-shot diagnostic for a black screen: says what a render target actually
-// holds after a pass, because "nothing on screen" does not say whether the sky,
-// the sea or the composite is the empty one. Bytes rather than floats: vitaGL
-// reads back through GXM's transfer path, which converts for us, and a 480x272
-// window keeps the sample cost to one stall on one frame.
-static float HalfToFloat(unsigned short h) {
-  const unsigned int sign = (h & 0x8000u) << 16;
-  unsigned int exp = (h >> 10) & 0x1fu;
-  unsigned int mant = h & 0x3ffu;
-  if (exp == 0) {
-    if (mant == 0) return 0.0f; // signed zero
-    // denormal
-    exp = 1;
-    while ((mant & 0x400u) == 0) { mant <<= 1; exp--; }
-    mant &= 0x3ffu;
-  } else if (exp == 0x1f) {
-    // inf / nan
-    unsigned int u = sign | 0x7f800000u | (mant ? 0x400000u : 0);
-    float f; std::memcpy(&f, &u, 4); return f;
-  }
-  exp = exp + (127 - 15);
-  unsigned int u = sign | (exp << 23) | (mant << 13);
-  float f; std::memcpy(&f, &u, 4); return f;
-}
-
-static void ProbeTarget(const char *tag, bool presented) {
-  const int w = gWindowWidth / 2, h = gWindowHeight / 2;
-  const int x = gWindowWidth / 4, y = gWindowHeight / 4;
-  glFinish();
-  glPixelStorei(GL_PACK_ALIGNMENT, 1);
-  const GLenum err0 = glGetError();
-  (void)err0;
-  double sr = 0.0, sg = 0.0, sb = 0.0;
-  unsigned lit = 0, peak = 0;
-  if (presented) {
-    // Default framebuffer is RGBA8: read bytes directly (safe on Vita).
-    std::vector<unsigned char> px((size_t)w * h * 4, 0);
-    glReadPixels(x, y, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
-    const GLenum err = glGetError();
-    for (size_t i = 0; i < (size_t)w * (size_t)h; i++) {
-      const unsigned r = px[i * 4 + 0], g = px[i * 4 + 1], b = px[i * 4 + 2];
-      sr += r; sg += g; sb += b;
-      const unsigned sum = r + g + b;
-      if (sum > 24) lit++;
-      if (sum > peak) peak = sum;
-    }
-    const double n = (double)w * (double)h;
-    SCENE1_LOG("scene1: probe %-14s mean %.1f,%.1f,%.1f peak %u lit %.1f%% err 0x%04x",
-               tag, sr / n, sg / n, sb / n, peak, 100.0 * (double)lit / n,
-               (unsigned)err);
-  } else {
-    // HDR target is RGBA16F. glReadPixels on this driver crashes inside
-    // write_rgba8888 for every type we tried, so use vitaGL's GPU transfer
-    // readback into vglMalloc'd memory instead.
-    const size_t bytes = (size_t)w * (size_t)h * 4;
-    void *buf = vglMalloc((unsigned int)bytes);
-    glGetError();
-    vglReadPixels(x, y, w, h, GL_RGBA, GL_UNSIGNED_BYTE, buf);
-    const GLenum err = glGetError();
-    const unsigned char *px = (const unsigned char *)buf;
-    for (size_t i = 0; i < (size_t)w * (size_t)h; i++) {
-      const unsigned r = px[i * 4 + 0], g = px[i * 4 + 1], b = px[i * 4 + 2];
-      sr += r; sg += g; sb += b;
-      const unsigned sum = r + g + b;
-      if (sum > 24) lit++;
-      if (sum > peak) peak = sum;
-    }
-    vglFree(buf);
-    const double n = (double)w * (double)h;
-    SCENE1_LOG("scene1: probe %-14s mean %.1f,%.1f,%.1f peak %u lit %.1f%% err 0x%04x (vgl)",
-               tag, sr / n, sg / n, sb / n, peak, 100.0 * (double)lit / n,
-               (unsigned)err);
-  }
-}
-#endif
-
 // ------------------------------------------------------------------- setup
 static postproc::Pipeline gPost;
 static postproc::Settings gPostSettings;
@@ -1119,9 +1042,6 @@ static void DrawSea(const Mat4 &view, double timeSec, const Vec3 &eye) {
   glUseProgram(gSeaProg.handle);
   glBindVertexArray(gSeaMesh.vao);
   glDepthMask(GL_TRUE);
-  // diagnostic: rule out culling/depth rejection
-  glDisable(GL_CULL_FACE);
-  glDisable(GL_DEPTH_TEST);
   glUniformMatrix4fv(gSeaProg.loc("uViewProj"), 1, GL_FALSE, vp.data());
   glUniform1f(gSeaProg.loc("uTime"), (float)timeSec);
   // v0.6's vertex band limit drops waves shorter than a few quads. The grid's
@@ -1158,8 +1078,6 @@ static void DrawSea(const Mat4 &view, double timeSec, const Vec3 &eye) {
   glUniform1fv(gSeaProg.loc("uCloudStretch"), MAX_CLOUDS, kCloudStretch);
   glDrawElements(GL_TRIANGLES, gSeaMesh.indexCount, GL_UNSIGNED_INT, nullptr);
   glBindVertexArray(0);
-  glEnable(GL_CULL_FACE);
-  glEnable(GL_DEPTH_TEST);
 }
 
 static void DrawSkyScreen(const Mat4 &view, const Vec3 &eye) {
@@ -1306,30 +1224,16 @@ static void RenderScene() {
 
   SCENE1_PHASE("sky pass");
   DrawSkyScreen(view, eye);
-#ifdef ELECTROBENCH_VITA
-  static int probeFrame = 0;
-  const bool probing = (++probeFrame == 3);
-  if (probing) ProbeTarget("hdr after sky", false);
-#endif
+
   SCENE1_PHASE("sea pass");
   DrawSea(view, gSceneTime, eye);
-#ifdef ELECTROBENCH_VITA
-  if (probing) {
-    SCENE1_LOG("scene1: after sea draw err=0x%04x indexCount=%d vao=%u",
-               (unsigned)glGetError(), gSeaMesh.indexCount, (unsigned)gSeaMesh.vao);
-    ProbeTarget("hdr after sea", false);
-  }
-#endif
+
   SCENE1_PHASE("post pass");
   if (hdr) postproc::End(gPost, gPostSettings, t);
-#ifdef ELECTROBENCH_VITA
-  if (probing) ProbeTarget("after composite", true);
-#endif
+
   SCENE1_PHASE("hud pass");
   RenderHUD();
-#ifdef ELECTROBENCH_VITA
-  if (probing) ProbeTarget("presented", true);
-#endif
+
   gGpu.End();
   gGpu.Collect();
 
