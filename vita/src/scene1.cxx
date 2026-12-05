@@ -454,6 +454,7 @@ struct Mesh {
 };
 
 static Mesh gSeaMesh, gDomeMesh;
+static Program gSeaProg, gSkyProg, gHudProg;
 static GLuint gEmptyVao = 0;
 
 // The grid is uniform everywhere but on the Vita, where it is warped: nodes
@@ -526,10 +527,17 @@ static void BuildSeaMesh() {
   glGenBuffers(1, &ebo);
   glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ebo);
   glBufferData(GL_ELEMENT_ARRAY_BUFFER, idx.size() * sizeof(unsigned int), idx.data(), GL_STATIC_DRAW);
-  glEnableVertexAttribArray(0); // aXZ
-  glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 3 * sizeof(float), (void *)0);
-  glEnableVertexAttribArray(1); // aCell
-  glVertexAttribPointer(1, 1, GL_FLOAT, GL_FALSE, 3 * sizeof(float), (void *)(2 * sizeof(float)));
+  const GLint locXZ = glGetAttribLocation(gSeaProg.handle, "aXZ");
+  const GLint locCell = glGetAttribLocation(gSeaProg.handle, "aCell");
+  if (locXZ >= 0) {
+    glEnableVertexAttribArray((GLuint)locXZ);
+    glVertexAttribPointer((GLuint)locXZ, 2, GL_FLOAT, GL_FALSE, 3 * sizeof(float), (void *)0);
+  }
+  if (locCell >= 0) {
+    glEnableVertexAttribArray((GLuint)locCell);
+    glVertexAttribPointer((GLuint)locCell, 1, GL_FLOAT, GL_FALSE, 3 * sizeof(float),
+                          (void *)(2 * sizeof(float)));
+  }
   glBindVertexArray(0);
   (void)ebo; // owned by the VAO
 }
@@ -583,7 +591,6 @@ static SDL_Window *gWindow = nullptr;
 static SDL_GLContext gContext = nullptr;
 static int gWindowWidth = WIDTH, gWindowHeight = HEIGHT;
 
-static Program gSeaProg, gSkyProg, gHudProg;
 static GLuint gRippleTex = 0, gNoiseTex = 0, gFoamTex = 0, gFontTex = 0;
 static GLuint gEnvCube = 0, gEnvFbo = 0, gEnvDepth = 0;
 // Whether the reflection probe's cube is actually renderable on this driver.
