@@ -2869,9 +2869,9 @@ int RunPoleScene(bool *gaveUpOut) {
 
   std::printf("Renderer: %s | %s\n", glGetString(GL_RENDERER), glGetString(GL_VERSION));
   std::fflush(stdout);
-#ifdef EB_SHADER_CACHE
-  // A launch that starts with this scene (L held) still gets the whole cache
-  // warmed, so scene 1 does not pay for it afterwards.
+#if defined(ELECTROBENCH_VITA)
+  // Compile every program up front with a progress bar, but do not cache any
+  // of them: each launch builds from source.
   prewarm::Run(gWindow);
 #endif
   std::printf("scene 2: setup start (geometry, font atlas, three programs)\n");

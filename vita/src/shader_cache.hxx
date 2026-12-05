@@ -49,7 +49,7 @@
 // The host render harness builds the Vita code path (`ELECTROBENCH_VITA`) on a
 // desktop compiler to check it, so the cache is gated on the console toolchain
 // rather than on that define.
-#if defined(ELECTROBENCH_VITA) && defined(__vita__)
+#if 0  // cache disabled: always compile from source, keep the prewarm bar
 #define EB_SHADER_CACHE 1
 #include <psp2/io/stat.h>
 #endif

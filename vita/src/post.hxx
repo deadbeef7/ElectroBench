@@ -27,7 +27,7 @@
 // The Vita build routes its diagnostics through VitaLog (vita_main.cxx), which
 // writes the same log the scenes report program cache hits to; the Android and
 // host builds keep stderr.
-#if defined(EB_SHADER_CACHE)
+#if defined(ELECTROBENCH_VITA)
 void VitaLog(const char *fmt, ...);
 #define POST_LOG(...) VitaLog(__VA_ARGS__)
 #else
@@ -140,9 +140,9 @@ static const char *kFinalFrag =
     "                  dot(c, vec3(0.07600, 0.90834, 0.01566)),\n"
     "                  dot(c, vec3(0.02840, 0.13383, 0.83777)));\n"
     "    v = RrtOdt(v);\n"
-    "    return clamp(vec3(dot(v, vec3( 1.60475, -0.10208, -0.00327)),\n"
-    "                      dot(v, vec3(-0.53108,  1.10813, -0.07276)),\n"
-    "                      dot(v, vec3(-0.07367, -0.00605,  1.07602))),\n"
+    "    return clamp(vec3(dot(v, vec3( 1.60475, -0.53108, -0.07367)),\n"
+    "                      dot(v, vec3(-0.10208,  1.10813, -0.00605)),\n"
+    "                      dot(v, vec3(-0.00327, -0.07276,  1.07602))),\n"
     "                 0.0, 1.0);\n"
     "}\n"
     "vec3 EncodeSrgb(vec3 c) {\n"

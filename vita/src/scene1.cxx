@@ -1462,10 +1462,9 @@ int RunOceanScene(bool *gaveUpOut) {
 
   std::printf("Renderer: %s | %s\n", glGetString(GL_RENDERER), glGetString(GL_VERSION));
 
-#ifdef EB_SHADER_CACHE
-  // Both scenes' programs, before the first frame: on a fresh install this is
-  // the whole SceShaccCg bill, paid once with a bar on screen instead of
-  // twice behind a black one.
+#if defined(ELECTROBENCH_VITA)
+  // Compile every program up front with a progress bar, but do not cache any
+  // of them: each launch builds from source.
   prewarm::Run(gWindow);
 #endif
 
