@@ -1309,7 +1309,11 @@ static void RenderScene() {
   SCENE1_PHASE("sea pass");
   DrawSea(view, gSceneTime, eye);
 #ifdef ELECTROBENCH_VITA
-  if (probing) ProbeTarget("hdr after sea", false);
+  if (probing) {
+    SCENE1_LOG("scene1: after sea draw err=0x%04x indexCount=%d vao=%u",
+               (unsigned)glGetError(), gSeaMesh.indexCount, (unsigned)gSeaMesh.vao);
+    ProbeTarget("hdr after sea", false);
+  }
 #endif
   SCENE1_PHASE("post pass");
   if (hdr) postproc::End(gPost, gPostSettings, t);
