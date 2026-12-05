@@ -955,53 +955,27 @@ static void ProbeTarget(const char *tag, bool presented) {
                tag, sr / n, sg / n, sb / n, peak, 100.0 * (double)lit / n,
                (unsigned)err);
   } else {
-    // HDR target is RGBA16F. vitaGL rejects some type enums for float buffers,
-    // so try several readback types until one succeeds and report which.
-    struct ReadType { GLenum type; const char *name; };
-    const ReadType types[] = {
-        { GL_UNSIGNED_BYTE, "byte" },
-        { GL_FLOAT, "float" },
-        { GL_HALF_FLOAT, "half" },
-    };
-    std::vector<unsigned char> raw((size_t)w * h * 4 * 4, 0);
-    GLenum err = GL_NO_ERROR;
-    const char *used = "none";
-    for (const auto &rt : types) {
-      glFinish();
-      glGetError();
-      glReadPixels(x, y, w, h, GL_RGBA, rt.type, raw.data());
-      err = glGetError();
-      if (err == GL_NO_ERROR) { used = rt.name; break; }
-    }
+    // HDR target is RGBA16F. glReadPixels on this driver crashes inside
+    // write_rgba8888 for every type we tried, so use vitaGL's GPU transfer
+    // readback into vglMalloc'd memory instead.
+    const size_t bytes = (size_t)w * (size_t)h * 4;
+    void *buf = vglMalloc((unsigned int)bytes);
+    glGetError();
+    vglReadPixels(x, y, w, h, GL_RGBA, GL_UNSIGNED_BYTE, buf);
+    const GLenum err = glGetError();
+    const unsigned char *px = (const unsigned char *)buf;
     for (size_t i = 0; i < (size_t)w * (size_t)h; i++) {
-      float r, g, b;
-      if (std::strcmp(used, "byte") == 0) {
-        r = raw[i * 4 + 0] / 255.0f;
-        g = raw[i * 4 + 1] / 255.0f;
-        b = raw[i * 4 + 2] / 255.0f;
-      } else if (std::strcmp(used, "float") == 0) {
-        const float *fp = reinterpret_cast<const float *>(raw.data());
-        r = fp[i * 4 + 0]; g = fp[i * 4 + 1]; b = fp[i * 4 + 2];
-      } else if (std::strcmp(used, "half") == 0) {
-        const unsigned short *hp = reinterpret_cast<const unsigned short *>(raw.data());
-        r = HalfToFloat(hp[i * 4 + 0]);
-        g = HalfToFloat(hp[i * 4 + 1]);
-        b = HalfToFloat(hp[i * 4 + 2]);
-      } else {
-        r = g = b = 0.0f;
-      }
-      unsigned ri = (unsigned)std::lround(std::fmin(255.0f, r * 255.0f));
-      unsigned gi = (unsigned)std::lround(std::fmin(255.0f, g * 255.0f));
-      unsigned bi = (unsigned)std::lround(std::fmin(255.0f, b * 255.0f));
-      sr += ri; sg += gi; sb += bi;
-      const unsigned sum = ri + gi + bi;
+      const unsigned r = px[i * 4 + 0], g = px[i * 4 + 1], b = px[i * 4 + 2];
+      sr += r; sg += g; sb += b;
+      const unsigned sum = r + g + b;
       if (sum > 24) lit++;
       if (sum > peak) peak = sum;
     }
+    vglFree(buf);
     const double n = (double)w * (double)h;
-    SCENE1_LOG("scene1: probe %-14s mean %.1f,%.1f,%.1f peak %u lit %.1f%% type=%s err 0x%04x",
+    SCENE1_LOG("scene1: probe %-14s mean %.1f,%.1f,%.1f peak %u lit %.1f%% err 0x%04x (vgl)",
                tag, sr / n, sg / n, sb / n, peak, 100.0 * (double)lit / n,
-               used, (unsigned)err);
+               (unsigned)err);
   }
 }
 #endif
