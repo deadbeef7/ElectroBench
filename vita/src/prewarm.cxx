@@ -316,10 +316,15 @@ struct Bar {
       }
       float uv[4];
       FontAtlasGlyphUV(c, uv);
+      // Clip-space y grows upward while the atlas' first row is the top of the
+      // glyph, so the top edge of the quad takes v0 and the bottom takes v1.
+      // (The scene HUDs raster in pixel space, y down, and so map them the
+      // other way round.)
+      const float u0 = uv[0], v0 = uv[1], u1 = uv[2], v1 = uv[3];
       const float x0 = pen, x1 = pen + gw, y0 = y, y1 = y + gh;
       const float quad[24] = {
-          x0, y0, uv[0], uv[1], x1, y0, uv[2], uv[1], x1, y1, uv[2], uv[3],
-          x0, y0, uv[0], uv[1], x1, y1, uv[2], uv[3], x0, y1, uv[0], uv[3],
+          x0, y0, u0, v1, x1, y0, u1, v1, x1, y1, u1, v0,
+          x0, y0, u0, v1, x1, y1, u1, v0, x0, y1, u0, v0,
       };
       buf.insert(buf.end(), quad, quad + 24);
       pen += gw;
