@@ -1305,22 +1305,13 @@ static void RenderScene() {
   glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
   SCENE1_PHASE("sky pass");
+  DrawSkyScreen(view, eye);
 #ifdef ELECTROBENCH_VITA
   static int probeFrame = 0;
   const bool probing = (++probeFrame == 3);
-  if (!probing) DrawSkyScreen(view, eye);
   if (probing) ProbeTarget("hdr after sky", false);
-#else
-  DrawSkyScreen(view, eye);
 #endif
   SCENE1_PHASE("sea pass");
-#ifdef ELECTROBENCH_VITA
-  if (probing) {
-    // wipe HDR so the sea draw's footprint is unambiguous
-    glClearColor(1.0f, 0.0f, 1.0f, 1.0f);
-    glClear(GL_COLOR_BUFFER_BIT);
-  }
-#endif
   DrawSea(view, gSceneTime, eye);
 #ifdef ELECTROBENCH_VITA
   if (probing) {
@@ -1331,6 +1322,9 @@ static void RenderScene() {
 #endif
   SCENE1_PHASE("post pass");
   if (hdr) postproc::End(gPost, gPostSettings, t);
+#ifdef ELECTROBENCH_VITA
+  if (probing) ProbeTarget("after composite", true);
+#endif
   SCENE1_PHASE("hud pass");
   RenderHUD();
 #ifdef ELECTROBENCH_VITA
