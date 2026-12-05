@@ -185,11 +185,21 @@ inline void Save(GLuint shader, const char *src, GLenum stage) {
 }
 
 // ---------------------------------------------------------------- programs
-// A whole linked program can be cached as well (vitaGL's glGetProgramBinary /
+// A linked program can be cached as well (vitaGL's glGetProgramBinary /
 // glProgramBinary), which restores both stages *and* the vertex attribute
-// bindings the link produced. That makes it the one cache that can skip the
-// compile of a textured stage, and the only one a launch should need.
+// bindings the link produced. It is still subject to the sampler rule above:
+// the program blob embeds the two stage blobs and glProgramBinary relinks them,
+// so a restored program whose stages declare samplers comes back with no
+// texture units mapped and samples nothing. Restoring the sea and the HDR
+// camera that way is what turned scene 1 black while the one-sampler HUD (drawn
+// last, straight into the framebuffer) still showed. Only programs whose two
+// stages are sampler-free are therefore cached here; a textured pair compiles
+// from source at launch, as it did before the program cache existed.
 constexpr uint32_t kProgramVersion = 1;
+
+inline bool ProgramCacheable(const char *vs, const char *fs) {
+  return !HasSamplers(vs) && !HasSamplers(fs);
+}
 
 inline uint64_t ProgramHash(const char *vs, const char *fs) {
   uint64_t h = 1469598103934665603ull;
@@ -217,6 +227,9 @@ inline FILE *OpenProgramEntry(const char *vs, const char *fs) {
 // only when the program reports linked, so a damaged or stale blob falls back
 // to the caller's normal compile.
 inline bool LoadProgram(GLuint prog, const char *vs, const char *fs) {
+  // A textured program cannot be restored (see the note above); an older blob
+  // on the card from a build that tried is ignored here.
+  if (!ProgramCacheable(vs, fs)) return false;
   EnsureDir();
   FILE *f = OpenProgramEntry(vs, fs);
   if (!f) return false;
@@ -245,6 +258,8 @@ inline bool LoadProgram(GLuint prog, const char *vs, const char *fs) {
 // Saves `prog` after it linked, together with the attribute bindings it was
 // linked with.
 inline void SaveProgram(GLuint prog, const char *vs, const char *fs) {
+  // Never write a program LoadProgram() would refuse.
+  if (!ProgramCacheable(vs, fs)) return;
   static const size_t kCap = 1u << 20;
   static void *blob = nullptr;
   if (!blob) blob = std::malloc(kCap);
