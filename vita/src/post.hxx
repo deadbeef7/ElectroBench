@@ -269,6 +269,11 @@ static inline GLuint CompileStage(GLenum type, const char *src, const char *labe
 }
 
 static inline GLuint BuildProgram(const char *frag, const char *label) {
+  // A whole-program blob restores both stages and the aPos binding below, so a
+  // warm cache skips the compiles.
+  GLuint cached = glCreateProgram();
+  if (cached && shadercache::LoadProgram(cached, kFullscreenVert, frag)) return cached;
+  if (cached) glDeleteProgram(cached);
   GLuint vs = CompileStage(GL_VERTEX_SHADER, kFullscreenVert, "fullscreen vert");
   GLuint fs = CompileStage(GL_FRAGMENT_SHADER, frag, label);
   if (!vs || !fs) return 0;
@@ -290,6 +295,7 @@ static inline GLuint BuildProgram(const char *frag, const char *label) {
     glDeleteProgram(prog);
     return 0;
   }
+  shadercache::SaveProgram(prog, kFullscreenVert, frag);
   return prog;
 }
 

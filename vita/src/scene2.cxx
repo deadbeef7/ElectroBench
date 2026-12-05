@@ -177,6 +177,15 @@ static Program LinkProgram(const char *vsPath, const char *fsPath) {
   std::fclose(f);
 
   Program p;
+  // A whole-program blob restores both stages and the attribute bindings the
+  // link produced, so a warm cache skips the compiles entirely.
+  p.handle = glCreateProgram();
+  if (p.handle && shadercache::LoadProgram(p.handle, vs.c_str(), fs.c_str())) {
+    SCENE2_LOG("scene2: program %s + %s loaded from cache", vsPath, fsPath);
+    return p;
+  }
+  if (p.handle) glDeleteProgram(p.handle);
+  p.handle = 0;
   // A program rebuilt from the cache that will not link means the entry is
   // unusable: compile both stages from source once (which also rewrites the
   // cache) instead of dropping the program.
@@ -206,7 +215,10 @@ static Program LinkProgram(const char *vsPath, const char *fsPath) {
     glGetProgramiv(p.handle, GL_LINK_STATUS, &ok);
     glDeleteShader(v);
     glDeleteShader(fr);
-    if (ok) break;
+    if (ok) {
+      shadercache::SaveProgram(p.handle, vs.c_str(), fs.c_str());
+      break;
+    }
     char log[2048];
     glGetProgramInfoLog(p.handle, sizeof(log), nullptr, log);
     std::fprintf(stderr, "pole scene: link %s+%s failed:\n%s\n", vsPath, fsPath, log);

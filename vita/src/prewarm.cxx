@@ -52,11 +52,12 @@ inline double NowMillis(void) {
          (double)SDL_GetPerformanceFrequency();
 }
 
-struct Entry {
-  std::string src;
-  GLenum type;
+// One program: the two stage sources, the label the bar shows and whether the
+// link is made with the camera's aPos binding (post.hxx's fullscreen quad).
+struct Prog {
+  std::string vs, fs;
   const char *label;
-  char name[40];  // cache file name: the hash of src + stage
+  bool bindPos;
 };
 
 inline std::string ReadSource(const std::string &path) {
@@ -75,66 +76,70 @@ inline std::string ReadSource(const std::string &path) {
   return out;
 }
 
-inline void AddFile(std::vector<Entry> *list, const char *path, GLenum type,
-                    const char *label) {
-  std::string src = ReadSource(resolveAssetPath(path));
-  if (src.empty()) {
+inline bool ReadFile(const char *path, std::string *out) {
+  *out = ReadSource(resolveAssetPath(path));
+  if (out->empty()) {
     VitaLog("prewarm: cannot read %s - skipping it (a scene will report it)", path);
-    return;
+    return false;
   }
-  Entry e;
-  e.src = std::move(src);
-  e.type = type;
-  e.label = label;
-  shadercache::NameFor(e.name, sizeof(e.name), e.src.c_str(), type);
-  list->push_back(std::move(e));
+  return true;
 }
 
-inline void AddSource(std::vector<Entry> *list, const char *src, GLenum type,
-                      const char *label) {
-  Entry e;
-  e.src = src;
-  e.type = type;
-  e.label = label;
-  shadercache::NameFor(e.name, sizeof(e.name), src, type);
-  list->push_back(std::move(e));
+inline void AddFileProgram(std::vector<Prog> *list, const char *vsPath,
+                           const char *fsPath, const char *label) {
+  Prog p;
+  if (!ReadFile(vsPath, &p.vs) || !ReadFile(fsPath, &p.fs)) return;
+  p.label = label;
+  p.bindPos = false;
+  list->push_back(std::move(p));
 }
 
-// Every shader stage the port compiles, in the order the scenes want them.
-inline std::vector<Entry> BuildList(void) {
-  std::vector<Entry> all;
+inline void AddSourceProgram(std::vector<Prog> *list, const char *vs,
+                             const char *fs, const char *label) {
+  Prog p;
+  p.vs = vs;
+  p.fs = fs;
+  p.label = label;
+  p.bindPos = true;  // post.hxx binds aPos to 0 before linking
+  list->push_back(std::move(p));
+}
+
+// Every program the port links, in the order the scenes want them. The pair
+// list has to mirror the scenes exactly: the cache key is both stage sources.
+inline std::vector<Prog> BuildList(void) {
+  std::vector<Prog> all;
 
   // Scene 1 (scene1.cxx Setup).
-  AddFile(&all, "shaders/ps14/sea_vert.glsl", GL_VERTEX_SHADER, "scene 1 sea vertex");
-  AddFile(&all, "shaders/ps14/sea_frag.glsl", GL_FRAGMENT_SHADER, "scene 1 sea fragment");
-  AddFile(&all, "shaders/ps14/sky_vert.glsl", GL_VERTEX_SHADER, "scene 1 sky vertex");
-  AddFile(&all, "shaders/ps14/sky_frag.glsl", GL_FRAGMENT_SHADER, "scene 1 sky fragment");
-  AddFile(&all, "shaders/ps14/hud_vert.glsl", GL_VERTEX_SHADER, "HUD vertex");
-  AddFile(&all, "shaders/ps14/hud_frag.glsl", GL_FRAGMENT_SHADER, "scene 1 HUD fragment");
+  AddFileProgram(&all, "shaders/ps14/sea_vert.glsl", "shaders/ps14/sea_frag.glsl",
+                 "scene 1 sea");
+  AddFileProgram(&all, "shaders/ps14/sky_vert.glsl", "shaders/ps14/sky_frag.glsl",
+                 "scene 1 sky");
+  AddFileProgram(&all, "shaders/ps14/hud_vert.glsl", "shaders/ps14/hud_frag.glsl",
+                 "scene 1 HUD");
 
   // Scene 2 (scene2.cxx Setup, and CreateSunShadowResources for the shadow map).
-  AddFile(&all, "shaders/pole/sky_vert.glsl", GL_VERTEX_SHADER, "scene 2 sky vertex");
-  AddFile(&all, "shaders/pole/sky_frag.glsl", GL_FRAGMENT_SHADER, "scene 2 sky fragment");
-  AddFile(&all, "shaders/pole/object_vert.glsl", GL_VERTEX_SHADER, "scene 2 object vertex");
-  AddFile(&all, "shaders/pole/object_frag.glsl", GL_FRAGMENT_SHADER, "scene 2 object fragment");
-  AddFile(&all, "shaders/ps14/hud_vert.glsl", GL_VERTEX_SHADER, "HUD vertex");
-  AddFile(&all, "shaders/pole/hud_frag.glsl", GL_FRAGMENT_SHADER, "scene 2 HUD fragment");
-  AddFile(&all, "shaders/pole/shadow_vert.glsl", GL_VERTEX_SHADER, "sun shadow vertex");
-  AddFile(&all, "shaders/pole/shadow_frag.glsl", GL_FRAGMENT_SHADER, "sun shadow fragment");
+  AddFileProgram(&all, "shaders/pole/shadow_vert.glsl", "shaders/pole/shadow_frag.glsl",
+                 "sun shadow");
+  AddFileProgram(&all, "shaders/pole/sky_vert.glsl", "shaders/pole/sky_frag.glsl",
+                 "scene 2 sky");
+  AddFileProgram(&all, "shaders/pole/object_vert.glsl", "shaders/pole/object_frag.glsl",
+                 "scene 2 objects");
+  AddFileProgram(&all, "shaders/ps14/hud_vert.glsl", "shaders/pole/hud_frag.glsl",
+                 "scene 2 HUD");
 
   // The HDR camera (post.hxx postproc::Init).
-  AddSource(&all, postproc::kFullscreenVert, GL_VERTEX_SHADER, "camera fullscreen vertex");
-  AddSource(&all, postproc::kDownFrag, GL_FRAGMENT_SHADER, "camera bloom downsample");
-  AddSource(&all, postproc::kUpFrag, GL_FRAGMENT_SHADER, "camera bloom upsample");
-  AddSource(&all, postproc::kFinalFrag, GL_FRAGMENT_SHADER, "camera composite");
+  AddSourceProgram(&all, postproc::kFullscreenVert, postproc::kDownFrag,
+                   "camera bloom downsample");
+  AddSourceProgram(&all, postproc::kFullscreenVert, postproc::kUpFrag,
+                   "camera bloom upsample");
+  AddSourceProgram(&all, postproc::kFullscreenVert, postproc::kFinalFrag,
+                   "camera composite");
 
-  // One program per source+stage: the HUD vertex shader is shared by both
-  // scenes, and compiling it twice would only cost another minute of wait.
-  std::vector<Entry> unique;
+  std::vector<Prog> unique;
   for (size_t i = 0; i < all.size(); i++) {
     bool seen = false;
     for (size_t j = 0; j < unique.size(); j++) {
-      if (std::strcmp(unique[j].name, all[i].name) == 0) {
+      if (unique[j].vs == all[i].vs && unique[j].fs == all[i].fs) {
         seen = true;
         break;
       }
@@ -257,29 +262,63 @@ struct Bar {
   }
 };
 
-// Compiles one stage into the cache. A hit - on the card or in the VPK - is
-// loaded and thrown away again: the scenes build the program they need, this
-// pass only makes sure the program is on disk.
-inline bool CompileEntry(const Entry &e) {
-  GLuint sh = glCreateShader(e.type);
-  if (shadercache::Load(sh, e.src.c_str(), e.type)) {
-    glDeleteShader(sh);
-    return true;
-  }
-  const char *src = e.src.c_str();
-  glShaderSource(sh, 1, &src, nullptr);
+// Compiles one stage into the stage cache. Textured stages report a miss
+// there (see shader_cache.hxx) and are compiled from source every time; the
+// program cache below is what makes later launches skip that.
+inline GLuint CompileStage(GLenum type, const std::string &src, const char *label) {
+  GLuint sh = glCreateShader(type);
+  if (shadercache::Load(sh, src.c_str(), type)) return sh;
+  const char *text = src.c_str();
+  glShaderSource(sh, 1, &text, nullptr);
   glCompileShader(sh);
   GLint ok = GL_FALSE;
   glGetShaderiv(sh, GL_COMPILE_STATUS, &ok);
-  if (ok) {
-    shadercache::Save(sh, e.src.c_str(), e.type);
-  } else {
+  if (!ok) {
     char log[2048] = {0};
     glGetShaderInfoLog(sh, sizeof(log) - 1, nullptr, log);
-    VitaLog("prewarm: %s shader %s failed to compile: %s", 
-            e.type == GL_VERTEX_SHADER ? "vertex" : "fragment", e.label, log);
+    VitaLog("prewarm: %s stage failed to compile: %s", label, log);
+    glDeleteShader(sh);
+    return 0;
   }
-  glDeleteShader(sh);
+  shadercache::Save(sh, src.c_str(), type);
+  return sh;
+}
+
+// Builds one program into the program cache, or restores the whole-program
+// blob an earlier launch saved. The blob carries both GXM programs and the
+// vertex attribute bindings, which is what the per-stage blobs are missing.
+inline bool BuildProgram(const Prog &e) {
+  GLuint prog = glCreateProgram();
+  if (prog && shadercache::LoadProgram(prog, e.vs.c_str(), e.fs.c_str())) {
+    glDeleteProgram(prog);
+    return true;
+  }
+  if (prog) glDeleteProgram(prog);
+
+  GLuint v = CompileStage(GL_VERTEX_SHADER, e.vs, e.label);
+  GLuint f = CompileStage(GL_FRAGMENT_SHADER, e.fs, e.label);
+  if (!v || !f) {
+    if (v) glDeleteShader(v);
+    if (f) glDeleteShader(f);
+    return false;
+  }
+  prog = glCreateProgram();
+  glAttachShader(prog, v);
+  glAttachShader(prog, f);
+  if (e.bindPos) glBindAttribLocation(prog, 0, "aPos");
+  glLinkProgram(prog);
+  glDeleteShader(v);
+  glDeleteShader(f);
+  GLint ok = GL_FALSE;
+  glGetProgramiv(prog, GL_LINK_STATUS, &ok);
+  if (ok) {
+    shadercache::SaveProgram(prog, e.vs.c_str(), e.fs.c_str());
+  } else {
+    char log[2048] = {0};
+    glGetProgramInfoLog(prog, sizeof(log) - 1, nullptr, log);
+    VitaLog("prewarm: %s program failed to link: %s", e.label, log);
+  }
+  glDeleteProgram(prog);
   return ok != GL_FALSE;
 }
 
@@ -293,7 +332,7 @@ void Run(SDL_Window *window) {
   ran = true;
 
   const double started = NowMillis();
-  std::vector<Entry> list = BuildList();
+  std::vector<Prog> list = BuildList();
   if (list.empty()) {
     VitaLog("prewarm: no shader sources found - the scenes will compile as before");
     return;
@@ -303,20 +342,20 @@ void Run(SDL_Window *window) {
   const bool drawing = bar.Start(window);
   if (!drawing) VitaLog("prewarm: progress screen unavailable - compiling silently");
   bar.Show(0, total);
-  VitaLog("prewarm: checking %d shader stages", total);
+  VitaLog("prewarm: checking %d programs", total);
 
   int failed = 0;
   for (int i = 0; i < total; i++) {
     bar.Show(i, total);
     const double stageStart = NowMillis();
-    const bool ok = CompileEntry(list[i]);
+    const bool ok = BuildProgram(list[i]);
     if (!ok) failed++;
     VitaLog("prewarm: %d/%d %s - %s in %.0f ms", i + 1, total, list[i].label,
             ok ? "ready" : "FAILED", NowMillis() - stageStart);
   }
   bar.Show(total, total);
   bar.Stop();
-  VitaLog("prewarm: %d stages in %.1f s (%d failed)", total,
+  VitaLog("prewarm: %d programs in %.1f s (%d failed)", total,
           (NowMillis() - started) / 1000.0, failed);
 }
 

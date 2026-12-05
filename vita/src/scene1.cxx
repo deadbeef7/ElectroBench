@@ -244,6 +244,17 @@ static Program LinkProgram(const char *vsPath, const char *fsPath) {
     SCENE1_LOG("scene1: cannot read shaders %s / %s", vsPath, fsPath);
     std::exit(EXIT_FAILURE);
   }
+  // A whole-program blob restores both stages and the attribute bindings the
+  // link produced, so a warm cache skips the compiles entirely.
+  p.handle = glCreateProgram();
+  if (p.handle && shadercache::LoadProgram(p.handle, vs, fs)) {
+    SCENE1_LOG("scene1: program %s + %s loaded from cache", vsPath, fsPath);
+    std::free(vs);
+    std::free(fs);
+    return p;
+  }
+  if (p.handle) glDeleteProgram(p.handle);
+  p.handle = 0;
   // A program rebuilt from the cache that will not link means the entry is
   // unusable (a stale blob, a different compiler): compile both stages from
   // source once, which also rewrites the cache, rather than losing the scene.
@@ -278,6 +289,7 @@ static Program LinkProgram(const char *vsPath, const char *fsPath) {
     glDeleteShader(f);
     if (ok) {
       SCENE1_LOG("scene1: program %s + %s linked", vsPath, fsPath);
+      shadercache::SaveProgram(p.handle, vs, fs);
       break;
     }
     char log[4096];

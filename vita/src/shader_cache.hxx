@@ -184,10 +184,100 @@ inline void Save(GLuint shader, const char *src, GLenum stage) {
   }
 }
 
+// ---------------------------------------------------------------- programs
+// A whole linked program can be cached as well (vitaGL's glGetProgramBinary /
+// glProgramBinary), which restores both stages *and* the vertex attribute
+// bindings the link produced. That makes it the one cache that can skip the
+// compile of a textured stage, and the only one a launch should need.
+constexpr uint32_t kProgramVersion = 1;
+
+inline uint64_t ProgramHash(const char *vs, const char *fs) {
+  uint64_t h = 1469598103934665603ull;
+  for (const char *p = vs; *p; p++) {
+    h ^= (unsigned char)*p;
+    h *= 1099511628211ull;
+  }
+  h *= 1099511628211ull;
+  for (const char *p = fs; *p; p++) {
+    h ^= (unsigned char)*p;
+    h *= 1099511628211ull;
+  }
+  h ^= (uint64_t)kProgramVersion;
+  return h * 1099511628211ull;
+}
+
+inline FILE *OpenProgramEntry(const char *vs, const char *fs) {
+  char name[48];
+  std::snprintf(name, sizeof(name), "p%016llx.gxp",
+                (unsigned long long)ProgramHash(vs, fs));
+  return OpenEntry(name);
+}
+
+// Restores `prog` (a fresh program handle) from the program cache. Returns true
+// only when the program reports linked, so a damaged or stale blob falls back
+// to the caller's normal compile.
+inline bool LoadProgram(GLuint prog, const char *vs, const char *fs) {
+  EnsureDir();
+  FILE *f = OpenProgramEntry(vs, fs);
+  if (!f) return false;
+  Header head;
+  const bool headOk = std::fread(&head, sizeof(head), 1, f) == 1;
+  if (!headOk || head.magic != kMagic || head.version != kProgramVersion ||
+      head.length < 16 || head.length > (8u << 20)) {
+    std::fclose(f);
+    return false;
+  }
+  void *blob = std::malloc(head.length);
+  const size_t got = blob ? std::fread(blob, 1, head.length, f) : 0;
+  std::fclose(f);
+  if (!blob || got != head.length || Checksum(blob, head.length) != head.check) {
+    std::free(blob);
+    return false;
+  }
+  GLenum format = 0;
+  glProgramBinary(prog, format, blob, (GLsizei)head.length);
+  std::free(blob);
+  GLint ok = GL_FALSE;
+  glGetProgramiv(prog, GL_LINK_STATUS, &ok);
+  return ok != GL_FALSE;
+}
+
+// Saves `prog` after it linked, together with the attribute bindings it was
+// linked with.
+inline void SaveProgram(GLuint prog, const char *vs, const char *fs) {
+  static const size_t kCap = 1u << 20;
+  static void *blob = nullptr;
+  if (!blob) blob = std::malloc(kCap);
+  if (!blob) return;
+  GLsizei size = 0;
+  GLenum format = 0;
+  glGetProgramBinary(prog, (GLsizei)kCap, &size, &format, blob);
+  if (size < 16 || (size_t)size > kCap) return;
+  Header head;
+  head.magic = kMagic;
+  head.version = kProgramVersion;
+  head.length = (uint32_t)size;
+  head.check = Checksum(blob, (size_t)size);
+  char name[48];
+  std::snprintf(name, sizeof(name), "p%016llx.gxp",
+                (unsigned long long)ProgramHash(vs, fs));
+  char path[192];
+  std::snprintf(path, sizeof(path), "%s/%s", kDir, name);
+  if (FILE *f = std::fopen(path, "wb")) {
+    const bool ok = std::fwrite(&head, sizeof(head), 1, f) == 1 &&
+                    std::fwrite(blob, 1, (size_t)size, f) == (size_t)size;
+    std::fclose(f);
+    if (!ok) std::remove(path);
+  }
+}
+
+
 #else  // !EB_SHADER_CACHE
 
 inline bool Load(GLuint, const char *, GLenum) { return false; }
 inline void Save(GLuint, const char *, GLenum) {}
+inline bool LoadProgram(GLuint, const char *, const char *) { return false; }
+inline void SaveProgram(GLuint, const char *, const char *) {}
 
 #endif
 
