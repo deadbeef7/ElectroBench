@@ -33,15 +33,29 @@ int gWinW = 1280, gWinH = 720;
 bool gWindowedMode = false;
 
 // -------------------------------------------------------------- window setup
-// Every scene asks for borderless fullscreen in SDL_CreateWindow, which is the
-// path the display server presents cleanly (a window created fullscreen never
-// shows a torn frame, where one switched over while it is already drawing can).
-// macOS only applies the flag while creating the first window of the process:
-// the windows opened for scenes 2 and 3 keep the fullscreen bit set while
-// staying at their 1280x720 creation size, so BenchApplyDesktopFullscreen()
-// checks the size against the display and switches the ones it missed.
+// Asking for borderless fullscreen in SDL_CreateWindow is the path the display
+// server presents cleanly: a window born fullscreen never shows a torn frame,
+// where one switched over while the scene is already drawing can.
+// macOS only applies that flag to the first window a process creates. The
+// benchmark destroys the scene-1 window and opens fresh ones for scenes 2 and 3,
+// and those kept the fullscreen bit while staying at their 1280x720 creation
+// size, so they came up windowed. Later Apple windows are therefore created as
+// ordinary windows and switched over after their GL context exists, which macOS
+// does honour. Scene 1 keeps the create-fullscreen path: switching it afterwards
+// is what used to make it tear.
+static bool gCreatedFirstWindow = false;
+
 Uint32 BenchCreateFullscreenFlag() {
-  return gWindowedMode ? (Uint32)0 : (Uint32)SDL_WINDOW_FULLSCREEN_DESKTOP;
+  if (gWindowedMode) return 0u;
+#if defined(__APPLE__)
+  if (!gCreatedFirstWindow) {
+    gCreatedFirstWindow = true;
+    return (Uint32)SDL_WINDOW_FULLSCREEN_DESKTOP;
+  }
+  return 0u;
+#else
+  return (Uint32)SDL_WINDOW_FULLSCREEN_DESKTOP;
+#endif
 }
 
 void BenchApplyDesktopFullscreen(SDL_Window *win) {
@@ -61,33 +75,46 @@ void BenchApplyDesktopFullscreen(SDL_Window *win) {
     return;
 #endif
   }
-  if (SDL_SetWindowFullscreen(win, SDL_WINDOW_FULLSCREEN_DESKTOP) != 0) {
-    std::fprintf(stderr, "ElectroBench: could not enter borderless fullscreen: %s\n",
-                 SDL_GetError());
-    return;
-  }
-  // The window manager finishes the switch asynchronously, so wait for the
-  // window to actually reach the display before the caller reads its size back
-  // for the viewport. On macOS the fullscreen bit was already set, so waiting on
-  // that alone would return before the resize lands.
-  const Uint32 deadline = SDL_GetTicks() + 1000;
-  for (;;) {
-    int w = 0, h = 0;
-    SDL_GetWindowSize(win, &w, &h);
-    const Uint32 flags = SDL_GetWindowFlags(win);
 #if defined(__APPLE__)
-    const int display = SDL_GetWindowDisplayIndex(win);
-    SDL_Rect bounds;
-    const bool stretched = display >= 0 &&
-                           SDL_GetDisplayBounds(display, &bounds) == 0 &&
-                           w >= bounds.w && h >= bounds.h;
-    if (stretched || !(flags & SDL_WINDOW_FULLSCREEN)) break;
+  // The switch is asynchronous and can be dropped while the window is still
+  // settling on screen, so retry once before giving up.
+  const int attempts = 2;
 #else
-    if (flags & SDL_WINDOW_FULLSCREEN) break;
+  const int attempts = 1;
 #endif
-    if (SDL_GetTicks() >= deadline) break;
-    SDL_PumpEvents();
-    SDL_Delay(2);
+  for (int attempt = 0; attempt < attempts; attempt++) {
+    if (attempt > 0) {
+      SDL_ShowWindow(win);
+      SDL_PumpEvents();
+    }
+    if (SDL_SetWindowFullscreen(win, SDL_WINDOW_FULLSCREEN_DESKTOP) != 0) {
+      std::fprintf(stderr, "ElectroBench: could not enter borderless fullscreen: %s\n",
+                   SDL_GetError());
+      return;
+    }
+    // The window manager finishes the switch asynchronously, so wait for the
+    // window to actually reach the display before the caller reads its size back
+    // for the viewport. On macOS the fullscreen bit can already be set, so the
+    // size is what tells whether it landed.
+    const Uint32 deadline = SDL_GetTicks() + 1000;
+    for (;;) {
+#if defined(__APPLE__)
+      int w = 0, h = 0;
+      SDL_GetWindowSize(win, &w, &h);
+      const int display = SDL_GetWindowDisplayIndex(win);
+      SDL_Rect bounds;
+      const bool stretched = display >= 0 &&
+                             SDL_GetDisplayBounds(display, &bounds) == 0 &&
+                             w >= bounds.w && h >= bounds.h;
+      if (stretched) return;
+#else
+      const Uint32 flags = SDL_GetWindowFlags(win);
+      if (flags & SDL_WINDOW_FULLSCREEN) return;
+#endif
+      if (SDL_GetTicks() >= deadline) break;
+      SDL_PumpEvents();
+      SDL_Delay(2);
+    }
   }
 }
 
