@@ -903,6 +903,38 @@ static void RenderText(float x, float y, const char *text, float scale = 2.0f) {
   glDisable(GL_BLEND);
 }
 
+#ifdef ELECTROBENCH_VITA
+// One-shot diagnostic for a black screen: says what a render target actually
+// holds after a pass, because "nothing on screen" does not say whether the sky,
+// the sea or the composite is the empty one. Bytes rather than floats: vitaGL
+// reads back through GXM's transfer path, which converts for us, and a 480x272
+// window keeps the sample cost to one stall on one frame.
+static void ProbeTarget(const char *tag, bool presented) {
+  const int w = gWindowWidth / 2, h = gWindowHeight / 2;
+  const int x = gWindowWidth / 4, y = gWindowHeight / 4;
+  std::vector<unsigned char> px((size_t)w * h * 4, 0);
+  glFinish();
+  glPixelStorei(GL_PACK_ALIGNMENT, 1);
+  if (presented) glReadBuffer(GL_FRONT);
+  glReadPixels(x, y, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+  if (presented) glReadBuffer(GL_BACK);
+  const GLenum err = glGetError();
+  double sr = 0.0, sg = 0.0, sb = 0.0;
+  unsigned lit = 0, peak = 0;
+  for (size_t i = 0; i < (size_t)w * (size_t)h; i++) {
+    const unsigned r = px[i * 4 + 0], g = px[i * 4 + 1], b = px[i * 4 + 2];
+    sr += r; sg += g; sb += b;
+    const unsigned sum = r + g + b;
+    if (sum > 24) lit++;
+    if (sum > peak) peak = sum;
+  }
+  const double n = (double)w * (double)h;
+  SCENE1_LOG("scene1: probe %-14s mean %.1f,%.1f,%.1f peak %u lit %.1f%% err 0x%04x",
+             tag, sr / n, sg / n, sb / n, peak, 100.0 * (double)lit / n,
+             (unsigned)err);
+}
+#endif
+
 // ------------------------------------------------------------------- setup
 static postproc::Pipeline gPost;
 static postproc::Settings gPostSettings;
@@ -956,6 +988,20 @@ static bool Setup() {
              gWindowWidth, gWindowHeight, jobs::CoreCount(), (unsigned)glGetError(),
              (int)ProgramIsLinked(gSkyProg), (int)ProgramIsLinked(gSeaProg),
              (int)ProgramIsLinked(gHudProg));
+  // A -1 here is a uniform the program does not have, and a dead sky or sea
+  // with every uniform alive points at the draws, not the shaders.
+  SCENE1_LOG("scene1: sky uniform locations vp=%d sun=%d time=%d tonemap=%d center=%d radius=%d",
+             (int)gSkyProg.loc("uViewProj"), (int)gSkyProg.loc("uSunDir"),
+             (int)gSkyProg.loc("uTime"), (int)gSkyProg.loc("uTonemap"),
+             (int)gSkyProg.loc("uCenter"), (int)gSkyProg.loc("uRadius"));
+  SCENE1_LOG("scene1: sea uniform locations vp=%d time=%d eye=%d sun=%d ripple=%d env=%d foam=%d hdr=%d clouds=%d",
+             (int)gSeaProg.loc("uViewProj"), (int)gSeaProg.loc("uTime"),
+             (int)gSeaProg.loc("uEyePos"), (int)gSeaProg.loc("uSunDir"),
+             (int)gSeaProg.loc("uRippleTex"), (int)gSeaProg.loc("uSkyEnvTex"),
+             (int)gSeaProg.loc("uFoamTex"), (int)gSeaProg.loc("uHdrOut"),
+             (int)gSeaProg.loc("uCloudCount"));
+  SCENE1_LOG("scene1: hud uniform locations res=%d atlas=%d",
+             (int)gHudProg.loc("uResolution"), (int)gHudProg.loc("uAtlas"));
 #endif
 
   BuildSeaMesh();
@@ -1210,12 +1256,23 @@ static void RenderScene() {
 
   SCENE1_PHASE("sky pass");
   DrawSkyScreen(view, eye);
+#ifdef ELECTROBENCH_VITA
+  static int probeFrame = 0;
+  const bool probing = (++probeFrame == 3);
+  if (probing) ProbeTarget("hdr after sky", false);
+#endif
   SCENE1_PHASE("sea pass");
   DrawSea(view, gSceneTime, eye);
+#ifdef ELECTROBENCH_VITA
+  if (probing) ProbeTarget("hdr after sea", false);
+#endif
   SCENE1_PHASE("post pass");
   if (hdr) postproc::End(gPost, gPostSettings, t);
   SCENE1_PHASE("hud pass");
   RenderHUD();
+#ifdef ELECTROBENCH_VITA
+  if (probing) ProbeTarget("presented", true);
+#endif
   gGpu.End();
   gGpu.Collect();
 
