@@ -1119,6 +1119,9 @@ static void DrawSea(const Mat4 &view, double timeSec, const Vec3 &eye) {
   glUseProgram(gSeaProg.handle);
   glBindVertexArray(gSeaMesh.vao);
   glDepthMask(GL_TRUE);
+  // diagnostic: rule out culling/depth rejection
+  glDisable(GL_CULL_FACE);
+  glDisable(GL_DEPTH_TEST);
   glUniformMatrix4fv(gSeaProg.loc("uViewProj"), 1, GL_FALSE, vp.data());
   glUniform1f(gSeaProg.loc("uTime"), (float)timeSec);
   // v0.6's vertex band limit drops waves shorter than a few quads. The grid's
@@ -1155,6 +1158,8 @@ static void DrawSea(const Mat4 &view, double timeSec, const Vec3 &eye) {
   glUniform1fv(gSeaProg.loc("uCloudStretch"), MAX_CLOUDS, kCloudStretch);
   glDrawElements(GL_TRIANGLES, gSeaMesh.indexCount, GL_UNSIGNED_INT, nullptr);
   glBindVertexArray(0);
+  glEnable(GL_CULL_FACE);
+  glEnable(GL_DEPTH_TEST);
 }
 
 static void DrawSkyScreen(const Mat4 &view, const Vec3 &eye) {
