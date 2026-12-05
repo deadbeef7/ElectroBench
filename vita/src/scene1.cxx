@@ -219,8 +219,11 @@ static GLuint CompileShader(GLenum type, const char *src, const char *name,
     SCENE1_LOG("scene1: %s", log);
   } else {
     shadercache::Save(sh, src, type);
-    SCENE1_LOG("scene1: %s shader %s compiled in %.0f ms (saved for the next launch)",
-               type == GL_VERTEX_SHADER ? "vertex" : "fragment", name, ms);
+    SCENE1_LOG("scene1: %s shader %s compiled in %.0f ms (%s)",
+               type == GL_VERTEX_SHADER ? "vertex" : "fragment", name, ms,
+               shadercache::HasSamplers(src)
+                   ? "textured - stage cache skips it, the program is cached instead"
+                   : "saved for the next launch");
   }
   if (okOut) *okOut = ok != GL_FALSE;
   return sh;
@@ -248,7 +251,7 @@ static Program LinkProgram(const char *vsPath, const char *fsPath) {
   // link produced, so a warm cache skips the compiles entirely.
   p.handle = glCreateProgram();
   if (p.handle && shadercache::LoadProgram(p.handle, vs, fs)) {
-    SCENE1_LOG("scene1: program %s + %s loaded from cache", vsPath, fsPath);
+    SCENE1_LOG("scene1: program %s + %s from the program cache", vsPath, fsPath);
     std::free(vs);
     std::free(fs);
     return p;
@@ -288,7 +291,7 @@ static Program LinkProgram(const char *vsPath, const char *fsPath) {
     glDeleteShader(v);
     glDeleteShader(f);
     if (ok) {
-      SCENE1_LOG("scene1: program %s + %s linked", vsPath, fsPath);
+      SCENE1_LOG("scene1: program %s + %s compiled from source and saved", vsPath, fsPath);
       shadercache::SaveProgram(p.handle, vs, fs);
       break;
     }

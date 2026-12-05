@@ -274,6 +274,7 @@ inline void SaveProgram(GLuint prog, const char *vs, const char *fs) {
 
 #else  // !EB_SHADER_CACHE
 
+inline bool HasSamplers(const char *) { return false; }
 inline bool Load(GLuint, const char *, GLenum) { return false; }
 inline void Save(GLuint, const char *, GLenum) {}
 inline bool LoadProgram(GLuint, const char *, const char *) { return false; }

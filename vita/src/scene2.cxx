@@ -133,6 +133,7 @@ static GLuint CompileShader(GLenum type, const char *src, const char *name,
                             bool *okOut = nullptr, bool reuseCache = true,
                             bool *cachedOut = nullptr) {
   GLuint sh = glCreateShader(type);
+  const double started = NowSeconds();
   if (reuseCache && shadercache::Load(sh, src, type)) {
     if (okOut) *okOut = true;
     if (cachedOut) *cachedOut = true;
@@ -151,6 +152,11 @@ static GLuint CompileShader(GLenum type, const char *src, const char *name,
     SCENE2_LOG("scene2: %s", log);
   } else {
     shadercache::Save(sh, src, type);
+    SCENE2_LOG("scene2: shader %s compiled in %.0f ms (%s)", name,
+               (NowSeconds() - started) * 1000.0,
+               shadercache::HasSamplers(src)
+                   ? "textured - stage cache skips it, the program is cached instead"
+                   : "saved for the next launch");
   }
   if (okOut) *okOut = ok != 0;
   return sh;
@@ -181,7 +187,7 @@ static Program LinkProgram(const char *vsPath, const char *fsPath) {
   // link produced, so a warm cache skips the compiles entirely.
   p.handle = glCreateProgram();
   if (p.handle && shadercache::LoadProgram(p.handle, vs.c_str(), fs.c_str())) {
-    SCENE2_LOG("scene2: program %s + %s loaded from cache", vsPath, fsPath);
+    SCENE2_LOG("scene2: program %s + %s from the program cache", vsPath, fsPath);
     return p;
   }
   if (p.handle) glDeleteProgram(p.handle);
@@ -216,6 +222,7 @@ static Program LinkProgram(const char *vsPath, const char *fsPath) {
     glDeleteShader(v);
     glDeleteShader(fr);
     if (ok) {
+      SCENE2_LOG("scene2: program %s + %s compiled from source and saved", vsPath, fsPath);
       shadercache::SaveProgram(p.handle, vs.c_str(), fs.c_str());
       break;
     }

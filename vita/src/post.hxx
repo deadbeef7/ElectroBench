@@ -24,6 +24,16 @@
 
 #include "shader_cache.hxx"
 
+// The Vita build routes its diagnostics through VitaLog (vita_main.cxx), which
+// writes the same log the scenes report program cache hits to; the Android and
+// host builds keep stderr.
+#if defined(EB_SHADER_CACHE)
+void VitaLog(const char *fmt, ...);
+#define POST_LOG(...) VitaLog(__VA_ARGS__)
+#else
+#define POST_LOG(...) std::fprintf(stderr, __VA_ARGS__)
+#endif
+
 namespace postproc {
 
 constexpr int kLevels = 5;
@@ -272,7 +282,10 @@ static inline GLuint BuildProgram(const char *frag, const char *label) {
   // A whole-program blob restores both stages and the aPos binding below, so a
   // warm cache skips the compiles.
   GLuint cached = glCreateProgram();
-  if (cached && shadercache::LoadProgram(cached, kFullscreenVert, frag)) return cached;
+  if (cached && shadercache::LoadProgram(cached, kFullscreenVert, frag)) {
+    POST_LOG("post: %s program from the program cache\n", label);
+    return cached;
+  }
   if (cached) glDeleteProgram(cached);
   GLuint vs = CompileStage(GL_VERTEX_SHADER, kFullscreenVert, "fullscreen vert");
   GLuint fs = CompileStage(GL_FRAGMENT_SHADER, frag, label);
@@ -296,6 +309,7 @@ static inline GLuint BuildProgram(const char *frag, const char *label) {
     return 0;
   }
   shadercache::SaveProgram(prog, kFullscreenVert, frag);
+  POST_LOG("post: %s program compiled from source and saved\n", label);
   return prog;
 }
 

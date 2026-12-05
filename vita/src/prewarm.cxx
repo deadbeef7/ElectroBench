@@ -287,10 +287,12 @@ inline GLuint CompileStage(GLenum type, const std::string &src, const char *labe
 // Builds one program into the program cache, or restores the whole-program
 // blob an earlier launch saved. The blob carries both GXM programs and the
 // vertex attribute bindings, which is what the per-stage blobs are missing.
-inline bool BuildProgram(const Prog &e) {
+inline bool BuildProgram(const Prog &e, bool *fromCache) {
+  if (fromCache) *fromCache = false;
   GLuint prog = glCreateProgram();
   if (prog && shadercache::LoadProgram(prog, e.vs.c_str(), e.fs.c_str())) {
     glDeleteProgram(prog);
+    if (fromCache) *fromCache = true;
     return true;
   }
   if (prog) glDeleteProgram(prog);
@@ -344,19 +346,29 @@ void Run(SDL_Window *window) {
   bar.Show(0, total);
   VitaLog("prewarm: checking %d programs", total);
 
-  int failed = 0;
+  int failed = 0, fromCache = 0, compiled = 0;
   for (int i = 0; i < total; i++) {
     bar.Show(i, total);
     const double stageStart = NowMillis();
-    const bool ok = BuildProgram(list[i]);
-    if (!ok) failed++;
-    VitaLog("prewarm: %d/%d %s - %s in %.0f ms", i + 1, total, list[i].label,
-            ok ? "ready" : "FAILED", NowMillis() - stageStart);
+    bool cached = false;
+    const bool ok = BuildProgram(list[i], &cached);
+    if (!ok) {
+      failed++;
+    } else if (cached) {
+      fromCache++;
+    } else {
+      compiled++;
+    }
+    VitaLog("prewarm: %d/%d %s - %s in %.0f ms (%s)", i + 1, total,
+            list[i].label, ok ? "ready" : "FAILED", NowMillis() - stageStart,
+            cached ? "program cache hit"
+                   : ok ? "compiled, saved for the next launch" : "compile failed");
   }
   bar.Show(total, total);
   bar.Stop();
-  VitaLog("prewarm: %d programs in %.1f s (%d failed)", total,
-          (NowMillis() - started) / 1000.0, failed);
+  VitaLog("prewarm: %d programs in %.1f s (%d from the program cache, "
+          "%d compiled, %d failed)", total, (NowMillis() - started) / 1000.0,
+          fromCache, compiled, failed);
 }
 
 }  // namespace prewarm
