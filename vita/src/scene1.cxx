@@ -909,29 +909,74 @@ static void RenderText(float x, float y, const char *text, float scale = 2.0f) {
 // the sea or the composite is the empty one. Bytes rather than floats: vitaGL
 // reads back through GXM's transfer path, which converts for us, and a 480x272
 // window keeps the sample cost to one stall on one frame.
+static float HalfToFloat(unsigned short h) {
+  const unsigned int sign = (h & 0x8000u) << 16;
+  unsigned int exp = (h >> 10) & 0x1fu;
+  unsigned int mant = h & 0x3ffu;
+  if (exp == 0) {
+    if (mant == 0) return 0.0f; // signed zero
+    // denormal
+    exp = 1;
+    while ((mant & 0x400u) == 0) { mant <<= 1; exp--; }
+    mant &= 0x3ffu;
+  } else if (exp == 0x1f) {
+    // inf / nan
+    unsigned int u = sign | 0x7f800000u | (mant ? 0x400000u : 0);
+    float f; std::memcpy(&f, &u, 4); return f;
+  }
+  exp = exp + (127 - 15);
+  unsigned int u = sign | (exp << 23) | (mant << 13);
+  float f; std::memcpy(&f, &u, 4); return f;
+}
+
 static void ProbeTarget(const char *tag, bool presented) {
   const int w = gWindowWidth / 2, h = gWindowHeight / 2;
   const int x = gWindowWidth / 4, y = gWindowHeight / 4;
-  std::vector<unsigned char> px((size_t)w * h * 4, 0);
   glFinish();
   glPixelStorei(GL_PACK_ALIGNMENT, 1);
-  if (presented) glReadBuffer(GL_FRONT);
-  glReadPixels(x, y, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
-  if (presented) glReadBuffer(GL_BACK);
-  const GLenum err = glGetError();
+  const GLenum err0 = glGetError();
+  (void)err0;
   double sr = 0.0, sg = 0.0, sb = 0.0;
   unsigned lit = 0, peak = 0;
-  for (size_t i = 0; i < (size_t)w * (size_t)h; i++) {
-    const unsigned r = px[i * 4 + 0], g = px[i * 4 + 1], b = px[i * 4 + 2];
-    sr += r; sg += g; sb += b;
-    const unsigned sum = r + g + b;
-    if (sum > 24) lit++;
-    if (sum > peak) peak = sum;
+  if (presented) {
+    // Default framebuffer is RGBA8: read bytes directly (safe on Vita).
+    std::vector<unsigned char> px((size_t)w * h * 4, 0);
+    glReadPixels(x, y, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+    const GLenum err = glGetError();
+    for (size_t i = 0; i < (size_t)w * (size_t)h; i++) {
+      const unsigned r = px[i * 4 + 0], g = px[i * 4 + 1], b = px[i * 4 + 2];
+      sr += r; sg += g; sb += b;
+      const unsigned sum = r + g + b;
+      if (sum > 24) lit++;
+      if (sum > peak) peak = sum;
+    }
+    const double n = (double)w * (double)h;
+    SCENE1_LOG("scene1: probe %-14s mean %.1f,%.1f,%.1f peak %u lit %.1f%% err 0x%04x",
+               tag, sr / n, sg / n, sb / n, peak, 100.0 * (double)lit / n,
+               (unsigned)err);
+  } else {
+    // HDR target is RGBA16F: read half-floats natively instead of asking the
+    // driver to convert to bytes, which faults on the Vita's transfer path.
+    std::vector<unsigned short> px((size_t)w * h * 4, 0);
+    glReadPixels(x, y, w, h, GL_RGBA, GL_HALF_FLOAT, px.data());
+    const GLenum err = glGetError();
+    for (size_t i = 0; i < (size_t)w * (size_t)h; i++) {
+      float r = HalfToFloat(px[i * 4 + 0]);
+      float g = HalfToFloat(px[i * 4 + 1]);
+      float b = HalfToFloat(px[i * 4 + 2]);
+      unsigned ri = (unsigned)std::lround(std::fmin(255.0f, r * 255.0f));
+      unsigned gi = (unsigned)std::lround(std::fmin(255.0f, g * 255.0f));
+      unsigned bi = (unsigned)std::lround(std::fmin(255.0f, b * 255.0f));
+      sr += ri; sg += gi; sb += bi;
+      const unsigned sum = ri + gi + bi;
+      if (sum > 24) lit++;
+      if (sum > peak) peak = sum;
+    }
+    const double n = (double)w * (double)h;
+    SCENE1_LOG("scene1: probe %-14s mean %.1f,%.1f,%.1f peak %u lit %.1f%% err 0x%04x",
+               tag, sr / n, sg / n, sb / n, peak, 100.0 * (double)lit / n,
+               (unsigned)err);
   }
-  const double n = (double)w * (double)h;
-  SCENE1_LOG("scene1: probe %-14s mean %.1f,%.1f,%.1f peak %u lit %.1f%% err 0x%04x",
-             tag, sr / n, sg / n, sb / n, peak, 100.0 * (double)lit / n,
-             (unsigned)err);
 }
 #endif
 
@@ -1407,9 +1452,9 @@ static void WriteScreenshotPPM(const char *path) {
   std::vector<unsigned char> rgb((size_t)w * h * 3);
   glFinish();
   glPixelStorei(GL_PACK_ALIGNMENT, 1);
-  glReadBuffer(GL_FRONT);
+  // Read the back buffer: the frame has not been swapped yet, and reading the
+  // front buffer faults on the Vita's transfer path.
   glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
-  glReadBuffer(GL_BACK);
   size_t lit = 0;
   for (size_t i = 0; i < (size_t)w * h; i++) {
     rgb[i * 3 + 0] = rgba[i * 4 + 0];
