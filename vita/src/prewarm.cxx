@@ -444,9 +444,13 @@ inline GLuint CompileStage(GLenum type, const std::string &src, const char *labe
 // vertex attribute bindings, which is what the per-stage blobs are missing.
 inline bool BuildProgram(const Prog &e, bool *fromCache) {
   if (fromCache) *fromCache = false;
+  if (GLuint c = shadercache::MemLoadProgram(e.vs.c_str(), e.fs.c_str())) {
+    if (fromCache) *fromCache = true;
+    return true;
+  }
   GLuint prog = glCreateProgram();
   if (prog && shadercache::LoadProgram(prog, e.vs.c_str(), e.fs.c_str())) {
-    glDeleteProgram(prog);
+    shadercache::MemSaveProgram(e.vs.c_str(), e.fs.c_str(), prog);
     if (fromCache) *fromCache = true;
     return true;
   }
@@ -470,12 +474,13 @@ inline bool BuildProgram(const Prog &e, bool *fromCache) {
   glGetProgramiv(prog, GL_LINK_STATUS, &ok);
   if (ok) {
     shadercache::SaveProgram(prog, e.vs.c_str(), e.fs.c_str());
+    shadercache::MemSaveProgram(e.vs.c_str(), e.fs.c_str(), prog);
   } else {
     char log[2048] = {0};
     glGetProgramInfoLog(prog, sizeof(log) - 1, nullptr, log);
     VitaLog("prewarm: %s program failed to link: %s", e.label, log);
+    glDeleteProgram(prog);
   }
-  glDeleteProgram(prog);
   return ok != GL_FALSE;
 }
 

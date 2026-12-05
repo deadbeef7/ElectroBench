@@ -279,11 +279,15 @@ static inline GLuint CompileStage(GLenum type, const char *src, const char *labe
 }
 
 static inline GLuint BuildProgram(const char *frag, const char *label) {
-  // A whole-program blob restores both stages and the aPos binding below, so a
-  // warm cache skips the compiles.
+  // Reuse a program already compiled this launch (prewarm runs first).
+  if (GLuint c = shadercache::MemLoadProgram(kFullscreenVert, frag)) {
+    POST_LOG("post: %s program from the in-memory cache\n", label);
+    return c;
+  }
   GLuint cached = glCreateProgram();
   if (cached && shadercache::LoadProgram(cached, kFullscreenVert, frag)) {
     POST_LOG("post: %s program from the program cache\n", label);
+    shadercache::MemSaveProgram(kFullscreenVert, frag, cached);
     return cached;
   }
   if (cached) glDeleteProgram(cached);
@@ -322,6 +326,7 @@ static inline GLuint BuildProgram(const char *frag, const char *label) {
     return 0;
   }
   shadercache::SaveProgram(prog, kFullscreenVert, frag);
+  shadercache::MemSaveProgram(kFullscreenVert, frag, prog);
   POST_LOG("post: %s program compiled from source and saved\n", label);
   return prog;
 }

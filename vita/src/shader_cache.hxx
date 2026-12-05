@@ -45,6 +45,8 @@
 #include <cstdlib>
 #include <cstdio>
 #include <cstring>
+#include <map>
+#include <string>
 
 // The host render harness builds the Vita code path (`ELECTROBENCH_VITA`) on a
 // desktop compiler to check it, so the cache is gated on the console toolchain
@@ -296,5 +298,25 @@ inline bool LoadProgram(GLuint, const char *, const char *) { return false; }
 inline void SaveProgram(GLuint, const char *, const char *) {}
 
 #endif
+
+// In-memory cache of compiled programs for a single launch. The disk cache is
+// disabled, so prewarm's work would otherwise be thrown away and every scene
+// would recompile everything (freezing on the large composite shader). Keeping
+// the handles alive in process memory lets the scenes reuse prewarm's programs.
+inline std::map<std::string, GLuint> &MemPrograms() {
+  static std::map<std::string, GLuint> m;
+  return m;
+}
+inline std::string MemKey(const char *vs, const char *fs) {
+  return std::string(vs ? vs : "") + "\x1f" + std::string(fs ? fs : "");
+}
+inline GLuint MemLoadProgram(const char *vs, const char *fs) {
+  auto &m = MemPrograms();
+  auto it = m.find(MemKey(vs, fs));
+  return it == m.end() ? 0u : it->second;
+}
+inline void MemSaveProgram(const char *vs, const char *fs, GLuint prog) {
+  if (prog) MemPrograms()[MemKey(vs, fs)] = prog;
+}
 
 }  // namespace shadercache

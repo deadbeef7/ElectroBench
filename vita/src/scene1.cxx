@@ -249,9 +249,17 @@ static Program LinkProgram(const char *vsPath, const char *fsPath) {
   }
   // A whole-program blob restores both stages and the attribute bindings the
   // link produced, so a warm cache skips the compiles entirely.
+  if (GLuint c = shadercache::MemLoadProgram(vs, fs)) {
+    SCENE1_LOG("scene1: program %s + %s from the in-memory cache", vsPath, fsPath);
+    std::free(vs);
+    std::free(fs);
+    p.handle = c;
+    return p;
+  }
   p.handle = glCreateProgram();
   if (p.handle && shadercache::LoadProgram(p.handle, vs, fs)) {
     SCENE1_LOG("scene1: program %s + %s from the program cache", vsPath, fsPath);
+    shadercache::MemSaveProgram(vs, fs, p.handle);
     std::free(vs);
     std::free(fs);
     return p;
@@ -293,6 +301,7 @@ static Program LinkProgram(const char *vsPath, const char *fsPath) {
     if (ok) {
       SCENE1_LOG("scene1: program %s + %s compiled from source and saved", vsPath, fsPath);
       shadercache::SaveProgram(p.handle, vs, fs);
+      shadercache::MemSaveProgram(vs, fs, p.handle);
       break;
     }
     char log[4096];
