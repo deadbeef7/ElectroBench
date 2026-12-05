@@ -1499,9 +1499,14 @@ static void BuildCrossStreet(const std::vector<PoleSpec> &lineA,
       AddHouse(15.0f + 1.8f * (float)(i % 2), z + 3.0f, w1, d1,
                3.0f + 0.9f * (float)((i * 5) % 3), -1.0f);
   }
-  // This street carries no boundary walls or hedges of its own: the corridor's
-  // property lines stop at the junction, and the side road runs open past its
-  // houses.
+  // Its own low walls and clipped hedges, set back from the kerbs up both
+  // footpaths and broken only at the mouth of the junction.
+  for (int seg = 0; seg < 2; seg++) {
+    float a = seg ? 14.0f : z0;
+    float b = seg ? z1 : -14.0f;
+    AddPropertyLine(-10.2f, a, b, -1.0f);
+    AddPropertyLine(11.6f, a, b, 1.0f);
+  }
 
   // its own conductors, comms bundles and loose spans, pole to pole
   for (const std::vector<PoleSpec> *line : {&nearLine, &farLine}) {
@@ -1778,8 +1783,15 @@ static void BuildSceneGeometry() {
   // After the corridor's houses, so the crossing street knows which lots are
   // already taken.
   BuildCrossStreet(lineA, lineB);
-  AddPropertyLine(-9.0f, -14.0f, 168.0f, -1.0f);
-  AddPropertyLine(13.0f, -8.0f, 176.0f, 1.0f);
+  // The corridor's property lines run straight through the second street's
+  // carriageway. Break each one only where the side road's asphalt crosses it,
+  // so the walls still line both streets but the junction runs open kerb to
+  // kerb instead of carrying a fence across the road.
+  const float crossMouth = kRoadHalf + 0.30f;
+  AddPropertyLine(-9.0f, -14.0f, kCrossZ - crossMouth, -1.0f);
+  AddPropertyLine(-9.0f, kCrossZ + crossMouth, 168.0f, -1.0f);
+  AddPropertyLine(13.0f, -8.0f, kCrossZ - crossMouth, 1.0f);
+  AddPropertyLine(13.0f, kCrossZ + crossMouth, 176.0f, 1.0f);
   AddVendingMachine(-7.4f, 30.0f, 1.0f);
   AddVendingMachine(11.6f, 96.0f, -1.0f);
   AddTreeline();
