@@ -39,6 +39,7 @@
 #include <vector>
 
 #include "../lib/asset_path.hxx"
+#include "font_atlas.hxx"    // the HUD font the bar prints its log with
 #include "post.hxx"          // the camera's shader sources
 #include "shader_cache.hxx"
 
@@ -155,6 +156,14 @@ inline std::vector<Prog> BuildList(void) {
 struct Bar {
   GLuint prog = 0, vao = 0, vbo = 0;
   GLint centerLoc = -1, halfLoc = -1, colorLoc = -1;
+  // The log the bar prints beside itself: the same 8x8 HUD font the scenes
+  // draw with, as a white-on-transparent atlas sampled by a plain quad.
+  GLuint textProg = 0, textVao = 0, textVbo = 0, fontTex = 0;
+  GLint textAtlasLoc = -1, textColorLoc = -1;
+  int pxW = 960, pxH = 544;
+  std::vector<std::string> logLines;
+  std::vector<unsigned char> logFailed;
+  std::string status;
   SDL_Window *window = nullptr;
 
   static GLuint Compile(GLenum type, const char *src) {
@@ -212,7 +221,142 @@ struct Bar {
     glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, (void *)0);
     glBindVertexArray(0);
     window = win;
+    SDL_GetWindowSize(win, &pxW, &pxH);
+    StartText();
     return centerLoc >= 0 && halfLoc >= 0 && colorLoc >= 0;
+  }
+
+  void StartText(void) {
+    static const char *kVert =
+        "#version 100\n"
+        "attribute vec2 aPos;\n"
+        "attribute vec2 aUv;\n"
+        "varying vec2 vUv;\n"
+        "void main() { vUv = aUv; gl_Position = vec4(aPos, 0.0, 1.0); }\n";
+    static const char *kFrag =
+        "#version 100\n"
+        "precision mediump float;\n"
+        "varying vec2 vUv;\n"
+        "uniform sampler2D uAtlas;\n"
+        "uniform vec4 uColor;\n"
+        "void main() { gl_FragColor = vec4(uColor.rgb, uColor.a * texture2D(uAtlas, vUv).a); }\n";
+    const GLuint vs = Compile(GL_VERTEX_SHADER, kVert);
+    const GLuint fs = Compile(GL_FRAGMENT_SHADER, kFrag);
+    if (!vs || !fs) {
+      if (vs) glDeleteShader(vs);
+      if (fs) glDeleteShader(fs);
+      return;
+    }
+    textProg = glCreateProgram();
+    glAttachShader(textProg, vs);
+    glAttachShader(textProg, fs);
+    glBindAttribLocation(textProg, 0, "aPos");
+    glBindAttribLocation(textProg, 1, "aUv");
+    glLinkProgram(textProg);
+    glDeleteShader(vs);
+    glDeleteShader(fs);
+    GLint ok = GL_FALSE;
+    glGetProgramiv(textProg, GL_LINK_STATUS, &ok);
+    if (!ok) {
+      glDeleteProgram(textProg);
+      textProg = 0;
+      return;
+    }
+    textAtlasLoc = glGetUniformLocation(textProg, "uAtlas");
+    textColorLoc = glGetUniformLocation(textProg, "uColor");
+    std::vector<unsigned char> px((size_t)kFontAtlasW * kFontAtlasH * 4);
+    FontAtlasFillRGBA(px.data(), px.size());
+    glGenTextures(1, &fontTex);
+    glBindTexture(GL_TEXTURE_2D, fontTex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, kFontAtlasW, kFontAtlasH, 0,
+                 GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glGenVertexArrays(1, &textVao);
+    glGenBuffers(1, &textVbo);
+    glBindVertexArray(textVao);
+    glBindBuffer(GL_ARRAY_BUFFER, textVbo);
+    const GLsizei stride = 4 * (GLsizei)sizeof(float);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, stride, (void *)0);
+    glEnableVertexAttribArray(1);
+    glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, stride,
+                          (void *)(2 * sizeof(float)));
+    glBindVertexArray(0);
+  }
+
+  void SetStatus(const char *text) { status = text ? text : ""; }
+
+  void AddLine(const std::string &line, bool failed) {
+    logLines.push_back(line);
+    logFailed.push_back(failed ? 1 : 0);
+    if (logLines.size() > 8) {
+      logLines.erase(logLines.begin());
+      logFailed.erase(logFailed.begin());
+    }
+  }
+
+  // One run of text, left edge and baseline in clip space, `scale` being the
+  // multiple of the atlas' 8x8 glyph cell.
+  void Text(float x, float y, float scale, const char *text, float r, float g,
+            float b) {
+    if (!textProg || !fontTex || !text) return;
+    static std::vector<float> buf;
+    buf.clear();
+    const float gw = 2.0f * (float)kFontAtlasCell * scale / (float)pxW;
+    const float gh = 2.0f * (float)kFontAtlasCell * scale / (float)pxH;
+    float pen = x;
+    for (const char *p = text; *p; p++) {
+      const unsigned char c = (unsigned char)*p;
+      if (!FontAtlasHasGlyph(c)) {
+        pen += gw * 0.75f;
+        continue;
+      }
+      float uv[4];
+      FontAtlasGlyphUV(c, uv);
+      const float x0 = pen, x1 = pen + gw, y0 = y, y1 = y + gh;
+      const float quad[24] = {
+          x0, y0, uv[0], uv[1], x1, y0, uv[2], uv[1], x1, y1, uv[2], uv[3],
+          x0, y0, uv[0], uv[1], x1, y1, uv[2], uv[3], x0, y1, uv[0], uv[3],
+      };
+      buf.insert(buf.end(), quad, quad + 24);
+      pen += gw;
+    }
+    if (buf.empty()) return;
+    glUseProgram(textProg);
+    glUniform1i(textAtlasLoc, 0);
+    glUniform4f(textColorLoc, r, g, b, 1.0f);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, fontTex);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glBindVertexArray(textVao);
+    glBindBuffer(GL_ARRAY_BUFFER, textVbo);
+    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(buf.size() * sizeof(float)),
+                 buf.data(), GL_DYNAMIC_DRAW);
+    glDrawArrays(GL_TRIANGLES, 0, (GLsizei)(buf.size() / 4));
+    glBindVertexArray(0);
+    glDisable(GL_BLEND);
+    glUseProgram(0);
+  }
+
+  void DrawLog(void) {
+    if (!textProg) return;
+    Text(-0.90f, 0.76f, 2.0f, "ELECTROBENCH - COMPILING SHADERS", 0.75f,
+         0.74f, 0.80f);
+    if (!status.empty()) {
+      Text(-0.90f, 0.62f, 1.7f, status.c_str(), 0.95f, 0.55f, 0.16f);
+    }
+    const float lineH = 2.0f * (float)kFontAtlasCell * 1.4f / (float)pxH;
+    float y = 0.46f;
+    for (size_t i = 0; i < logLines.size(); i++) {
+      const bool bad = logFailed[i] != 0;
+      Text(-0.90f, y, 1.4f, logLines[i].c_str(), bad ? 0.95f : 0.62f,
+           bad ? 0.32f : 0.63f, bad ? 0.28f : 0.68f);
+      y -= lineH * 1.6f;
+    }
   }
 
   void Segment(float cx, float cy, float hx, float hy, float r, float g,
@@ -250,6 +394,7 @@ struct Bar {
     }
     glBindVertexArray(0);
     glUseProgram(0);
+    DrawLog();
     if (window) SDL_GL_SwapWindow(window);
   }
 
@@ -257,8 +402,13 @@ struct Bar {
     if (prog) glDeleteProgram(prog);
     if (vbo) glDeleteBuffers(1, &vbo);
     if (vao) glDeleteVertexArrays(1, &vao);
+    if (textProg) glDeleteProgram(textProg);
+    if (textVbo) glDeleteBuffers(1, &textVbo);
+    if (textVao) glDeleteVertexArrays(1, &textVao);
+    if (fontTex) glDeleteTextures(1, &fontTex);
     prog = 0;
     vbo = vao = 0;
+    textProg = textVbo = textVao = fontTex = 0;
   }
 };
 
@@ -347,7 +497,11 @@ void Run(SDL_Window *window) {
   VitaLog("prewarm: checking %d programs", total);
 
   int failed = 0, fromCache = 0, compiled = 0;
+  char line[160];
   for (int i = 0; i < total; i++) {
+    std::snprintf(line, sizeof(line), "%d/%d  %s...", i + 1, total,
+                  list[i].label);
+    bar.SetStatus(line);
     bar.Show(i, total);
     const double stageStart = NowMillis();
     bool cached = false;
@@ -363,7 +517,15 @@ void Run(SDL_Window *window) {
             list[i].label, ok ? "ready" : "FAILED", NowMillis() - stageStart,
             cached ? "program cache hit"
                    : ok ? "compiled, saved for the next launch" : "compile failed");
+    std::snprintf(line, sizeof(line), "%d/%d %s - %s (%.0f ms)", i + 1, total,
+                  list[i].label,
+                  cached ? "cache hit" : ok ? "compiled" : "FAILED",
+                  NowMillis() - stageStart);
+    bar.AddLine(line, !ok);
   }
+  std::snprintf(line, sizeof(line), "done - %d from cache, %d compiled, %d failed",
+                fromCache, compiled, failed);
+  bar.SetStatus(line);
   bar.Show(total, total);
   bar.Stop();
   VitaLog("prewarm: %d programs in %.1f s (%d from the program cache, "
