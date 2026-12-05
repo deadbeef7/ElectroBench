@@ -36,26 +36,56 @@ bool gWindowedMode = false;
 // Every scene asks for borderless fullscreen in SDL_CreateWindow, which is the
 // path the display server presents cleanly (a window created fullscreen never
 // shows a torn frame, where one switched over while it is already drawing can).
-// macOS does not always honour the flag on every window of the process, so
-// BenchApplyDesktopFullscreen() still switches the window over afterwards for
-// the ones it missed.
+// macOS only applies the flag while creating the first window of the process:
+// the windows opened for scenes 2 and 3 keep the fullscreen bit set while
+// staying at their 1280x720 creation size, so BenchApplyDesktopFullscreen()
+// checks the size against the display and switches the ones it missed.
 Uint32 BenchCreateFullscreenFlag() {
   return gWindowedMode ? (Uint32)0 : (Uint32)SDL_WINDOW_FULLSCREEN_DESKTOP;
 }
 
 void BenchApplyDesktopFullscreen(SDL_Window *win) {
   if (!win || gWindowedMode) return;
-  if (SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN) return;
+  if (SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN) {
+#if defined(__APPLE__)
+    // The flag alone is not enough here: macOS sets it on windows it never
+    // stretched. Only a window that really covers its display is done.
+    int w = 0, h = 0;
+    const int display = SDL_GetWindowDisplayIndex(win);
+    SDL_Rect bounds;
+    if (display < 0 || SDL_GetDisplayBounds(display, &bounds) != 0) return;
+    SDL_GetWindowSize(win, &w, &h);
+    if (w >= bounds.w && h >= bounds.h) return;
+    SDL_SetWindowFullscreen(win, 0);  // leave the mode it only thinks it is in
+#else
+    return;
+#endif
+  }
   if (SDL_SetWindowFullscreen(win, SDL_WINDOW_FULLSCREEN_DESKTOP) != 0) {
     std::fprintf(stderr, "ElectroBench: could not enter borderless fullscreen: %s\n",
                  SDL_GetError());
     return;
   }
-  // The window manager finishes the switch asynchronously, so wait for the flag
-  // before the caller reads the window size back for its viewport.
+  // The window manager finishes the switch asynchronously, so wait for the
+  // window to actually reach the display before the caller reads its size back
+  // for the viewport. On macOS the fullscreen bit was already set, so waiting on
+  // that alone would return before the resize lands.
   const Uint32 deadline = SDL_GetTicks() + 1000;
-  while (!(SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN) &&
-         SDL_GetTicks() < deadline) {
+  for (;;) {
+    int w = 0, h = 0;
+    SDL_GetWindowSize(win, &w, &h);
+    const Uint32 flags = SDL_GetWindowFlags(win);
+#if defined(__APPLE__)
+    const int display = SDL_GetWindowDisplayIndex(win);
+    SDL_Rect bounds;
+    const bool stretched = display >= 0 &&
+                           SDL_GetDisplayBounds(display, &bounds) == 0 &&
+                           w >= bounds.w && h >= bounds.h;
+    if (stretched || !(flags & SDL_WINDOW_FULLSCREEN)) break;
+#else
+    if (flags & SDL_WINDOW_FULLSCREEN) break;
+#endif
+    if (SDL_GetTicks() >= deadline) break;
     SDL_PumpEvents();
     SDL_Delay(2);
   }
