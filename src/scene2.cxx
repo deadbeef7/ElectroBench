@@ -631,6 +631,14 @@ static float MetalWaterlineRadius(const MetalBody &b, float surfaceY) {
   return r + 0.04f;
 }
 
+// True when a point lies inside the ball, where no water can be.
+static bool MetalInsideBall(const MetalBody &b, const Vec3 &p) {
+  const float dx = p.x - b.center.x;
+  const float dy = p.y - b.center.y;
+  const float dz = p.z - b.center.z;
+  return dx * dx + dy * dy + dz * dz < b.radius * b.radius;
+}
+
 static float SmoothStepF(float e0, float e1, float x) {
   float t = (x - e0) / (e1 - e0);
   if (t < 0.0f) t = 0.0f;
@@ -1354,7 +1362,8 @@ static void DrawSplashParticles(double t, const Mat4 &view) {
     const float impactSpeed = events[i].speed;
     const float surfY = CpuWaveHeight(events[i].pos.x, events[i].pos.z, (float)t,
                                       gCamPos.x, gCamPos.z);
-    const float foot = MetalWaterlineRadius(EvalMetalBody(events[i].sphere, t), surfY);
+    const MetalBody ball = EvalMetalBody(events[i].sphere, t);
+    const float foot = MetalWaterlineRadius(ball, surfY);
 
     // Droplets: a crown thrown outward plus a slower central jet. Each one
     // flies a ballistic arc with air drag, so it rises, hangs and falls back.
@@ -1382,6 +1391,7 @@ static void DrawSplashParticles(double t, const Mat4 &view) {
                 surfY + vy * travel - 0.5f * kMetalGravity * age * age,
                 events[i].pos.z + std::sin(ang) * reach};
       if (p.y < surfY - 0.15f) continue; // already back in the sea
+      if (MetalInsideBall(ball, p)) continue; // the ball is there, not water
 
       const float fade = std::pow(std::fmax(0.0f, 1.0f - age / dropLife), 1.5f);
       // A few fat blobs among a lot of fine spray.
@@ -1406,6 +1416,7 @@ static void DrawSplashParticles(double t, const Mat4 &view) {
       Vec3 p = {events[i].pos.x + std::cos(ang) * r,
                 surfY + (0.35f + 1.1f * b3) * age,
                 events[i].pos.z + std::sin(ang) * r};
+      if (MetalInsideBall(ball, p)) continue;
       const float fade = (1.0f - age / mistLife) * (1.0f - age / mistLife);
       verts.push_back(p.x);
       verts.push_back(p.y);

@@ -22,7 +22,9 @@ void main() {
 
     vec3 L = normalize(uSunDir);
     vec3 V = normalize(uEyePos - vWorld);
+    // A thin sheet shows one face to the eye: use that face's normal.
     vec3 N = normalize(vNormal);
+    if (dot(N, V) < 0.0) N = -N;
     float NoL = clamp(dot(N, L), 0.0, 1.0);
     float NoV = clamp(dot(N, V), 0.0, 1.0);
 
@@ -45,7 +47,7 @@ void main() {
 
     // Thick water is dark teal; aerated water turns to white foam.
     vec3 body = vec3(0.045, 0.070, 0.085);
-    vec3 foamCol = vec3(0.54, 0.59, 0.62) * (0.30 + 0.70 * NoL);
+    vec3 foamCol = vec3(0.54, 0.59, 0.62) * (0.38 + 0.62 * NoL);
     vec3 col = mix(body, foamCol, foam);
 
     // Low sun burning through the thin part of the crest.

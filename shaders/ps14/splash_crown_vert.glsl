@@ -31,25 +31,30 @@ void main() {
               + sin(a * 13.0 - uSeed * 5.7) * 0.032
               + sin(a * 23.0 + uSeed * 1.9) * 0.018;
 
-    float r, y, lean;
+    float r, y, dr, dy;
     if (uJet > 0.5) {
         // Central column: narrow foot, bulbous head.
         r = uRadius * (0.30 + 0.22 * h) * (1.0 + 0.16 * flute * h);
         y = uHeight * uRise * h * (1.0 + 0.40 * h) * (1.0 + rag * 0.9);
-        lean = 0.20;
+        dr = uRadius * 0.22 * (1.0 + 0.16 * flute * h);
+        dy = uHeight * uRise * (1.0 + 0.80 * h) * (1.0 + rag * 0.9);
     } else {
         // The sheet leaves the water on the ball's waterline ring and flares
         // outward from there, so it never grows out of the inside of the ball.
         r = uFoot + uRadius * (0.85 * h + 0.50 * h * h) * (1.0 + 0.07 * flute);
         y = uHeight * uRise * h * (1.0 + rag * 1.9);
-        lean = 0.55 + 0.30 * h;
+        dr = uRadius * (0.85 + 1.00 * h) * (1.0 + 0.07 * flute);
+        dy = uHeight * uRise * (1.0 + rag * 1.9);
     }
 
     vec3 p = vec3(uCenter.x + cos(a) * r,
                   uCenter.y + 0.03 + y,
                   uCenter.z + sin(a) * r);
     vWorld = p;
-    vNormal = normalize(vec3(cos(a), lean, sin(a)));
+    // Normal from the radial and vertical slopes of the wall, pointing out of
+    // the near face. The fragment shader turns it toward the eye, so the far
+    // face of the thin sheet shades as its inner side.
+    vNormal = normalize(vec3(cos(a) * dy, -dr, sin(a) * dy));
     vUV = vec2(aGrid.x, h);
     vH = h;
     gl_Position = uViewProj * vec4(p, 1.0);
