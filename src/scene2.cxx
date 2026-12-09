@@ -559,7 +559,9 @@ static void UpdateAutoCamera(float t) {
   // out of frame. Keep the reference pose at the start of the old path.
   (void)t;
   const float kEyeX = 42.0f, kEyeY = 7.5f, kEyeZ = 0.0f;
-  const float yawSun = std::atan2(gSunDir.x, gSunDir.z);
+  // Turned around: the sun is behind the camera, so its disc falls in the face
+  // of the polished balls that we look at.
+  const float yawSun = std::atan2(gSunDir.x, gSunDir.z) + 3.14159265f;
   const float pitch = 0.030f; // horizon high in frame: sky ~25%, sea ~75%
 
   gCamPos = {kEyeX, kEyeY, kEyeZ};
@@ -590,8 +592,8 @@ static const int kMetalCount = 12;
 static const float kMetalCycle = 9.6f; // seconds per drop, respawn included
 static const float kMetalGravity = 9.81f;
 static const int kMetalSplashMax = 32; // 2 drop cycles per ball, with room to spare
-static const float kMetalRadius[kMetalCount] = {1.55f, 1.15f, 2.05f, 1.35f, 1.85f, 1.30f,
-                                                1.70f, 1.25f, 1.95f, 1.45f, 1.60f, 1.20f};
+static const float kMetalRadius[kMetalCount] = {2.30f, 1.75f, 3.10f, 2.00f, 2.80f, 1.95f,
+                                                2.55f, 1.90f, 2.95f, 2.20f, 2.40f, 1.80f};
 static const float kMetalTint[kMetalCount][3] = {
     {0.96f, 0.98f, 1.00f}, {0.99f, 0.95f, 0.89f}, {0.89f, 0.93f, 0.98f},
     {0.99f, 0.97f, 0.94f}, {0.91f, 0.95f, 1.00f}, {0.98f, 0.96f, 0.90f},
@@ -762,7 +764,8 @@ static void MetalSpawn(int i, long long cycle, MetalSpawnInfo &s) {
   const int col = i % kHalf;
   const int row = i / kHalf;
   const float side = (col & 1) ? 1.0f : -1.0f;
-  const float lane = side * (3.2f + 2.9f * (float)((col + 1) / 2));
+  // Wider lanes than before: the balls are bigger, so they need the room.
+  const float lane = side * (5.0f + 5.6f * (float)((col + 1) / 2));
   const float jitter = (Hash01(i, (int)(cycle & 0xffff), 91) - 0.5f) * 1.6f;
   const float dist = 28.0f + 13.0f * (float)row
                    + 8.0f * Hash01(i, 7, 13) + 1.5f * (float)(cycle % 3);
