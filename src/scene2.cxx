@@ -618,7 +618,18 @@ struct MetalSplash {
   float time;     // absolute scene time
   float strength; // 1.0 for the first impact, smaller for the bounce
   float speed;    // impact speed, m/s
+  int sphere;     // which ball made this splash
 };
+
+// Radius of the ball's waterline circle. The crown sheet leaves the sea on
+// this ring, so it wraps the ball instead of growing out of its inside.
+static float MetalWaterlineRadius(const MetalBody &b, float surfaceY) {
+  const float sub = std::fmax(0.0f, std::fmin(2.0f * b.radius,
+                                               surfaceY - (b.center.y - b.radius)));
+  const float r = std::sqrt(std::fmax(0.0f, b.radius * b.radius
+                                      - (b.radius - sub) * (b.radius - sub)));
+  return r + 0.04f;
+}
 
 static float SmoothStepF(float e0, float e1, float x) {
   float t = (x - e0) / (e1 - e0);
@@ -816,6 +827,7 @@ static int GatherSplashes(double t, MetalSplash *out, int maxOut) {
         out[n].time = (float)(cycleStart + s.t1);
         out[n].strength = 1.0f;
         out[n].speed = s.vImpact;
+        out[n].sphere = i;
         n++;
       }
       if (n < maxOut) {
@@ -823,6 +835,7 @@ static int GatherSplashes(double t, MetalSplash *out, int maxOut) {
         out[n].time = (float)(cycleStart + s.t2);
         out[n].strength = 0.42f;
         out[n].speed = kMetalRestitution * s.vImpact;
+        out[n].sphere = i;
         n++;
       }
     }
@@ -1278,6 +1291,12 @@ static void DrawSplashCrown(double t, const Mat4 &view) {
     glUniform3f(gCrownProg.loc("uCenter"), events[i].pos.x, surfY, events[i].pos.z);
     glUniform1f(gCrownProg.loc("uSeed"), seed);
 
+    // The ball, so the shader can keep the water out of it, and the ring the
+    // sheet starts on.
+    const MetalBody ball = EvalMetalBody(events[i].sphere, t);
+    glUniform4f(gCrownProg.loc("uBall"), ball.center.x, ball.center.y, ball.center.z, ball.radius);
+    glUniform1f(gCrownProg.loc("uFoot"), MetalWaterlineRadius(ball, surfY));
+
     // Crown: grows fast, holds, then drops back into the sea.
     const float rise = SmoothStepF(0.0f, 0.14f, k) * (1.0f - SmoothStepF(0.34f, 0.94f, k));
     if (rise > 0.001f) {
@@ -1333,6 +1352,9 @@ static void DrawSplashParticles(double t, const Mat4 &view) {
                    + (int)(events[i].pos.z * 613.0f) + 1048576;
     const float strength = events[i].strength;
     const float impactSpeed = events[i].speed;
+    const float surfY = CpuWaveHeight(events[i].pos.x, events[i].pos.z, (float)t,
+                                      gCamPos.x, gCamPos.z);
+    const float foot = MetalWaterlineRadius(EvalMetalBody(events[i].sphere, t), surfY);
 
     // Droplets: a crown thrown outward plus a slower central jet. Each one
     // flies a ballistic arc with air drag, so it rises, hangs and falls back.
@@ -1353,10 +1375,13 @@ static void DrawSplashParticles(double t, const Mat4 &view) {
       // Time-integral of a decaying velocity: fast at first, then slowing.
       const float travel = (1.0f - std::exp(-1.25f * age)) / 1.25f;
 
-      Vec3 p = {events[i].pos.x + std::cos(ang) * vr * travel,
-                events[i].pos.y + vy * travel - 0.5f * kMetalGravity * age * age,
-                events[i].pos.z + std::sin(ang) * vr * travel};
-      if (p.y < events[i].pos.y - 0.15f) continue; // already back in the sea
+      // Launch from the waterline ring, not the middle of the ball, so no drop
+      // starts inside the sphere and pops out of it.
+      const float reach = foot + vr * travel;
+      Vec3 p = {events[i].pos.x + std::cos(ang) * reach,
+                surfY + vy * travel - 0.5f * kMetalGravity * age * age,
+                events[i].pos.z + std::sin(ang) * reach};
+      if (p.y < surfY - 0.15f) continue; // already back in the sea
 
       const float fade = std::pow(std::fmax(0.0f, 1.0f - age / dropLife), 1.5f);
       // A few fat blobs among a lot of fine spray.
@@ -1377,9 +1402,9 @@ static void DrawSplashParticles(double t, const Mat4 &view) {
       const float mistLife = 1.1f + 0.9f * b3;
       if (age > mistLife) continue;
       const float ang = b1 * 6.2831853f;
-      const float r = (0.5f + 1.9f * b2) * (0.8f + 0.9f * std::sqrt(age));
+      const float r = foot + (0.5f + 1.9f * b2) * (0.8f + 0.9f * std::sqrt(age));
       Vec3 p = {events[i].pos.x + std::cos(ang) * r,
-                events[i].pos.y + (0.35f + 1.1f * b3) * age,
+                surfY + (0.35f + 1.1f * b3) * age,
                 events[i].pos.z + std::sin(ang) * r};
       const float fade = (1.0f - age / mistLife) * (1.0f - age / mistLife);
       verts.push_back(p.x);

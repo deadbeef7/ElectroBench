@@ -12,6 +12,7 @@ uniform float uRadius;
 uniform float uHeight;
 uniform float uRise;  // 0..1 vertical envelope
 uniform float uSeed;
+uniform float uFoot;  // radius of the ball's waterline: the sheet starts here
 uniform float uJet;   // 0 = crown, 1 = central jet
 
 out vec2  vUV;
@@ -37,8 +38,9 @@ void main() {
         y = uHeight * uRise * h * (1.0 + 0.40 * h) * (1.0 + rag * 0.9);
         lean = 0.20;
     } else {
-        // Trumpet: narrow at the foot, thrown wide at the crest.
-        r = uRadius * (0.62 + 0.70 * h + 0.42 * h * h) * (1.0 + 0.07 * flute);
+        // The sheet leaves the water on the ball's waterline ring and flares
+        // outward from there, so it never grows out of the inside of the ball.
+        r = uFoot + uRadius * (0.85 * h + 0.50 * h * h) * (1.0 + 0.07 * flute);
         y = uHeight * uRise * h * (1.0 + rag * 1.9);
         lean = 0.55 + 0.30 * h;
     }

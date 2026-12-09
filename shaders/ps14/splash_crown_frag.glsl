@@ -8,6 +8,7 @@ in vec3  vNormal;
 uniform sampler2D uFoamTex;
 uniform vec3  uEyePos;
 uniform vec3  uSunDir;
+uniform vec4  uBall; // xyz = centre of the ball, w = its radius
 uniform float uAlpha;
 uniform float uTime;
 uniform float uSeed;
@@ -15,6 +16,10 @@ uniform float uSeed;
 out vec4 fragColor;
 
 void main() {
+    // The ball is solid, so water cannot fill it. Discard the fragments that
+    // fall inside it, so no sheet or jet paints over the sphere.
+    if (distance(vWorld, uBall.xyz) < uBall.w) discard;
+
     vec3 L = normalize(uSunDir);
     vec3 V = normalize(uEyePos - vWorld);
     vec3 N = normalize(vNormal);
@@ -30,7 +35,7 @@ void main() {
     float foam = clamp(cell * 0.80 + lace * 0.45, 0.0, 1.0);
 
     float crest = smoothstep(0.42, 1.0, vH);
-    foam = clamp(mix(foam, 1.0, crest * 0.60), 0.0, 1.0);
+    foam = clamp(mix(foam, 1.0, crest * 0.42), 0.0, 1.0);
 
     // Thin places in the sheet break into holes, denser at the crest.
     float holes = smoothstep(0.08, 0.34, foam);
@@ -40,7 +45,7 @@ void main() {
 
     // Thick water is dark teal; aerated water turns to white foam.
     vec3 body = vec3(0.045, 0.070, 0.085);
-    vec3 foamCol = vec3(0.58, 0.62, 0.64) * (0.30 + 0.70 * NoL);
+    vec3 foamCol = vec3(0.54, 0.59, 0.62) * (0.30 + 0.70 * NoL);
     vec3 col = mix(body, foamCol, foam);
 
     // Low sun burning through the thin part of the crest.
