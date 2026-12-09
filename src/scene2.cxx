@@ -776,14 +776,10 @@ static void MetalSpawn(int i, long long cycle, MetalSpawnInfo &s) {
   s.hit1 = {s.anchor.x + s.drift.x * s.t1, wy1, s.anchor.z + s.drift.z * s.t1};
   s.vImpact = kMetalGravity * s.t1;
 
-  // Bounce: leaves from the actual contact point with the real impact speed.
-  const float vy0 = kMetalRestitution * s.vImpact;
-  float wy2 = 0.0f;
-  if (!MetalFindContact(s, R, wy1 + R, vy0, s.t1, 6.0f, s.t2, wy2)) {
-    s.t2 = s.t1 + 2.0f * vy0 / kMetalGravity;
-    wy2 = MetalSurfaceY(s, s.t2);
-  }
-  s.hit2 = {s.anchor.x + s.drift.x * s.t2, wy2, s.anchor.z + s.drift.z * s.t2};
+  // The ball sinks at once: there is no bounce, so the second contact is the
+  // first and the drop makes one splash only.
+  s.t2 = s.t1;
+  s.hit2 = s.hit1;
 
   MetalSpawnCache &slot = gSpawnCache[i][(int)(cycle & 1)];
   slot.valid = true;
@@ -806,12 +802,10 @@ static MetalBody EvalMetalBody(int i, double t) {
   body.center = Vec3Add(s.anchor, Vec3Scale(s.drift, age));
   if (age < s.t1) {
     body.center.y = MetalBallisticY(s.startY, 0.0f, age);
-  } else if (age < s.t2) {
-    body.center.y = MetalBallisticY(s.hit1.y + R, kMetalRestitution * s.vImpact, age - s.t1);
   } else {
-    // Below the surface it keeps its sink speed from the second contact.
-    const float b = age - s.t2;
-    body.center.y = s.hit2.y + R - 4.5f * b - 0.5f * kMetalGravity * b * b;
+    // From the first contact it goes straight down: no bounce, no float.
+    const float b = age - s.t1;
+    body.center.y = s.hit1.y + R - 4.5f * b - 0.5f * kMetalGravity * b * b;
   }
   body.visible = age < s.t2 + 1.9f;
   return body;
@@ -846,7 +840,8 @@ static int GatherSplashes(double t, MetalSplash *out, int maxOut) {
         out[n].sphere = i;
         n++;
       }
-      if (n < maxOut) {
+      // Only when the drop bounced: a sinking ball makes one splash.
+      if (s.t2 > s.t1 + 0.01f && n < maxOut) {
         out[n].pos = s.hit2;
         out[n].time = (float)(cycleStart + s.t2);
         out[n].strength = 0.42f;
@@ -1481,8 +1476,9 @@ static void DrawMetalSpheres(const Mat4 &view, const Vec3 &eye, double t) {
 
   for (int i = 0; i < kMetalCount; i++) {
     const MetalBody b = EvalMetalBody(i, t);
-    // A body that has sunk below the surface must not reflect into the others.
-    if (!b.visible || b.center.y < -b.radius * 0.5f) continue;
+    // Keep the ball while any part of it is above the surface: the sea hides
+    // the rest. Only a body fully under the water may not reflect into others.
+    if (!b.visible || b.center.y < -b.radius) continue;
     origin[active] = i;
     bodies[active] = b;
     sphereData[active * 4 + 0] = b.center.x;
