@@ -556,20 +556,26 @@ static int gCrownIndexCount = 0;
 
 static const float kAutoEye[3] = {42.0f, 7.5f, 0.0f};
 
-// Yaw of the settled view: the sun sits behind the camera, so its disc falls
-// in the face of the polished balls that we look at.
-static float SunYawAway() {
-  return std::atan2(gSunDir.x, gSunDir.z) + 3.14159265f;
+// One leg of the turnover. The view holds for a second, swings half a circle in
+// eight seconds, holds again, and then swings back the other way. Balls keep
+// falling through every leg, on the side the camera faces.
+static const float kTurnLeg = 10.0f;
+
+static float AutoYawAt(double t) {
+  const float base = std::atan2(gSunDir.x, gSunDir.z);
+  const double legD = std::floor(t / (double)kTurnLeg);
+  const float leg = (float)legD;
+  float f = (float)(t / (double)kTurnLeg - legD);
+  f = (f - 0.10f) / 0.80f; // 1 s hold, 8 s turn, 1 s hold
+  f = std::fmax(0.0f, std::fmin(1.0f, f));
+  f = f * f * (3.0f - 2.0f * f);
+  return base + 3.14159265f * (leg + f);
 }
 
 static void UpdateAutoCamera(float t) {
-  // The eye stays where it is. The view starts on the sun and swings half a
-  // circle over the first seconds, so the shot opens on the glare and ends with
-  // the sun behind the camera.
-  float turn = (t - 1.0f) / 8.0f;
-  turn = std::fmax(0.0f, std::fmin(1.0f, turn));
-  turn = turn * turn * (3.0f - 2.0f * turn);
-  const float yaw = std::atan2(gSunDir.x, gSunDir.z) + 3.14159265f * turn;
+  // The eye stays where it is. The view opens on the sun and turns away; when
+  // that drop of balls is done it turns around again, and so on.
+  const float yaw = AutoYawAt((double)t);
   const float pitch = 0.030f; // horizon high in frame: sky ~25%, sea ~75%
 
   gCamPos = {kAutoEye[0], kAutoEye[1], kAutoEye[2]};
@@ -594,19 +600,25 @@ static Vec3 OrbitCamPos() {
 
 // ------------------------------------------------------- polished metal balls
 // Twelve chrome spheres in two rows drop into the sea ahead of the camera and
-// sink. The fall and every splash are evaluated analytically from the scene
-// clock, so a screenshot at a fixed time always shows the same frame.
-static const int kMetalCount = 12;
-static const float kMetalCycle = 9.6f; // seconds per drop, respawn included
+// sink. Six more, larger and further out, fill the horizon behind them. The
+// fall and every splash are evaluated analytically from the scene clock, so a
+// screenshot at a fixed time always shows the same frame.
+static const int kMetalNearCount = 12;    // the two close rows
+static const int kMetalCount = 18;        // plus the far row on the horizon
+static const int kMetalDrawMax = 16;      // size of uSpheres[] in metal_frag.glsl
+static const float kMetalCycle = 9.6f;    // seconds per drop, respawn included
 static const float kMetalGravity = 9.81f;
-static const int kMetalSplashMax = 32; // 2 drop cycles per ball, with room to spare
-static const float kMetalRadius[kMetalCount] = {2.30f, 1.75f, 3.10f, 2.00f, 2.80f, 1.95f,
-                                                2.55f, 1.90f, 2.95f, 2.20f, 2.40f, 1.80f};
+static const int kMetalSplashMax = 40;    // 2 drop cycles for every ball
+static const float kMetalRadius[kMetalCount] = {
+    2.30f, 1.75f, 3.10f, 2.00f, 2.80f, 1.95f, 2.55f, 1.90f, 2.95f, 2.20f, 2.40f, 1.80f,
+    6.40f, 5.10f, 7.60f, 5.60f, 6.90f, 5.30f};
 static const float kMetalTint[kMetalCount][3] = {
     {0.96f, 0.98f, 1.00f}, {0.99f, 0.95f, 0.89f}, {0.89f, 0.93f, 0.98f},
     {0.99f, 0.97f, 0.94f}, {0.91f, 0.95f, 1.00f}, {0.98f, 0.96f, 0.90f},
     {0.97f, 0.99f, 1.00f}, {1.00f, 0.94f, 0.88f}, {0.90f, 0.94f, 1.00f},
-    {0.99f, 0.98f, 0.95f}, {0.92f, 0.96f, 1.00f}, {0.99f, 0.95f, 0.89f}};
+    {0.99f, 0.98f, 0.95f}, {0.92f, 0.96f, 1.00f}, {0.99f, 0.95f, 0.89f},
+    {0.98f, 0.99f, 1.00f}, {1.00f, 0.95f, 0.90f}, {0.91f, 0.95f, 1.00f},
+    {0.99f, 0.97f, 0.93f}, {0.97f, 0.99f, 1.00f}, {0.99f, 0.95f, 0.89f}};
 
 struct MetalBody {
   Vec3 center;
@@ -727,12 +739,11 @@ static bool MetalFindContact(const MetalSpawnInfo &s, float R, float startY, flo
 }
 
 // Camera pose at a past instant, without disturbing the live camera globals.
-// Drops are always laid out for the settled view, so a ball that falls while
-// the camera is still turning still lands in front of the final shot.
+// A drop is laid out for the view the camera has when the ball lands, so each
+// new set of balls falls in front of the camera that is looking at it.
 static void CameraPoseAt(double t, Vec3 &eye, float &yaw) {
-  (void)t;
   eye = {kAutoEye[0], kAutoEye[1], kAutoEye[2]};
-  yaw = SunYawAway();
+  yaw = AutoYawAt(t);
 }
 
 // A drop is fully determined by its sphere index and cycle, and both the body
@@ -757,39 +768,57 @@ static void MetalSpawn(int i, long long cycle, MetalSpawnInfo &s) {
   const double phase = (double)i * ((double)kMetalCycle / kMetalCount);
   const double cycleStart = phase + (double)cycle * (double)kMetalCycle;
   s.cycleStart = cycleStart;
-  Vec3 eye;
-  float yaw = 0.0f;
-  CameraPoseAt(cycleStart, eye, yaw);
-
-  const Vec3 fwd = {std::sin(yaw), 0.0f, std::cos(yaw)};
-  const Vec3 right = {std::cos(yaw), 0.0f, -std::sin(yaw)};
-  // Two rows of six. The back row sits further out, so every ball stays in
-  // frame and the rows do not pile up on each other.
-  const int kHalf = kMetalCount / 2;
-  const int col = i % kHalf;
-  const int row = i / kHalf;
-  const float side = (col & 1) ? 1.0f : -1.0f;
-  // Wider lanes than before: the balls are bigger, so they need the room.
-  const float lane = side * (5.0f + 5.6f * (float)((col + 1) / 2));
-  const float jitter = (Hash01(i, (int)(cycle & 0xffff), 91) - 0.5f) * 1.6f;
-  const float dist = 28.0f + 13.0f * (float)row
-                   + 8.0f * Hash01(i, 7, 13) + 1.5f * (float)(cycle % 3);
-
-  s.anchor = Vec3Add(eye, Vec3Add(Vec3Scale(fwd, dist), Vec3Scale(right, lane + jitter)));
-  s.anchor.y = 0.0f;
-  s.drift = Vec3Add(Vec3Scale(fwd, -0.55f), Vec3Scale(right, side * 0.25f));
   s.startY = 23.0f + 8.0f * Hash01(i, 3, (int)(cycle & 0xffff));
-
   const float R = kMetalRadius[i];
 
-  // First contact: solve against the moving wave surface, not the flat plane.
-  float wy1 = 0.0f;
-  if (!MetalFindContact(s, R, s.startY, 0.0f, 0.0f, 8.0f, s.t1, wy1)) {
-    s.t1 = std::sqrt(2.0f * (s.startY - R) / kMetalGravity);
-    wy1 = MetalSurfaceY(s, s.t1);
+  // The camera keeps turning, so a drop is aimed at the view it will land in.
+  // Pass 1 uses the free-fall time from the flat water; pass 2 uses the real
+  // contact time found by that solve.
+  float landAge = std::sqrt(2.0f * std::fmax(s.startY - R, 1.0f) / kMetalGravity);
+  for (int pass = 0; pass < 2; pass++) {
+    Vec3 eye;
+    float yaw = 0.0f;
+    CameraPoseAt(cycleStart + (double)landAge, eye, yaw);
+
+    const Vec3 fwd = {std::sin(yaw), 0.0f, std::cos(yaw)};
+    const Vec3 right = {std::cos(yaw), 0.0f, -std::sin(yaw)};
+    float lane = 0.0f, dist = 0.0f, side = 1.0f, jitter = 0.0f;
+    if (i < kMetalNearCount) {
+      // Two rows of six. The back row sits further out, so every ball stays in
+      // frame and the rows do not pile up on each other.
+      const int kHalf = kMetalNearCount / 2;
+      const int col = i % kHalf;
+      const int row = i / kHalf;
+      side = (col & 1) ? 1.0f : -1.0f;
+      // Lanes stay inside the frame the camera has at the landing, because a
+      // ground point off to the side leaves the view while the camera turns.
+      lane = side * (4.6f + 4.4f * (float)(col / 2));
+      jitter = (Hash01(i, (int)(cycle & 0xffff), 91) - 0.5f) * 1.6f;
+      dist = 28.0f + 13.0f * (float)row
+           + 8.0f * Hash01(i, 7, 13) + 1.5f * (float)(cycle % 3);
+    } else {
+      // The far row: bigger bodies spread wide across the horizon.
+      const int fc = i - kMetalNearCount;
+      side = (fc & 1) ? 1.0f : -1.0f;
+      lane = side * (12.0f + 18.0f * (float)(fc / 2));
+      jitter = (Hash01(i, (int)(cycle & 0xffff), 77) - 0.5f) * 6.0f;
+      dist = 100.0f + 18.0f * (float)(fc / 2) + 10.0f * Hash01(i, 9, 31);
+    }
+
+    s.anchor = Vec3Add(eye, Vec3Add(Vec3Scale(fwd, dist), Vec3Scale(right, lane + jitter)));
+    s.anchor.y = 0.0f;
+    s.drift = Vec3Add(Vec3Scale(fwd, -0.55f), Vec3Scale(right, side * 0.25f));
+
+    // First contact: solve against the moving wave surface, not the flat plane.
+    float wy1 = 0.0f;
+    if (!MetalFindContact(s, R, s.startY, 0.0f, 0.0f, 8.0f, s.t1, wy1)) {
+      s.t1 = std::sqrt(2.0f * (s.startY - R) / kMetalGravity);
+      wy1 = MetalSurfaceY(s, s.t1);
+    }
+    s.hit1 = {s.anchor.x + s.drift.x * s.t1, wy1, s.anchor.z + s.drift.z * s.t1};
+    s.vImpact = kMetalGravity * s.t1;
+    landAge = s.t1;
   }
-  s.hit1 = {s.anchor.x + s.drift.x * s.t1, wy1, s.anchor.z + s.drift.z * s.t1};
-  s.vImpact = kMetalGravity * s.t1;
 
   MetalSpawnCache &slot = gSpawnCache[i][(int)(cycle & 1)];
   slot.valid = true;
@@ -1473,10 +1502,10 @@ static void DrawSplashParticles(double t, const Mat4 &view) {
 }
 
 static void DrawMetalSpheres(const Mat4 &view, const Vec3 &eye, double t) {
-  MetalBody bodies[kMetalCount];
-  int origin[kMetalCount];
-  float sphereData[kMetalCount * 4];
-  float tintData[kMetalCount * 3];
+  MetalBody bodies[kMetalDrawMax];
+  int origin[kMetalDrawMax];
+  float sphereData[kMetalDrawMax * 4];
+  float tintData[kMetalDrawMax * 3];
   int active = 0;
 
   for (int i = 0; i < kMetalCount; i++) {
@@ -1484,6 +1513,7 @@ static void DrawMetalSpheres(const Mat4 &view, const Vec3 &eye, double t) {
     // Keep the ball while any part of it is above the surface: the sea hides
     // the rest. Only a body fully under the water may not reflect into others.
     if (!b.visible || b.center.y < -b.radius) continue;
+    if (active >= kMetalDrawMax) continue;
     origin[active] = i;
     bodies[active] = b;
     sphereData[active * 4 + 0] = b.center.x;
