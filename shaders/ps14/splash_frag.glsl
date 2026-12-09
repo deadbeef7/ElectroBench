@@ -11,15 +11,16 @@ void main() {
     if (r2 > 1.0) discard;
 
     if (vSoft > 0.5) {
-        // Mist: a wide, weak halo with no hard edge.
-        float a = vAlpha * (1.0 - r2) * (1.0 - r2);
-        fragColor = vec4(vec3(0.80, 0.86, 0.95), a);
+        // Mist: a wide, weak puff with no hard edge.
+        float puff = (1.0 - r2) * (1.0 - r2);
+        fragColor = vec4(vec3(0.66, 0.71, 0.78), vAlpha * puff * 0.55);
     } else {
-        // Droplet: a bright bead with a cooler, dimmer rim, like water in
-        // backlight. The bright core makes the spray read as many tiny specks.
-        float core = smoothstep(1.0, 0.15, r2);
-        float rim = smoothstep(1.0, 0.62, r2) * (1.0 - smoothstep(0.55, 0.18, r2));
-        vec3 col = mix(vec3(0.52, 0.66, 0.86), vec3(1.06, 1.06, 1.02), core);
-        fragColor = vec4(col, vAlpha * clamp(core * 0.85 + rim * 0.55, 0.0, 1.0));
+        // Droplet: a round bead of water. The upper left catches the low sun,
+        // the rim stays cool, so the spray reads as water and not as sparks.
+        vec2 off = d - vec2(-0.32, 0.34);
+        float spec = exp(-dot(off, off) * 12.0);
+        float edge = smoothstep(1.0, 0.25, r2);
+        vec3 col = mix(vec3(0.42, 0.52, 0.60), vec3(1.05, 0.86, 0.72), spec);
+        fragColor = vec4(col, vAlpha * edge * (0.55 + 0.45 * spec));
     }
 }

@@ -503,7 +503,7 @@ static SDL_GLContext gContext = nullptr;
 static int gWindowWidth = WIDTH, gWindowHeight = HEIGHT;
 
 static Program gSeaProg, gSkyProg, gHudProg;
-static Program gMetalProg, gSplashProg, gRingProg;
+static Program gMetalProg, gSplashProg, gRingProg, gCrownProg;
 static postproc::Pipeline gPost;
 static postproc::Settings gPostSettings;
 static GLuint gRippleTex = 0, gFoamTex = 0, gFontTex = 0;
@@ -551,6 +551,8 @@ static int gHudQuadCount = 0;
 static GLuint gSplashVao = 0, gSplashVbo = 0;
 static GLuint gRingVao = 0, gRingVbo = 0;
 static int gRingIndexCount = 0;
+static GLuint gCrownVao = 0, gCrownVbo = 0;
+static int gCrownIndexCount = 0;
 
 static void UpdateAutoCamera(float t) {
   // Parked for now: the drop is the subject and the old lap walked the spheres
@@ -1018,6 +1020,7 @@ static void Setup() {
   gMetalProg = LinkProgram(resolveAssetPath("shaders/ps14/metal_vert.glsl").c_str(), resolveAssetPath("shaders/ps14/metal_frag.glsl").c_str());
   gSplashProg = LinkProgram(resolveAssetPath("shaders/ps14/splash_vert.glsl").c_str(), resolveAssetPath("shaders/ps14/splash_frag.glsl").c_str());
   gRingProg = LinkProgram(resolveAssetPath("shaders/ps14/splash_ring_vert.glsl").c_str(), resolveAssetPath("shaders/ps14/splash_ring_frag.glsl").c_str());
+  gCrownProg = LinkProgram(resolveAssetPath("shaders/ps14/splash_crown_vert.glsl").c_str(), resolveAssetPath("shaders/ps14/splash_crown_frag.glsl").c_str());
 
   glGenVertexArrays(1, &gSplashVao);
   glGenBuffers(1, &gSplashVbo);
@@ -1055,6 +1058,39 @@ static void Setup() {
     glBindVertexArray(gRingVao);
     glBindBuffer(GL_ARRAY_BUFFER, gRingVbo);
     glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(uv.size() * sizeof(float)), uv.data(), GL_STATIC_DRAW);
+    GLuint ebo;
+    glGenBuffers(1, &ebo);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ebo);
+    glBufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)(idx.size() * sizeof(unsigned int)), idx.data(), GL_STATIC_DRAW);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 2 * sizeof(float), (void *)0);
+    glBindVertexArray(0);
+    (void)ebo; // owned by the VAO
+  }
+
+  // Crown mesh: a cylinder grid. The vertex shader turns it into the fluted
+  // wall of water, so it is built once and reused by every splash.
+  {
+    const int kSeg = 64, kBand = 9;
+    std::vector<float> grid;
+    std::vector<unsigned int> idx;
+    for (int b = 0; b <= kBand; b++)
+      for (int s = 0; s <= kSeg; s++) {
+        grid.push_back((float)s / (float)kSeg);
+        grid.push_back((float)b / (float)kBand);
+      }
+    for (int b = 0; b < kBand; b++)
+      for (int s = 0; s < kSeg; s++) {
+        unsigned int i0 = (unsigned int)(b * (kSeg + 1) + s);
+        idx.push_back(i0); idx.push_back(i0 + kSeg + 1); idx.push_back(i0 + 1);
+        idx.push_back(i0 + 1); idx.push_back(i0 + kSeg + 1); idx.push_back(i0 + kSeg + 2);
+      }
+    gCrownIndexCount = (int)idx.size();
+    glGenVertexArrays(1, &gCrownVao);
+    glGenBuffers(1, &gCrownVbo);
+    glBindVertexArray(gCrownVao);
+    glBindBuffer(GL_ARRAY_BUFFER, gCrownVbo);
+    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(grid.size() * sizeof(float)), grid.data(), GL_STATIC_DRAW);
     GLuint ebo;
     glGenBuffers(1, &ebo);
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ebo);
@@ -1160,33 +1196,113 @@ static void DrawSplashRings(double t, const Mat4 &view) {
   glUniform1f(gRingProg.loc("uGridCell"), kSeaSize / (float)(kSeaResolution - 1));
   glUniform1f(gRingProg.loc("uTime"), (float)t);
   UploadWaveSpectrum(gRingProg.handle);
+  glActiveTexture(GL_TEXTURE0);
+  glBindTexture(GL_TEXTURE_2D, gFoamTex);
+  glUniform1i(gRingProg.loc("uFoamTex"), 0);
 
   glDisable(GL_CULL_FACE);
   glDepthMask(GL_FALSE);
   glEnable(GL_BLEND);
-  glBlendFunc(GL_SRC_ALPHA, GL_ONE);
+  glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
   glBindVertexArray(gRingVao);
 
-  const float life = 2.3f;
+  const float life = 2.6f;
   for (int i = 0; i < n; i++) {
     const float age = (float)(t - events[i].time);
     if (age < 0.0f || age > life) continue;
     const float k = age / life;
     glUniform3f(gRingProg.loc("uCenter"), events[i].pos.x, events[i].pos.y, events[i].pos.z);
 
-    // Crown: the thin fast crest thrown out by the impact.
-    const float crownR = (0.6f + 4.6f * std::sqrt(k)) * (0.85f + 0.10f * events[i].speed);
-    glUniform1f(gRingProg.loc("uRadius"), crownR);
-    glUniform1f(gRingProg.loc("uAlpha"), events[i].strength * std::pow(1.0f - k, 1.7f) * 0.95f);
-    glUniform1i(gRingProg.loc("uStyle"), 0);
-    glDrawElements(GL_TRIANGLES, gRingIndexCount, GL_UNSIGNED_INT, nullptr);
-
-    // Wash: the patchy foam field that spreads behind the crest.
-    const float washR = 1.4f + 9.0f * std::sqrt(k);
+    // Foam wash: the patchy field that spreads behind the crest.
+    const float washR = (0.9f + 4.2f * std::sqrt(k)) * (0.80f + 0.020f * events[i].speed);
     glUniform1f(gRingProg.loc("uRadius"), washR);
-    glUniform1f(gRingProg.loc("uAlpha"), events[i].strength * std::pow(1.0f - k, 2.2f) * 0.50f);
+    glUniform1f(gRingProg.loc("uAlpha"), events[i].strength * std::pow(1.0f - k, 1.9f) * 0.85f);
     glUniform1i(gRingProg.loc("uStyle"), 1);
     glDrawElements(GL_TRIANGLES, gRingIndexCount, GL_UNSIGNED_INT, nullptr);
+
+    // Waterline: the bright ring where the crown meets the surface.
+    const float crestR = washR * 0.42f;
+    glUniform1f(gRingProg.loc("uRadius"), crestR);
+    glUniform1f(gRingProg.loc("uAlpha"), events[i].strength * std::pow(1.0f - k, 1.5f) * 0.55f);
+    glUniform1i(gRingProg.loc("uStyle"), 0);
+    glDrawElements(GL_TRIANGLES, gRingIndexCount, GL_UNSIGNED_INT, nullptr);
+  }
+
+  glBindVertexArray(0);
+  glDisable(GL_BLEND);
+  glDepthMask(GL_TRUE);
+  glEnable(GL_CULL_FACE);
+}
+
+// The thrown water itself: a 3D crown that rises out of the surface, opens
+// into a trumpet and falls back, plus the central jet that follows it.
+static void DrawSplashCrown(double t, const Mat4 &view) {
+  MetalSplash events[24];
+  const int n = GatherSplashes(t, events, 24);
+  if (!n) return;
+
+  Mat4 vp;
+  Mat4Multiply(vp, gProj, view);
+  glUseProgram(gCrownProg.handle);
+  glUniformMatrix4fv(gCrownProg.loc("uViewProj"), 1, GL_FALSE, vp.data());
+  glUniform3f(gCrownProg.loc("uEyePos"), gCamPos.x, gCamPos.y, gCamPos.z);
+  glUniform3f(gCrownProg.loc("uSunDir"), gSunDir.x, gSunDir.y, gSunDir.z);
+  glUniform1f(gCrownProg.loc("uTime"), (float)t);
+  glActiveTexture(GL_TEXTURE0);
+  glBindTexture(GL_TEXTURE_2D, gFoamTex);
+  glUniform1i(gCrownProg.loc("uFoamTex"), 0);
+
+  // Water is a thin sheet: draw both sides, blend, do not hide what is behind.
+  glDisable(GL_CULL_FACE);
+  glDepthMask(GL_FALSE);
+  glEnable(GL_BLEND);
+  glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+  glBindVertexArray(gCrownVao);
+
+  const float life = 1.55f;
+  for (int i = 0; i < n; i++) {
+    const float age = (float)(t - events[i].time);
+    if (age < 0.0f || age > life) continue;
+    const float k = age / life;
+
+    const float strength = events[i].strength;
+    const float speed = events[i].speed;
+    const float seed = events[i].time * 0.37f + (float)i * 1.71f;
+
+    glUniform3f(gCrownProg.loc("uCenter"), events[i].pos.x, events[i].pos.y, events[i].pos.z);
+    glUniform1f(gCrownProg.loc("uSeed"), seed);
+
+    // Crown: grows fast, holds, then drops back into the sea.
+    const float rise = SmoothStepF(0.0f, 0.14f, k) * (1.0f - SmoothStepF(0.34f, 0.94f, k));
+    if (rise > 0.001f) {
+      const float scale = 0.55f + 0.030f * speed;
+      const float baseR = (0.55f + 1.05f * std::sqrt(k)) * scale;
+      const float height = (1.05f + 0.10f * speed) * strength;
+      const float alpha = strength * 0.70f * (1.0f - SmoothStepF(0.72f, 1.0f, k));
+      glUniform1f(gCrownProg.loc("uRadius"), baseR);
+      glUniform1f(gCrownProg.loc("uHeight"), height);
+      glUniform1f(gCrownProg.loc("uRise"), rise);
+      glUniform1f(gCrownProg.loc("uAlpha"), alpha);
+      glUniform1f(gCrownProg.loc("uJet"), 0.0f);
+      glDrawElements(GL_TRIANGLES, gCrownIndexCount, GL_UNSIGNED_INT, nullptr);
+    }
+
+    // Jet: the central column that follows the ball back up, a beat later.
+    const float jAge = age - 0.22f;
+    const float jLife = 1.15f;
+    if (jAge > 0.0f && jAge < jLife) {
+      const float jk = jAge / jLife;
+      const float jRise = SmoothStepF(0.0f, 0.30f, jk) * (1.0f - SmoothStepF(0.45f, 1.0f, jk));
+      const float jScale = 0.55f + 0.030f * speed;
+      const float baseR = (0.55f + 1.05f * std::sqrt(k)) * jScale;
+      const float height = (1.05f + 0.10f * speed) * strength;
+      glUniform1f(gCrownProg.loc("uRadius"), baseR * 0.55f);
+      glUniform1f(gCrownProg.loc("uHeight"), height * 1.45f);
+      glUniform1f(gCrownProg.loc("uRise"), jRise);
+      glUniform1f(gCrownProg.loc("uAlpha"), strength * 0.55f * (1.0f - jk));
+      glUniform1f(gCrownProg.loc("uJet"), 1.0f);
+      glDrawElements(GL_TRIANGLES, gCrownIndexCount, GL_UNSIGNED_INT, nullptr);
+    }
   }
 
   glBindVertexArray(0);
@@ -1261,8 +1377,8 @@ static void DrawSplashParticles(double t, const Mat4 &view) {
       verts.push_back(p.x);
       verts.push_back(p.y);
       verts.push_back(p.z);
-      verts.push_back(fade * strength * 0.20f);
-      verts.push_back(0.30f + 0.55f * (0.6f + age));
+      verts.push_back(fade * strength * 0.45f);
+      verts.push_back(0.40f + 0.75f * (0.6f + age));
       verts.push_back(1.0f); // soft mist
     }
   }
@@ -1280,7 +1396,7 @@ static void DrawSplashParticles(double t, const Mat4 &view) {
   glEnable(GL_PROGRAM_POINT_SIZE);
   glDepthMask(GL_FALSE);
   glEnable(GL_BLEND);
-  glBlendFunc(GL_SRC_ALPHA, GL_ONE);
+  glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
   glBindVertexArray(gSplashVao);
   glDrawArrays(GL_POINTS, 0, (GLsizei)(verts.size() / 6));
   glBindVertexArray(0);
@@ -1425,6 +1541,7 @@ static void RenderScene() {
   DrawSkyScreen(view, eye);
   DrawSea(view, gSceneTime, eye);
   DrawSplashRings(gSceneTime, view);
+  DrawSplashCrown(gSceneTime, view);
   DrawMetalSpheres(view, eye, gSceneTime);
   DrawSplashParticles(gSceneTime, view);
   if (hdr) postproc::End(gPost, gPostSettings, t);
