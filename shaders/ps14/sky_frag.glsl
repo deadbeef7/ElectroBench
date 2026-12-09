@@ -59,8 +59,9 @@ const float kBetaMExt = 4.44e-6;
 // Radiance scale. The integral below is in physical units; this converts it to
 // the scene's linear HDR units, which the shared ACES composite then maps.
 const float kSunI = 1.4;
-const float kSunAngularRadius = 0.01950; // 1.12 degrees: deliberately larger
-                                         // than the real 0.266-degree disc
+const float kSunAngularRadius = 0.03400; // 1.95 degrees: deliberately larger
+                                         // than the real 0.266-degree disc, so
+                                         // the low dusk sun reads as a disc.
 
 // Distance from the camera (inside the atmosphere) to the top of the
 // atmosphere along dir. Returns -1 when the ray never leaves.
@@ -385,18 +386,31 @@ void main() {
     }
 
     // ---- sun disc: real angular size, limb darkening, physical reddening ----
+    // `low` rises as the sun nears the sea. It drives the three things that
+    // make a low sun read as real: more area lost to the haze, a flatter and
+    // warmer limb, and a much wider forward-scattered glow around the disc.
+    float low = smoothstep(0.30, 0.04, sun.y);
     float d2 = 2.0 * (1.0 - mu);
     float R2 = kSunAngularRadius * kSunAngularRadius;
-    float disc = 1.0 - smoothstep(R2 * 0.72, R2 * 1.18, d2);
-    float limb = 0.42 + 0.58 * sqrt(clamp(1.0 - d2 / (R2 * 1.08), 0.0, 1.0));
+    float disc = 1.0 - smoothstep(R2 * 0.70, R2 * 1.10, d2);
+    float limb = mix(0.42, 0.66, low)
+               + (1.0 - mix(0.42, 0.66, low))
+               * sqrt(clamp(1.0 - d2 / (R2 * 1.06), 0.0, 1.0));
     float cover = cl;
-    vec3 sunDisc = uSunColor * viewT * kSunI * 1.75 * disc * limb
+    // Surface brightness rises with the exposure we give the low sun, but the
+    // disc stays a disc: no painted bloom, the aureole does that work.
+    float sunGain = 1.75 * (1.0 + 1.90 * low);
+    vec3 discCol = mix(uSunColor, vec3(1.0, 0.93, 0.88), low * 0.55);
+    vec3 sunDisc = discCol * viewT * kSunI * sunGain * disc * limb
                  * (1.0 - 0.92 * clamp(cover, 0.0, 1.0));
 
-    // The sun's aureole: a forward-scattering halo that stays narrow.
-    float aureole = pow(max(mu, 0.0), 220.0) * 0.70
-                  + pow(max(mu, 0.0), 900.0) * 1.10;
-    sunDisc += vec3(1.0, 0.56, 0.46) * viewT * aureole * (1.0 - cover);
+    // The sun's aureole: two narrow forward-scattering cores plus a wide warm
+    // shoulder. The shoulder grows near the horizon, where the ray crosses far
+    // more aerosol; that is the pale glow the reference photograph shows.
+    float aureole = pow(max(mu, 0.0), 200.0) * (0.55 + 0.50 * low)
+                  + pow(max(mu, 0.0), 700.0) * 1.00
+                  + pow(max(mu, 0.0), 34.0) * (0.035 + 0.060 * low);
+    sunDisc += vec3(1.0, 0.54, 0.42) * viewT * aureole * (1.0 - cover);
 
     sky += sunDisc;
 

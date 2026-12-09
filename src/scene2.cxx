@@ -509,7 +509,10 @@ static postproc::Settings gPostSettings;
 static GLuint gRippleTex = 0, gFoamTex = 0, gFontTex = 0;
 static GLuint gEnvCube = 0, gEnvFbo = 0, gEnvDepth = 0;
 
-static Vec3 gSunDir = {0.836f, 0.235f, 0.496f};
+// Sun 5 degrees above the sea line, on the same azimuth as before. A low sun
+// stretches the light path through the haze: the disc reddens, the glitter
+// path runs long toward the eye, and the clouds light from below.
+static Vec3 gSunDir = {0.8568f, 0.0872f, 0.5083f};
 
 static Vec3 gCamPos = {0.0f, 7.0f, 0.0f};
 static float gCamYaw = 0.0f, gCamPitch = -0.05f;
