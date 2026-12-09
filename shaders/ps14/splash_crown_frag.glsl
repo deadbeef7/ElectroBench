@@ -52,9 +52,9 @@ void main() {
 
     // Low sun burning through the thin part of the crest.
     float through = pow(clamp(dot(-V, L), 0.0, 1.0), 2.2);
-    col += vec3(1.00, 0.62, 0.32) * through * crest * 0.85;
+    col += vec3(1.00, 0.70, 0.62) * through * crest * 0.85;
     // Soft sky sheen on the windward face.
-    col += vec3(0.55, 0.62, 0.72) * pow(NoV, 6.0) * foam * 0.35;
+    col += vec3(0.64, 0.60, 0.76) * pow(NoV, 6.0) * foam * 0.35;
 
     fragColor = vec4(col, clamp(a, 0.0, 1.0));
 }

@@ -85,11 +85,11 @@ vec3 shadeWater(vec3 p, vec3 n, vec3 rd) {
     R.y = max(R.y, 0.002);
     vec3 sky = textureLod(uSkyEnvTex, R, 2.0).rgb;
     float fres = 0.02 + 0.98 * pow(1.0 - NoV, 5.0);
-    vec3 deep = vec3(0.030, 0.020, 0.052);
+    vec3 deep = vec3(0.042, 0.019, 0.040);
     vec3 col = mix(deep, sky, clamp(fres, 0.0, 0.85));
     vec3 H = normalize(L + V);
     float spec = pow(max(dot(n, H), 0.0), 420.0) * 5.0;
-    col += vec3(1.0, 0.56, 0.22) * spec * clamp(L.y * 4.0, 0.0, 1.0);
+    col += vec3(1.0, 0.64, 0.56) * spec * clamp(L.y * 4.0, 0.0, 1.0);
     return col;
 }
 

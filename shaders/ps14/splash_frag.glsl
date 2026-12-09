@@ -13,7 +13,7 @@ void main() {
     if (vSoft > 0.5) {
         // Mist: a wide, weak puff with no hard edge.
         float puff = (1.0 - r2) * (1.0 - r2);
-        fragColor = vec4(vec3(0.66, 0.71, 0.78), vAlpha * puff * 0.55);
+        fragColor = vec4(vec3(0.72, 0.66, 0.76), vAlpha * puff * 0.55);
     } else {
         // Droplet: a round bead of water. The upper left catches the low sun,
         // the rim stays cool, so the spray reads as water and not as sparks.

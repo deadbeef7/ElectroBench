@@ -655,6 +655,13 @@ static float MetalWaterlineRadius(const MetalBody &b, float surfaceY) {
   return r * 1.02f + 0.05f;
 }
 
+// Splash size follows the ball. A heavy sphere throws a sheet and a spray
+// many times the size of a small one, so every splash length is scaled by the
+// radius. 2.30 m is the mean of the close row, which sets the unit size.
+static float MetalSplashScale(const MetalBody &b) {
+  return std::fmax(0.55f, std::fmin(3.30f, b.radius / 2.30f));
+}
+
 // True when a point lies inside the ball, where no water can be.
 static bool MetalInsideBall(const MetalBody &b, const Vec3 &p) {
   const float dx = p.x - b.center.x;
@@ -913,9 +920,9 @@ static void BindSkyUniforms(const Mat4 &vp) {
   glUniformMatrix4fv(gSkyProg.loc("uViewProj"), 1, GL_FALSE, vp.data());
   glUniform3f(gSkyProg.loc("uSunDir"), gSunDir.x, gSunDir.y, gSunDir.z);
   glUniform1f(gSkyProg.loc("uTime"), (float)gSceneTime);
-  glUniform3f(gSkyProg.loc("uZenithColor"), 0.012f, 0.016f, 0.048f);  // deep blue-black overhead
-  glUniform3f(gSkyProg.loc("uHorizonColor"), 0.115f, 0.055f, 0.062f); // warm maroon horizon band
-  glUniform3f(gSkyProg.loc("uSunColor"), 1.75f, 0.50f, 0.12f);        // deep orange sun
+  glUniform3f(gSkyProg.loc("uZenithColor"), 0.030f, 0.019f, 0.045f);  // deep plum overhead
+  glUniform3f(gSkyProg.loc("uHorizonColor"), 0.190f, 0.108f, 0.132f); // dusty mauve horizon band
+  glUniform3f(gSkyProg.loc("uSunColor"), 1.75f, 0.86f, 0.72f);        // hot pale rose sun
   glUniform1i(gSkyProg.loc("uCloudCount"), MAX_CLOUDS);
   glUniform1fv(gSkyProg.loc("uCloudAzim"), MAX_CLOUDS, gCloudAzimDrift);
   glUniform1fv(gSkyProg.loc("uCloudPhase"), MAX_CLOUDS, gCloudPhase);
@@ -1193,7 +1200,7 @@ static void DrawSea(const Mat4 &view, double timeSec, const Vec3 &eye) {
   glUniform3f(gSeaProg.loc("uEyePos"), eye.x, eye.y, eye.z);
   glUniform1f(gSeaProg.loc("uGridCell"), kSeaSize / (float)(kSeaResolution - 1));
   glUniform3f(gSeaProg.loc("uSunDir"), gSunDir.x, gSunDir.y, gSunDir.z);
-  glUniform3f(gSeaProg.loc("uWaterColor"), 0.034f, 0.020f, 0.052f); 
+  glUniform3f(gSeaProg.loc("uWaterColor"), 0.042f, 0.019f, 0.040f); 
   glUniform1f(gSeaProg.loc("uHdrOut"), gPost.ready ? 1.0f : 0.0f);
   glActiveTexture(GL_TEXTURE0);
   glBindTexture(GL_TEXTURE_2D, gRippleTex);
@@ -1271,8 +1278,11 @@ static void DrawSplashRings(double t, const Mat4 &view) {
                                       gCamPos.x, gCamPos.z);
     glUniform3f(gRingProg.loc("uCenter"), ball.center.x, surfY, ball.center.z);
 
-    // Foam wash: the patchy field that spreads behind the crest.
-    const float washR = (0.9f + 4.2f * std::sqrt(k)) * (0.80f + 0.020f * events[i].speed);
+    // Foam wash: the patchy field that spreads behind the crest. It grows with
+    // the ball, so a far sphere leaves a readably wide ring.
+    const float sc = MetalSplashScale(ball);
+    const float washR = (0.9f + 4.2f * std::sqrt(k)) * sc
+                      * (0.80f + 0.020f * events[i].speed);
     glUniform1f(gRingProg.loc("uRadius"), washR);
     glUniform1f(gRingProg.loc("uAlpha"), events[i].strength * std::pow(1.0f - k, 1.9f) * 0.85f);
     glUniform1i(gRingProg.loc("uStyle"), 1);
@@ -1340,13 +1350,14 @@ static void DrawSplashCrown(double t, const Mat4 &view) {
     glUniform1f(gCrownProg.loc("uSeed"), seed);
     glUniform4f(gCrownProg.loc("uBall"), ball.center.x, ball.center.y, ball.center.z, ball.radius);
     glUniform1f(gCrownProg.loc("uFoot"), MetalWaterlineRadius(ball, surfY));
+    const float sc = MetalSplashScale(ball);
 
     // Crown: grows fast, holds, then drops back into the sea.
     const float rise = SmoothStepF(0.0f, 0.14f, k) * (1.0f - SmoothStepF(0.34f, 0.94f, k));
     if (rise > 0.001f) {
       const float scale = 0.55f + 0.030f * speed;
-      const float baseR = (0.55f + 1.05f * std::sqrt(k)) * scale;
-      const float height = (1.05f + 0.10f * speed) * strength;
+      const float baseR = (0.55f + 1.05f * std::sqrt(k)) * scale * sc;
+      const float height = (1.05f + 0.10f * speed) * strength * sc;
       const float alpha = strength * 0.70f * (1.0f - SmoothStepF(0.72f, 1.0f, k));
       glUniform1f(gCrownProg.loc("uRadius"), baseR);
       glUniform1f(gCrownProg.loc("uHeight"), height);
@@ -1363,8 +1374,8 @@ static void DrawSplashCrown(double t, const Mat4 &view) {
       const float jk = jAge / jLife;
       const float jRise = SmoothStepF(0.0f, 0.30f, jk) * (1.0f - SmoothStepF(0.45f, 1.0f, jk));
       const float jScale = 0.55f + 0.030f * speed;
-      const float baseR = (0.55f + 1.05f * std::sqrt(k)) * jScale;
-      const float height = (1.05f + 0.10f * speed) * strength;
+      const float baseR = (0.55f + 1.05f * std::sqrt(k)) * jScale * sc;
+      const float height = (1.05f + 0.10f * speed) * strength * sc;
       glUniform1f(gCrownProg.loc("uRadius"), baseR * 0.55f);
       glUniform1f(gCrownProg.loc("uHeight"), height * 1.45f);
       glUniform1f(gCrownProg.loc("uRise"), jRise);
@@ -1411,6 +1422,8 @@ static void DrawSplashParticles(double t, const Mat4 &view) {
     const float cz = ball.center.z;
     const float surfY = CpuWaveHeight(cx, cz, (float)t, gCamPos.x, gCamPos.z);
     const float foot = MetalWaterlineRadius(ball, surfY);
+    const float sc = MetalSplashScale(ball);
+    const float dropLifeScale = 0.62f + 0.38f * sc;
 
     // Droplets: a crown thrown outward plus a slower central jet. Each one
     // flies a ballistic arc with air drag, so it rises, hangs and falls back.
@@ -1419,12 +1432,13 @@ static void DrawSplashParticles(double t, const Mat4 &view) {
       const float a2 = Hash01(j, 2, seed);
       const float a3 = Hash01(j, 3, seed);
       const float a4 = Hash01(j, 4, seed);
-      const float dropLife = 0.55f + 1.05f * a4;
+      const float dropLife = (0.55f + 1.05f * a4) * dropLifeScale;
       if (age > dropLife) continue;
 
       const float ang = a1 * 6.2831853f;
       const float rim = (a2 < 0.22f) ? 0.10f : (0.45f + 0.75f * a2);
-      const float speed = impactSpeed * (0.15f + 0.32f * a3) * (0.55f + 0.45f * strength);
+      const float speed = impactSpeed * sc * (0.15f + 0.32f * a3)
+                        * (0.55f + 0.45f * strength);
       const float tilt = 0.26f + 0.80f * a3; // radians away from vertical
       const float vy = speed * std::cos(tilt);
       const float vr = speed * std::sin(tilt) * (0.35f + rim);
@@ -1445,7 +1459,8 @@ static void DrawSplashParticles(double t, const Mat4 &view) {
 
       const float fade = std::pow(std::fmax(0.0f, 1.0f - age / dropLife), 1.5f);
       // A few fat blobs among a lot of fine spray.
-      const float size = (a3 > 0.86f ? 0.075f + 0.055f * a1 : 0.016f + 0.040f * a1 * a1);
+      const float size = sc * (a3 > 0.86f ? 0.075f + 0.055f * a1
+                                          : 0.016f + 0.040f * a1 * a1);
       verts.push_back(p.x);
       verts.push_back(p.y);
       verts.push_back(p.z);
@@ -1459,12 +1474,13 @@ static void DrawSplashParticles(double t, const Mat4 &view) {
       const float b1 = Hash01(j, 11, seed);
       const float b2 = Hash01(j, 12, seed);
       const float b3 = Hash01(j, 13, seed);
-      const float mistLife = 1.1f + 0.9f * b3;
+      const float mistLife = (1.1f + 0.9f * b3) * dropLifeScale;
       if (age > mistLife) continue;
       const float ang = b1 * 6.2831853f;
-      const float r = foot + (0.5f + 1.9f * b2) * (0.8f + 0.9f * std::sqrt(age));
+      const float r = foot + sc * (0.5f + 1.9f * b2)
+                    * (0.8f + 0.9f * std::sqrt(age));
       Vec3 p = {cx + std::cos(ang) * r,
-                surfY + (0.35f + 1.1f * b3) * age,
+                surfY + sc * (0.35f + 1.1f * b3) * age,
                 cz + std::sin(ang) * r};
       if (MetalInsideAnyBall(balls, ballCount, p)) continue;
       const float fade = (1.0f - age / mistLife) * (1.0f - age / mistLife);
@@ -1472,7 +1488,7 @@ static void DrawSplashParticles(double t, const Mat4 &view) {
       verts.push_back(p.y);
       verts.push_back(p.z);
       verts.push_back(fade * strength * 0.45f);
-      verts.push_back(0.40f + 0.75f * (0.6f + age));
+      verts.push_back(sc * (0.40f + 0.75f * (0.6f + age)));
       verts.push_back(1.0f); // soft mist
     }
   }
