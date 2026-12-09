@@ -628,7 +628,8 @@ static float MetalWaterlineRadius(const MetalBody &b, float surfaceY) {
                                                surfaceY - (b.center.y - b.radius)));
   const float r = std::sqrt(std::fmax(0.0f, b.radius * b.radius
                                       - (b.radius - sub) * (b.radius - sub)));
-  return r + 0.04f;
+  // Keep the ring just outside the skin, so no sheet or drop starts inside it.
+  return r * 1.02f + 0.05f;
 }
 
 // True when a point lies inside the ball, where no water can be.
@@ -637,6 +638,13 @@ static bool MetalInsideBall(const MetalBody &b, const Vec3 &p) {
   const float dy = p.y - b.center.y;
   const float dz = p.z - b.center.z;
   return dx * dx + dy * dy + dz * dz < b.radius * b.radius;
+}
+
+static bool MetalInsideAnyBall(const MetalBody *balls, int count, const Vec3 &p) {
+  for (int i = 0; i < count; i++) {
+    if (MetalInsideBall(balls[i], p)) return true;
+  }
+  return false;
 }
 
 static float SmoothStepF(float e0, float e1, float x) {
@@ -1232,7 +1240,11 @@ static void DrawSplashRings(double t, const Mat4 &view) {
     const float age = (float)(t - events[i].time);
     if (age < 0.0f || age > life) continue;
     const float k = age / life;
-    glUniform3f(gRingProg.loc("uCenter"), events[i].pos.x, events[i].pos.y, events[i].pos.z);
+    // The wash follows the ball, like the crown.
+    const MetalBody ball = EvalMetalBody(events[i].sphere, t);
+    const float surfY = CpuWaveHeight(ball.center.x, ball.center.z, (float)t,
+                                      gCamPos.x, gCamPos.z);
+    glUniform3f(gRingProg.loc("uCenter"), ball.center.x, surfY, ball.center.z);
 
     // Foam wash: the patchy field that spreads behind the crest.
     const float washR = (0.9f + 4.2f * std::sqrt(k)) * (0.80f + 0.020f * events[i].speed);
@@ -1292,16 +1304,15 @@ static void DrawSplashCrown(double t, const Mat4 &view) {
     // when a drop cycle rolls over and would re-roll a crown mid-flight.
     const float seed = events[i].time * 0.37f + events[i].pos.x * 0.113f + events[i].pos.z * 0.071f;
 
-    // The contact height is the surface at impact; the swell moves under the
-    // crown, so put the foot on the surface that is under it now.
-    const float surfY = CpuWaveHeight(events[i].pos.x, events[i].pos.z, (float)t,
-                                      gCamPos.x, gCamPos.z);
-    glUniform3f(gCrownProg.loc("uCenter"), events[i].pos.x, surfY, events[i].pos.z);
-    glUniform1f(gCrownProg.loc("uSeed"), seed);
-
-    // The ball, so the shader can keep the water out of it, and the ring the
-    // sheet starts on.
+    // The splash follows the ball: the crown stays centred under it while it
+    // drifts, and the foot sits on the surface that is there now. The ball
+    // itself lets the shader keep the water out of it.
     const MetalBody ball = EvalMetalBody(events[i].sphere, t);
+    const float cx = ball.center.x;
+    const float cz = ball.center.z;
+    const float surfY = CpuWaveHeight(cx, cz, (float)t, gCamPos.x, gCamPos.z);
+    glUniform3f(gCrownProg.loc("uCenter"), cx, surfY, cz);
+    glUniform1f(gCrownProg.loc("uSeed"), seed);
     glUniform4f(gCrownProg.loc("uBall"), ball.center.x, ball.center.y, ball.center.z, ball.radius);
     glUniform1f(gCrownProg.loc("uFoot"), MetalWaterlineRadius(ball, surfY));
 
@@ -1352,6 +1363,15 @@ static void DrawSplashParticles(double t, const Mat4 &view) {
   verts.clear();
   const float life = 2.1f;
   const int kDrops = 150;
+
+  // Every ball that is on screen, so no drop can sit in one of them.
+  MetalBody balls[kMetalCount];
+  int ballCount = 0;
+  for (int i = 0; i < kMetalCount; i++) {
+    const MetalBody b = EvalMetalBody(i, t);
+    if (b.visible) balls[ballCount++] = b;
+  }
+
   for (int i = 0; i < n; i++) {
     const float age = (float)(t - events[i].time);
     if (age <= 0.0f || age > life) continue;
@@ -1360,9 +1380,11 @@ static void DrawSplashParticles(double t, const Mat4 &view) {
                    + (int)(events[i].pos.z * 613.0f) + 1048576;
     const float strength = events[i].strength;
     const float impactSpeed = events[i].speed;
-    const float surfY = CpuWaveHeight(events[i].pos.x, events[i].pos.z, (float)t,
-                                      gCamPos.x, gCamPos.z);
+    // Centred under the ball, like the crown.
     const MetalBody ball = EvalMetalBody(events[i].sphere, t);
+    const float cx = ball.center.x;
+    const float cz = ball.center.z;
+    const float surfY = CpuWaveHeight(cx, cz, (float)t, gCamPos.x, gCamPos.z);
     const float foot = MetalWaterlineRadius(ball, surfY);
 
     // Droplets: a crown thrown outward plus a slower central jet. Each one
@@ -1387,11 +1409,11 @@ static void DrawSplashParticles(double t, const Mat4 &view) {
       // Launch from the waterline ring, not the middle of the ball, so no drop
       // starts inside the sphere and pops out of it.
       const float reach = foot + vr * travel;
-      Vec3 p = {events[i].pos.x + std::cos(ang) * reach,
+      Vec3 p = {cx + std::cos(ang) * reach,
                 surfY + vy * travel - 0.5f * kMetalGravity * age * age,
-                events[i].pos.z + std::sin(ang) * reach};
+                cz + std::sin(ang) * reach};
       if (p.y < surfY - 0.15f) continue; // already back in the sea
-      if (MetalInsideBall(ball, p)) continue; // the ball is there, not water
+      if (MetalInsideAnyBall(balls, ballCount, p)) continue; // water cannot be there
 
       const float fade = std::pow(std::fmax(0.0f, 1.0f - age / dropLife), 1.5f);
       // A few fat blobs among a lot of fine spray.
@@ -1413,10 +1435,10 @@ static void DrawSplashParticles(double t, const Mat4 &view) {
       if (age > mistLife) continue;
       const float ang = b1 * 6.2831853f;
       const float r = foot + (0.5f + 1.9f * b2) * (0.8f + 0.9f * std::sqrt(age));
-      Vec3 p = {events[i].pos.x + std::cos(ang) * r,
+      Vec3 p = {cx + std::cos(ang) * r,
                 surfY + (0.35f + 1.1f * b3) * age,
-                events[i].pos.z + std::sin(ang) * r};
-      if (MetalInsideBall(ball, p)) continue;
+                cz + std::sin(ang) * r};
+      if (MetalInsideAnyBall(balls, ballCount, p)) continue;
       const float fade = (1.0f - age / mistLife) * (1.0f - age / mistLife);
       verts.push_back(p.x);
       verts.push_back(p.y);
