@@ -1267,9 +1267,15 @@ static void DrawSplashCrown(double t, const Mat4 &view) {
 
     const float strength = events[i].strength;
     const float speed = events[i].speed;
-    const float seed = events[i].time * 0.37f + (float)i * 1.71f;
+    // Seed from the event itself, never its index: the gather index shifts
+    // when a drop cycle rolls over and would re-roll a crown mid-flight.
+    const float seed = events[i].time * 0.37f + events[i].pos.x * 0.113f + events[i].pos.z * 0.071f;
 
-    glUniform3f(gCrownProg.loc("uCenter"), events[i].pos.x, events[i].pos.y, events[i].pos.z);
+    // The contact height is the surface at impact; the swell moves under the
+    // crown, so put the foot on the surface that is under it now.
+    const float surfY = CpuWaveHeight(events[i].pos.x, events[i].pos.z, (float)t,
+                                      gCamPos.x, gCamPos.z);
+    glUniform3f(gCrownProg.loc("uCenter"), events[i].pos.x, surfY, events[i].pos.z);
     glUniform1f(gCrownProg.loc("uSeed"), seed);
 
     // Crown: grows fast, holds, then drops back into the sea.
@@ -1322,7 +1328,9 @@ static void DrawSplashParticles(double t, const Mat4 &view) {
   for (int i = 0; i < n; i++) {
     const float age = (float)(t - events[i].time);
     if (age <= 0.0f || age > life) continue;
-    const int seed = (int)(events[i].time * 977.0f) + i * 131;
+    // Same reason as the crown: the seed must not follow the gather index.
+    const int seed = (int)(events[i].time * 977.0f) + (int)(events[i].pos.x * 977.0f)
+                   + (int)(events[i].pos.z * 613.0f) + 1048576;
     const float strength = events[i].strength;
     const float impactSpeed = events[i].speed;
 
@@ -1541,8 +1549,10 @@ static void RenderScene() {
   DrawSkyScreen(view, eye);
   DrawSea(view, gSceneTime, eye);
   DrawSplashRings(gSceneTime, view);
-  DrawSplashCrown(gSceneTime, view);
   DrawMetalSpheres(view, eye, gSceneTime);
+  // The crown is a sheet in front of and behind the ball: draw it after the
+  // spheres so its depth is tested against them and its near wall blends over.
+  DrawSplashCrown(gSceneTime, view);
   DrawSplashParticles(gSceneTime, view);
   if (hdr) postproc::End(gPost, gPostSettings, t);
   gGpu.End();

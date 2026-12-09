@@ -21,9 +21,10 @@ void main() {
     float NoL = clamp(dot(N, L), 0.0, 1.0);
     float NoV = clamp(dot(N, V), 0.0, 1.0);
 
-    // Lacy cells, stretched upward along the falling sheet.
+    // Lacy cells, stretched upward along the falling sheet and sliding down it
+    // as the water falls back.
     float drift = uTime * 1.35 + uSeed * 3.7;
-    vec2 fuv = vec2(vUV.x * 10.0, vH * 5.0 - drift);
+    vec2 fuv = vec2(vUV.x * 10.0, vH * 5.0 + drift);
     float cell = texture(uFoamTex, fuv).r;
     float lace = texture(uFoamTex, fuv * 2.17 + vec2(0.31, 0.72)).g;
     float foam = clamp(cell * 0.80 + lace * 0.45, 0.0, 1.0);
