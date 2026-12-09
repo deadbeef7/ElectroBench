@@ -15,7 +15,10 @@ out float vSoft;
 void main() {
     vec4 clip = uViewProj * vec4(aPos, 1.0);
     gl_Position = clip;
-    gl_PointSize = clamp(aSize * uPxScale / max(clip.w, 0.1), 1.5, 64.0);
+    float px = clamp(aSize * uPxScale / max(clip.w, 0.1), 1.5, 64.0);
+    // A droplet that passes close to the eye must not swell into a ball. Mist
+    // keeps its width, or the spray turns into dots.
+    gl_PointSize = (aSoft > 0.5) ? px : min(px, 12.0);
     vAlpha = aAlpha;
     vSoft = aSoft;
 }

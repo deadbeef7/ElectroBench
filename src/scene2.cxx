@@ -1410,6 +1410,9 @@ static void DrawSplashParticles(double t, const Mat4 &view) {
                 cz + std::sin(ang) * reach};
       if (p.y < surfY - 0.15f) continue; // already back in the sea
       if (MetalInsideAnyBall(balls, ballCount, p)) continue; // water cannot be there
+      // A drop a metre from the lens reads as a floating ball, not spray.
+      const float ndx = p.x - gCamPos.x, ndy = p.y - gCamPos.y, ndz = p.z - gCamPos.z;
+      if (ndx * ndx + ndy * ndy + ndz * ndz < 2.25f) continue;
 
       const float fade = std::pow(std::fmax(0.0f, 1.0f - age / dropLife), 1.5f);
       // A few fat blobs among a lot of fine spray.
