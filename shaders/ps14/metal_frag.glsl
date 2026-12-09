@@ -55,6 +55,8 @@ bool traceSea(vec3 ro, vec3 rd, float t, out vec3 hit, out vec3 n) {
     hit = vec3(0.0);
     n = vec3(0.0, 1.0, 0.0);
     if (rd.y > -1e-4) return false;
+    // A ray that starts under the water sees no surface in front of it.
+    if (ro.y < waveHeight(ro.xz, t)) return false;
     float tp = -ro.y / rd.y;
     if (tp < 0.0) return false;
     for (int i = 0; i < 6; i++) {
@@ -110,6 +112,10 @@ bool traceSpheres(vec3 ro, vec3 rd, int skipA, int skipB,
         vec3 oc = ro - s.xyz;
         float b = dot(oc, rd);
         float c = dot(oc, oc) - s.w * s.w;
+        // A ray that starts inside this ball cannot strike it from outside.
+        // Without this, a big ball close to a neighbour shows a bright disc
+        // in the sky where no ball is.
+        if (c < 0.0) continue;
         float disc = b * b - c;
         if (disc < 0.0) continue;
         float th = sqrt(disc);

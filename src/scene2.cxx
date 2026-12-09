@@ -554,20 +554,28 @@ static int gRingIndexCount = 0;
 static GLuint gCrownVao = 0, gCrownVbo = 0;
 static int gCrownIndexCount = 0;
 
+static const float kAutoEye[3] = {42.0f, 7.5f, 0.0f};
+
+// Yaw of the settled view: the sun sits behind the camera, so its disc falls
+// in the face of the polished balls that we look at.
+static float SunYawAway() {
+  return std::atan2(gSunDir.x, gSunDir.z) + 3.14159265f;
+}
+
 static void UpdateAutoCamera(float t) {
-  // Parked for now: the drop is the subject and the old lap walked the spheres
-  // out of frame. Keep the reference pose at the start of the old path.
-  (void)t;
-  const float kEyeX = 42.0f, kEyeY = 7.5f, kEyeZ = 0.0f;
-  // Turned around: the sun is behind the camera, so its disc falls in the face
-  // of the polished balls that we look at.
-  const float yawSun = std::atan2(gSunDir.x, gSunDir.z) + 3.14159265f;
+  // The eye stays where it is. The view starts on the sun and swings half a
+  // circle over the first seconds, so the shot opens on the glare and ends with
+  // the sun behind the camera.
+  float turn = (t - 1.0f) / 8.0f;
+  turn = std::fmax(0.0f, std::fmin(1.0f, turn));
+  turn = turn * turn * (3.0f - 2.0f * turn);
+  const float yaw = std::atan2(gSunDir.x, gSunDir.z) + 3.14159265f * turn;
   const float pitch = 0.030f; // horizon high in frame: sky ~25%, sea ~75%
 
-  gCamPos = {kEyeX, kEyeY, kEyeZ};
+  gCamPos = {kAutoEye[0], kAutoEye[1], kAutoEye[2]};
 
-  Vec3 fwd = {std::sin(yawSun) * std::cos(pitch), std::sin(pitch),
-              std::cos(yawSun) * std::cos(pitch)};
+  Vec3 fwd = {std::sin(yaw) * std::cos(pitch), std::sin(pitch),
+              std::cos(yaw) * std::cos(pitch)};
   gCamYaw = std::atan2(fwd.x, fwd.z);
   gCamPitch = std::asin(fwd.y);
 }
@@ -719,15 +727,12 @@ static bool MetalFindContact(const MetalSpawnInfo &s, float R, float startY, flo
 }
 
 // Camera pose at a past instant, without disturbing the live camera globals.
+// Drops are always laid out for the settled view, so a ball that falls while
+// the camera is still turning still lands in front of the final shot.
 static void CameraPoseAt(double t, Vec3 &eye, float &yaw) {
-  const Vec3 savePos = gCamPos;
-  const float saveYaw = gCamYaw, savePitch = gCamPitch;
-  UpdateAutoCamera((float)t);
-  eye = gCamPos;
-  yaw = gCamYaw;
-  gCamPos = savePos;
-  gCamYaw = saveYaw;
-  gCamPitch = savePitch;
+  (void)t;
+  eye = {kAutoEye[0], kAutoEye[1], kAutoEye[2]};
+  yaw = SunYawAway();
 }
 
 // A drop is fully determined by its sphere index and cycle, and both the body
