@@ -6,10 +6,12 @@
 // against the scene at the pixel level:
 //   * the analytic wave field of the sea (the same 16 components the sea pass
 //     uses), solved by fixed-point iteration, so the spheres show real waves;
-//   * the other spheres, by analytic ray-sphere intersection;
+//   * the other spheres, by analytic ray-sphere intersection, shaded with their
+//     own metal colour and traced one bounce further;
 //   * the sky cubemap, which the scene renders from the same sky shader.
-// A polished metal keeps almost all of its colour in the reflection, tinted by
-// the metal's own F0, so the spheres read as chrome rather than painted balls.
+// A polished metal keeps almost all of its colour in the reflection. The sea
+// and the ball's own body cut the light just above the waterline, which is what
+// makes a drop read as wet where it meets the waves.
 
 in vec3 vWorld;
 in vec3 vNormal;
@@ -22,7 +24,8 @@ uniform vec3  uTint;
 uniform samplerCube uSkyEnvTex;
 uniform int   uSphereCount;
 uniform int   uSelf;
-uniform vec4  uSpheres[8]; // xyz = centre, w = radius (0 = hidden)
+uniform vec4  uSpheres[16]; // xyz = centre, w = radius (0 = hidden)
+uniform vec3  uSphereTint[16];
 
 #define WAVE_COUNT 16
 uniform vec2  uWaveDir[WAVE_COUNT];
@@ -88,13 +91,20 @@ vec3 shadeWater(vec3 p, vec3 n, vec3 rd) {
     return col;
 }
 
-vec3 traceScene(vec3 ro, vec3 rd, float t) {
-    float bestT = 1e9;
-    vec3 bestN = vec3(0.0, 1.0, 0.0);
-    int hitKind = 0; // 0 sky, 1 sphere, 2 sea
+// Chrome: a high base reflectance that rises to a full mirror at grazing angles.
+float metalFresnel(float NoV) {
+    return 0.70 + 0.30 * pow(clamp(1.0 - NoV, 0.0, 1.0), 5.0);
+}
 
-    for (int i = 0; i < 8; i++) {
-        if (i >= uSphereCount || i == uSelf) continue;
+// Nearest ball along the ray, skipping two indices (the ball we are shading and
+// the one a second bounce just left).
+bool traceSpheres(vec3 ro, vec3 rd, int skipA, int skipB,
+                  out float bestT, out vec3 bestN, out int bestIdx) {
+    bestT = 1e9;
+    bestN = vec3(0.0, 1.0, 0.0);
+    bestIdx = -1;
+    for (int i = 0; i < 16; i++) {
+        if (i >= uSphereCount || i == skipA || i == skipB) continue;
         vec4 s = uSpheres[i];
         if (s.w <= 0.0) continue;
         vec3 oc = ro - s.xyz;
@@ -107,26 +117,62 @@ vec3 traceScene(vec3 ro, vec3 rd, float t) {
         if (tt < 1e-3) tt = -b + th;
         if (tt < 1e-3 || tt >= bestT) continue;
         bestT = tt;
-        hitKind = 1;
         bestN = normalize(ro + rd * tt - s.xyz);
+        bestIdx = i;
     }
+    return bestIdx >= 0;
+}
+
+// One mirror reflection: the nearest of sky, another ball or the sea. A ball
+// hit is shaded as metal and traced one bounce further, so the balls carry
+// each other, the waves and the sky inside their own reflection.
+vec3 traceScene(vec3 ro, vec3 rd, float t, int skip) {
+    float ts;
+    vec3 ns;
+    int idx;
+    bool hitBall = traceSpheres(ro, rd, skip, -1, ts, ns, idx);
 
     vec3 sp, sn;
-    if (traceSea(ro, rd, t, sp, sn)) {
-        float tSea = length(sp - ro);
-        if (tSea < bestT) {
-            bestT = tSea;
-            hitKind = 2;
-        }
-    }
+    bool hitSea = traceSea(ro, rd, t, sp, sn);
+    float tSea = hitSea ? length(sp - ro) : 1e9;
 
-    if (hitKind == 1) {
-        vec3 R2 = reflect(rd, bestN);
-        if (R2.y < 0.0) R2.y = 0.002;
-        vec3 sky = textureLod(uSkyEnvTex, R2, 0.0).rgb;
-        return sky * vec3(0.88, 0.91, 0.96);
+    if (hitBall && ts < tSea) {
+        vec3 R = reflect(rd, ns);
+        if (R.y < 0.002) R.y = 0.002;
+        vec3 tint = uSphereTint[idx];
+        float NoV = clamp(dot(-rd, ns), 0.0, 1.0);
+
+        vec3 o2 = ro + rd * ts + ns * 0.02;
+        float ts2;
+        vec3 ns2;
+        int idx2;
+        bool hitBall2 = traceSpheres(o2, R, skip, idx, ts2, ns2, idx2);
+
+        vec3 sp2, sn2;
+        bool hitSea2 = traceSea(o2, R, t, sp2, sn2);
+        float tSea2 = hitSea2 ? length(sp2 - o2) : 1e9;
+
+        vec3 back;
+        if (hitBall2 && ts2 < tSea2) {
+            vec3 R2 = reflect(R, ns2);
+            if (R2.y < 0.002) R2.y = 0.002;
+            back = uSphereTint[idx2]
+                 * metalFresnel(clamp(dot(-R, ns2), 0.0, 1.0))
+                 * (textureLod(uSkyEnvTex, R2, 1.0).rgb + vec3(0.02));
+        } else if (hitSea2) {
+            back = shadeWater(sp2, sn2, R);
+        } else {
+            back = textureLod(uSkyEnvTex, R, 0.5).rgb;
+        }
+
+        vec3 col = back * tint * metalFresnel(NoV);
+        // The sun lands on the neighbour as a small hot glint, not a broad sheen.
+        vec3 L = normalize(uSunDir);
+        vec3 H = normalize(L - rd);
+        col += vec3(1.0, 0.58, 0.26) * pow(max(dot(ns, H), 0.0), 900.0) * 26.0;
+        return col;
     }
-    if (hitKind == 2) return shadeWater(sp, sn, rd);
+    if (hitSea) return shadeWater(sp, sn, rd);
     return textureLod(uSkyEnvTex, rd, 0.0).rgb;
 }
 
@@ -136,12 +182,10 @@ void main() {
     vec3 L = normalize(uSunDir);
 
     vec3 R = reflect(-V, N);
-    vec3 refl = traceScene(vWorld + N * 0.04, R, uTime);
+    vec3 refl = traceScene(vWorld + N * 0.05, R, uTime, uSelf);
 
     float NoV = clamp(dot(N, V), 0.0, 1.0);
-    // Polished metal reflects nearly everything, including at grazing angles.
-    float fres = 0.72 + 0.28 * pow(1.0 - NoV, 5.0);
-    vec3 col = refl * uTint * fres;
+    vec3 col = refl * uTint * metalFresnel(NoV);
     col += uTint * 0.010; // faint ambient floor so the silhouette never goes black
 
     // Sharp sun highlight on the polished surface.
@@ -149,6 +193,11 @@ void main() {
     float NoH = max(dot(N, H), 0.0);
     float sun = pow(NoH, 1400.0) * 42.0 + pow(NoH, 220.0) * 0.9;
     col += vec3(1.0, 0.58, 0.26) * sun;
+
+    // Wet contact: the sea and the ball's own underside cut the light just
+    // above the waterline, so the drop sits in the water instead of on it.
+    float gap = max(vWorld.y - waveHeight(vWorld.xz, uTime), 0.0);
+    col *= mix(0.50, 1.0, smoothstep(0.0, 1.2, gap));
 
     col = min(col, vec3(30.0));
 

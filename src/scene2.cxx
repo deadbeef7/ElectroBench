@@ -583,17 +583,20 @@ static Vec3 OrbitCamPos() {
 }
 
 // ------------------------------------------------------- polished metal balls
-// Six chrome spheres drop into the sea ahead of the camera, bounce once and
-// sink. The fall, the bounce and every splash are evaluated analytically from
-// the scene clock, so a screenshot at a fixed time always shows the same frame.
-static const int kMetalCount = 6;
-static const float kMetalCycle = 8.4f; // seconds per drop, respawn included
+// Twelve chrome spheres in two rows drop into the sea ahead of the camera and
+// sink. The fall and every splash are evaluated analytically from the scene
+// clock, so a screenshot at a fixed time always shows the same frame.
+static const int kMetalCount = 12;
+static const float kMetalCycle = 9.6f; // seconds per drop, respawn included
 static const float kMetalGravity = 9.81f;
-static const float kMetalRestitution = 0.30f;
-static const float kMetalRadius[kMetalCount] = {1.55f, 1.15f, 2.05f, 1.35f, 1.85f, 1.30f};
+static const int kMetalSplashMax = 32; // 2 drop cycles per ball, with room to spare
+static const float kMetalRadius[kMetalCount] = {1.55f, 1.15f, 2.05f, 1.35f, 1.85f, 1.30f,
+                                                1.70f, 1.25f, 1.95f, 1.45f, 1.60f, 1.20f};
 static const float kMetalTint[kMetalCount][3] = {
     {0.96f, 0.98f, 1.00f}, {0.99f, 0.95f, 0.89f}, {0.89f, 0.93f, 0.98f},
-    {0.99f, 0.97f, 0.94f}, {0.91f, 0.95f, 1.00f}, {0.98f, 0.96f, 0.90f}};
+    {0.99f, 0.97f, 0.94f}, {0.91f, 0.95f, 1.00f}, {0.98f, 0.96f, 0.90f},
+    {0.97f, 0.99f, 1.00f}, {1.00f, 0.94f, 0.88f}, {0.90f, 0.94f, 1.00f},
+    {0.99f, 0.98f, 0.95f}, {0.92f, 0.96f, 1.00f}, {0.99f, 0.95f, 0.89f}};
 
 struct MetalBody {
   Vec3 center;
@@ -605,18 +608,16 @@ struct MetalSpawnInfo {
   Vec3 anchor;   // point on the mean water plane the body falls toward
   Vec3 drift;    // horizontal velocity, m/s
   float startY;  // centre height at release, m
-  float t1;      // first contact with the wave surface, seconds after release
-  float t2;      // second (bounce) contact
-  Vec3 hit1;     // contact points on the real wave surface
-  Vec3 hit2;
-  float vImpact; // downward speed at the first contact, m/s
+  float t1;      // contact with the wave surface, seconds after release
+  Vec3 hit1;     // contact point on the real wave surface
+  float vImpact; // downward speed at the contact, m/s
   double cycleStart;
 };
 
 struct MetalSplash {
   Vec3 pos;       // contact point on the wave surface
   float time;     // absolute scene time
-  float strength; // 1.0 for the first impact, smaller for the bounce
+  float strength; // 1.0 at the impact
   float speed;    // impact speed, m/s
   int sphere;     // which ball made this splash
 };
@@ -755,10 +756,16 @@ static void MetalSpawn(int i, long long cycle, MetalSpawnInfo &s) {
 
   const Vec3 fwd = {std::sin(yaw), 0.0f, std::cos(yaw)};
   const Vec3 right = {std::cos(yaw), 0.0f, -std::sin(yaw)};
-  const float side = (i & 1) ? 1.0f : -1.0f;
-  const float lane = side * (3.5f + 3.4f * (float)((i + 1) / 2));
-  const float jitter = (Hash01(i, (int)(cycle & 0xffff), 91) - 0.5f) * 5.0f;
-  const float dist = 30.0f + 8.0f * Hash01(i, 7, 13) + 1.5f * (float)(cycle % 3);
+  // Two rows of six. The back row sits further out, so every ball stays in
+  // frame and the rows do not pile up on each other.
+  const int kHalf = kMetalCount / 2;
+  const int col = i % kHalf;
+  const int row = i / kHalf;
+  const float side = (col & 1) ? 1.0f : -1.0f;
+  const float lane = side * (3.2f + 2.9f * (float)((col + 1) / 2));
+  const float jitter = (Hash01(i, (int)(cycle & 0xffff), 91) - 0.5f) * 1.6f;
+  const float dist = 28.0f + 13.0f * (float)row
+                   + 8.0f * Hash01(i, 7, 13) + 1.5f * (float)(cycle % 3);
 
   s.anchor = Vec3Add(eye, Vec3Add(Vec3Scale(fwd, dist), Vec3Scale(right, lane + jitter)));
   s.anchor.y = 0.0f;
@@ -775,11 +782,6 @@ static void MetalSpawn(int i, long long cycle, MetalSpawnInfo &s) {
   }
   s.hit1 = {s.anchor.x + s.drift.x * s.t1, wy1, s.anchor.z + s.drift.z * s.t1};
   s.vImpact = kMetalGravity * s.t1;
-
-  // The ball sinks at once: there is no bounce, so the second contact is the
-  // first and the drop makes one splash only.
-  s.t2 = s.t1;
-  s.hit2 = s.hit1;
 
   MetalSpawnCache &slot = gSpawnCache[i][(int)(cycle & 1)];
   slot.valid = true;
@@ -807,7 +809,7 @@ static MetalBody EvalMetalBody(int i, double t) {
     const float b = age - s.t1;
     body.center.y = s.hit1.y + R - 4.5f * b - 0.5f * kMetalGravity * b * b;
   }
-  body.visible = age < s.t2 + 1.9f;
+  body.visible = age < s.t1 + 1.9f;
   return body;
 }
 
@@ -837,15 +839,6 @@ static int GatherSplashes(double t, MetalSplash *out, int maxOut) {
         out[n].time = (float)(cycleStart + s.t1);
         out[n].strength = 1.0f;
         out[n].speed = s.vImpact;
-        out[n].sphere = i;
-        n++;
-      }
-      // Only when the drop bounced: a sinking ball makes one splash.
-      if (s.t2 > s.t1 + 0.01f && n < maxOut) {
-        out[n].pos = s.hit2;
-        out[n].time = (float)(cycleStart + s.t2);
-        out[n].strength = 0.42f;
-        out[n].speed = kMetalRestitution * s.vImpact;
         out[n].sphere = i;
         n++;
       }
@@ -1208,8 +1201,8 @@ static void DrawSkyScreen(const Mat4 &view, const Vec3 &eye) {
 
 // ------------------------------------------------------- splashes + spheres
 static void DrawSplashRings(double t, const Mat4 &view) {
-  MetalSplash events[24];
-  const int n = GatherSplashes(t, events, 24);
+  MetalSplash events[kMetalSplashMax];
+  const int n = GatherSplashes(t, events, kMetalSplashMax);
   if (!n) return;
 
   Mat4 vp;
@@ -1265,8 +1258,8 @@ static void DrawSplashRings(double t, const Mat4 &view) {
 // The thrown water itself: a 3D crown that rises out of the surface, opens
 // into a trumpet and falls back, plus the central jet that follows it.
 static void DrawSplashCrown(double t, const Mat4 &view) {
-  MetalSplash events[24];
-  const int n = GatherSplashes(t, events, 24);
+  MetalSplash events[kMetalSplashMax];
+  const int n = GatherSplashes(t, events, kMetalSplashMax);
   if (!n) return;
 
   Mat4 vp;
@@ -1351,8 +1344,8 @@ static void DrawSplashCrown(double t, const Mat4 &view) {
 }
 
 static void DrawSplashParticles(double t, const Mat4 &view) {
-  MetalSplash events[24];
-  const int n = GatherSplashes(t, events, 24);
+  MetalSplash events[kMetalSplashMax];
+  const int n = GatherSplashes(t, events, kMetalSplashMax);
 
   static std::vector<float> verts;
   verts.clear();
@@ -1472,6 +1465,7 @@ static void DrawMetalSpheres(const Mat4 &view, const Vec3 &eye, double t) {
   MetalBody bodies[kMetalCount];
   int origin[kMetalCount];
   float sphereData[kMetalCount * 4];
+  float tintData[kMetalCount * 3];
   int active = 0;
 
   for (int i = 0; i < kMetalCount; i++) {
@@ -1485,6 +1479,9 @@ static void DrawMetalSpheres(const Mat4 &view, const Vec3 &eye, double t) {
     sphereData[active * 4 + 1] = b.center.y;
     sphereData[active * 4 + 2] = b.center.z;
     sphereData[active * 4 + 3] = b.radius;
+    tintData[active * 3 + 0] = kMetalTint[i][0];
+    tintData[active * 3 + 1] = kMetalTint[i][1];
+    tintData[active * 3 + 2] = kMetalTint[i][2];
     active++;
   }
   if (!active) return;
@@ -1499,6 +1496,7 @@ static void DrawMetalSpheres(const Mat4 &view, const Vec3 &eye, double t) {
   glUniform1f(gMetalProg.loc("uHdrOut"), gPost.ready ? 1.0f : 0.0f);
   glUniform1i(gMetalProg.loc("uSphereCount"), active);
   glUniform4fv(gMetalProg.loc("uSpheres[0]"), active, sphereData);
+  glUniform3fv(gMetalProg.loc("uSphereTint[0]"), active, tintData);
   glActiveTexture(GL_TEXTURE1);
   glBindTexture(GL_TEXTURE_CUBE_MAP, gEnvCube);
   glUniform1i(gMetalProg.loc("uSkyEnvTex"), 1);
