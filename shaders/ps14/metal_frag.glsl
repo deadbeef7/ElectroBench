@@ -171,12 +171,9 @@ vec3 traceScene(vec3 ro, vec3 rd, float t, int skip) {
             back = textureLod(uSkyEnvTex, R, 0.5).rgb;
         }
 
-        vec3 col = back * tint * metalFresnel(NoV);
-        // The sun lands on the neighbour as a small hot glint, not a broad sheen.
-        vec3 L = normalize(uSunDir);
-        vec3 H = normalize(L - rd);
-        col += vec3(1.0, 0.58, 0.26) * pow(max(dot(ns, H), 0.0), 900.0) * 26.0;
-        return col;
+        // No painted highlight: the sun is already in the sky cubemap that the
+        // mirror samples, so adding one would put a second sun on the ball.
+        return back * tint * metalFresnel(NoV);
     }
     if (hitSea) return shadeWater(sp, sn, rd);
     return textureLod(uSkyEnvTex, rd, 0.0).rgb;
@@ -194,11 +191,10 @@ void main() {
     vec3 col = refl * uTint * metalFresnel(NoV);
     col += uTint * 0.010; // faint ambient floor so the silhouette never goes black
 
-    // Sharp sun highlight on the polished surface.
-    vec3 H = normalize(L + V);
-    float NoH = max(dot(N, H), 0.0);
-    float sun = pow(NoH, 1400.0) * 42.0 + pow(NoH, 220.0) * 0.9;
-    col += vec3(1.0, 0.58, 0.26) * sun;
+    // No painted sun highlight here either. A mirror shows the sun only where
+    // the reflected ray meets it, which the cubemap lookup above already does.
+    // A separate 42x lobe clipped to white and bloomed into a glowing orb that
+    // read as a sun falling through the sky.
 
     // Wet contact: the sea and the ball's own underside cut the light just
     // above the waterline, so the drop sits in the water instead of on it.
