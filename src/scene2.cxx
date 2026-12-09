@@ -550,44 +550,20 @@ static GLuint gHudVao = 0, gHudVbo = 0;
 static int gHudQuadCount = 0;
 static GLuint gSplashVao = 0, gSplashVbo = 0;
 static GLuint gRingVao = 0, gRingVbo = 0;
-
-static float Smooth01(float x) {
-  if (x < 0.0f) x = 0.0f;
-  if (x > 1.0f) x = 1.0f;
-  return x * x * (3.0f - 2.0f * x);
-}
+static int gRingIndexCount = 0;
 
 static void UpdateAutoCamera(float t) {
-  const float kCycle = 26.0f;                            // lap: forward, turn, restore
-  const float kForward = 72.0f;                          // units pushed towards the sun
-  const float kTurnLeft = 0.38f;                         // ~22 deg of yaw
-  const float kEyeX = 42.0f, kEyeY = 7.5f, kEyeZ = 0.0f; // the reference pose
-
-  float ph = (float)std::fmod((double)t, (double)kCycle);
-  if (ph < 0.0f) ph += kCycle;
-
-  float forward = 0.0f, left = 0.0f;
-  if (ph < 9.0f) {
-    forward = Smooth01(ph / 9.0f);                    // 0-9s: move forward
-  } else if (ph < 16.0f) {
-    forward = 1.0f;
-    left = Smooth01((ph - 9.0f) / 7.0f);              // 9-16s: turn left, in place
-  } else {
-    float back = Smooth01((ph - 16.0f) / (kCycle - 16.0f));
-    forward = 1.0f - back;                            // 16-26s: restore both
-    left = 1.0f - back;
-  }
-
-  float yawSun = std::atan2(gSunDir.x, gSunDir.z);
-  float yaw = yawSun + left * kTurnLeft;
+  // Parked for now: the drop is the subject and the old lap walked the spheres
+  // out of frame. Keep the reference pose at the start of the old path.
+  (void)t;
+  const float kEyeX = 42.0f, kEyeY = 7.5f, kEyeZ = 0.0f;
+  const float yawSun = std::atan2(gSunDir.x, gSunDir.z);
   const float pitch = 0.030f; // horizon high in frame: sky ~25%, sea ~75%
 
-  gCamPos.x = kEyeX + std::sin(yawSun) * kForward * forward;
-  gCamPos.y = kEyeY;
-  gCamPos.z = kEyeZ + std::cos(yawSun) * kForward * forward;
+  gCamPos = {kEyeX, kEyeY, kEyeZ};
 
-  Vec3 fwd = {std::sin(yaw) * std::cos(pitch), std::sin(pitch),
-              std::cos(yaw) * std::cos(pitch)};
+  Vec3 fwd = {std::sin(yawSun) * std::cos(pitch), std::sin(pitch),
+              std::cos(yawSun) * std::cos(pitch)};
   gCamYaw = std::atan2(fwd.x, fwd.z);
   gCamPitch = std::asin(fwd.y);
 }
@@ -624,28 +600,90 @@ struct MetalBody {
 };
 
 struct MetalSpawnInfo {
-  Vec3 anchor;   // point on the water plane the body falls toward
+  Vec3 anchor;   // point on the mean water plane the body falls toward
   Vec3 drift;    // horizontal velocity, m/s
   float startY;  // centre height at release, m
-  float t1;      // first impact, seconds after release
-  float t2;      // second (bounce) impact
+  float t1;      // first contact with the wave surface, seconds after release
+  float t2;      // second (bounce) contact
+  Vec3 hit1;     // contact points on the real wave surface
+  Vec3 hit2;
+  float vImpact; // downward speed at the first contact, m/s
+  double cycleStart;
 };
 
 struct MetalSplash {
-  Vec3 pos;       // impact point on the surface
+  Vec3 pos;       // contact point on the wave surface
   float time;     // absolute scene time
   float strength; // 1.0 for the first impact, smaller for the bounce
+  float speed;    // impact speed, m/s
 };
 
-static float CpuWaveHeight(float x, float z, float t) {
+static float SmoothStepF(float e0, float e1, float x) {
+  float t = (x - e0) / (e1 - e0);
+  if (t < 0.0f) t = 0.0f;
+  if (t > 1.0f) t = 1.0f;
+  return t * t * (3.0f - 2.0f * t);
+}
+
+// The same field the sea vertex shader draws, including its distance band
+// limit, so a contact point sits on the surface you can actually see.
+static float CpuWaveHeight(float x, float z, float t, float eyeX, float eyeZ) {
+  const float dist = std::sqrt((x - eyeX) * (x - eyeX) + (z - eyeZ) * (z - eyeZ));
+  const float cell = kSeaSize / (float)(kSeaResolution - 1);
   float h = 0.0f;
   for (int i = 0; i < kWaveCount; i++) {
+    const float lambda = 6.2831853f / gWaveK[i];
+    const float pixelFade = SmoothStepF(1.5f, 4.0f, lambda / std::fmax(dist * 0.0018f, 1e-3f));
+    const float gridFade = SmoothStepF(2.2f, 4.2f, lambda / std::fmax(cell, 1e-3f));
+    const float fade = pixelFade * gridFade;
+    if (fade <= 0.0f) continue;
     const float phase = (gWaveDir[i * 2] * x + gWaveDir[i * 2 + 1] * z) * gWaveK[i]
                       + t * gWaveOmega[i] + gWavePhase[i];
     const float s = std::sin(phase);
-    h += gWaveAmp[i] * (s + 0.10f * s * std::fabs(s));
+    h += gWaveAmp[i] * fade * (s + 0.10f * s * std::fabs(s));
   }
   return h;
+}
+
+static float MetalSurfaceY(const MetalSpawnInfo &s, float age) {
+  const float x = s.anchor.x + s.drift.x * age;
+  const float z = s.anchor.z + s.drift.z * age;
+  return CpuWaveHeight(x, z, (float)(s.cycleStart + age), gCamPos.x, gCamPos.z);
+}
+
+// Centre height of a body in free flight.
+static float MetalBallisticY(float startY, float vy0, float age) {
+  return startY + vy0 * age - 0.5f * kMetalGravity * age * age;
+}
+
+// First age where the falling body's lowest point reaches the wave surface.
+// The surface moves while the body travels, so step forward and then bisect.
+static bool MetalFindContact(const MetalSpawnInfo &s, float R, float startY, float vy0,
+                             float from, float span, float &tHit, float &surfaceY) {
+  const float step = 0.004f;
+  struct Gap {
+    const MetalSpawnInfo &s;
+    float R, startY, vy0, from;
+    float operator()(float age) const {
+      return MetalBallisticY(startY, vy0, age - from) - R - MetalSurfaceY(s, age);
+    }
+  } gap = {s, R, startY, vy0, from};
+
+  float prev = from;
+  for (float age = from + step; age <= from + span; age += step) {
+    if (gap(age) <= 0.0f) {
+      float lo = prev, hi = age;
+      for (int k = 0; k < 30; k++) {
+        const float mid = 0.5f * (lo + hi);
+        if (gap(mid) > 0.0f) lo = mid; else hi = mid;
+      }
+      tHit = hi;
+      surfaceY = MetalSurfaceY(s, hi);
+      return true;
+    }
+    prev = age;
+  }
+  return false;
 }
 
 // Camera pose at a past instant, without disturbing the live camera globals.
@@ -660,9 +698,28 @@ static void CameraPoseAt(double t, Vec3 &eye, float &yaw) {
   gCamPitch = savePitch;
 }
 
+// A drop is fully determined by its sphere index and cycle, and both the body
+// and the splash passes ask for the same two cycles every frame. Two slots per
+// sphere keep the contact solve off the per-frame path.
+struct MetalSpawnCache {
+  bool valid = false;
+  long long cycle = 0;
+  MetalSpawnInfo info;
+};
+static MetalSpawnCache gSpawnCache[kMetalCount][2];
+
 static void MetalSpawn(int i, long long cycle, MetalSpawnInfo &s) {
+  for (int slot = 0; slot < 2; slot++) {
+    const MetalSpawnCache &c = gSpawnCache[i][slot];
+    if (c.valid && c.cycle == cycle) {
+      s = c.info;
+      return;
+    }
+  }
+
   const double phase = (double)i * ((double)kMetalCycle / kMetalCount);
   const double cycleStart = phase + (double)cycle * (double)kMetalCycle;
+  s.cycleStart = cycleStart;
   Vec3 eye;
   float yaw = 0.0f;
   CameraPoseAt(cycleStart, eye, yaw);
@@ -680,9 +737,29 @@ static void MetalSpawn(int i, long long cycle, MetalSpawnInfo &s) {
   s.startY = 23.0f + 8.0f * Hash01(i, 3, (int)(cycle & 0xffff));
 
   const float R = kMetalRadius[i];
-  s.t1 = std::sqrt(2.0f * (s.startY - R) / kMetalGravity);
-  const float u = kMetalRestitution * kMetalGravity * s.t1;
-  s.t2 = s.t1 + 2.0f * u / kMetalGravity;
+
+  // First contact: solve against the moving wave surface, not the flat plane.
+  float wy1 = 0.0f;
+  if (!MetalFindContact(s, R, s.startY, 0.0f, 0.0f, 8.0f, s.t1, wy1)) {
+    s.t1 = std::sqrt(2.0f * (s.startY - R) / kMetalGravity);
+    wy1 = MetalSurfaceY(s, s.t1);
+  }
+  s.hit1 = {s.anchor.x + s.drift.x * s.t1, wy1, s.anchor.z + s.drift.z * s.t1};
+  s.vImpact = kMetalGravity * s.t1;
+
+  // Bounce: leaves from the actual contact point with the real impact speed.
+  const float vy0 = kMetalRestitution * s.vImpact;
+  float wy2 = 0.0f;
+  if (!MetalFindContact(s, R, wy1 + R, vy0, s.t1, 6.0f, s.t2, wy2)) {
+    s.t2 = s.t1 + 2.0f * vy0 / kMetalGravity;
+    wy2 = MetalSurfaceY(s, s.t2);
+  }
+  s.hit2 = {s.anchor.x + s.drift.x * s.t2, wy2, s.anchor.z + s.drift.z * s.t2};
+
+  MetalSpawnCache &slot = gSpawnCache[i][(int)(cycle & 1)];
+  slot.valid = true;
+  slot.cycle = cycle;
+  slot.info = s;
 }
 
 static MetalBody EvalMetalBody(int i, double t) {
@@ -699,14 +776,13 @@ static MetalBody EvalMetalBody(int i, double t) {
   body.radius = R;
   body.center = Vec3Add(s.anchor, Vec3Scale(s.drift, age));
   if (age < s.t1) {
-    body.center.y = s.startY - 0.5f * kMetalGravity * age * age;
+    body.center.y = MetalBallisticY(s.startY, 0.0f, age);
   } else if (age < s.t2) {
-    const float b = age - s.t1;
-    const float u = kMetalRestitution * kMetalGravity * s.t1;
-    body.center.y = R + u * b - 0.5f * kMetalGravity * b * b;
+    body.center.y = MetalBallisticY(s.hit1.y + R, kMetalRestitution * s.vImpact, age - s.t1);
   } else {
+    // Below the surface it keeps its sink speed from the second contact.
     const float b = age - s.t2;
-    body.center.y = R - 4.5f * b - 0.5f * kMetalGravity * b * b;
+    body.center.y = s.hit2.y + R - 4.5f * b - 0.5f * kMetalGravity * b * b;
   }
   body.visible = age < s.t2 + 1.9f;
   return body;
@@ -733,18 +809,18 @@ static int GatherSplashes(double t, MetalSplash *out, int maxOut) {
       MetalSpawnInfo s;
       MetalSpawn(i, c, s);
       const double cycleStart = phase + (double)c * (double)kMetalCycle;
-      const Vec3 hit1 = Vec3Add(s.anchor, Vec3Scale(s.drift, s.t1));
-      const Vec3 hit2 = Vec3Add(s.anchor, Vec3Scale(s.drift, s.t2));
       if (n < maxOut) {
-        out[n].pos = {hit1.x, CpuWaveHeight(hit1.x, hit1.z, (float)(cycleStart + s.t1)), hit1.z};
+        out[n].pos = s.hit1;
         out[n].time = (float)(cycleStart + s.t1);
         out[n].strength = 1.0f;
+        out[n].speed = s.vImpact;
         n++;
       }
       if (n < maxOut) {
-        out[n].pos = {hit2.x, CpuWaveHeight(hit2.x, hit2.z, (float)(cycleStart + s.t2)), hit2.z};
+        out[n].pos = s.hit2;
         out[n].time = (float)(cycleStart + s.t2);
         out[n].strength = 0.42f;
+        out[n].speed = kMetalRestitution * s.vImpact;
         n++;
       }
     }
@@ -948,22 +1024,46 @@ static void Setup() {
   glBindVertexArray(gSplashVao);
   glBindBuffer(GL_ARRAY_BUFFER, gSplashVbo);
   glEnableVertexAttribArray(0);
-  glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 5 * sizeof(float), (void *)0);
+  glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (void *)0);
   glEnableVertexAttribArray(1);
-  glVertexAttribPointer(1, 1, GL_FLOAT, GL_FALSE, 5 * sizeof(float), (void *)(3 * sizeof(float)));
+  glVertexAttribPointer(1, 1, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (void *)(3 * sizeof(float)));
   glEnableVertexAttribArray(2);
-  glVertexAttribPointer(2, 1, GL_FLOAT, GL_FALSE, 5 * sizeof(float), (void *)(4 * sizeof(float)));
+  glVertexAttribPointer(2, 1, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (void *)(4 * sizeof(float)));
+  glEnableVertexAttribArray(3);
+  glVertexAttribPointer(3, 1, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (void *)(5 * sizeof(float)));
   glBindVertexArray(0);
 
-  const float ringQuad[8] = {-1.0f, -1.0f, 1.0f, -1.0f, -1.0f, 1.0f, 1.0f, 1.0f};
-  glGenVertexArrays(1, &gRingVao);
-  glGenBuffers(1, &gRingVbo);
-  glBindVertexArray(gRingVao);
-  glBindBuffer(GL_ARRAY_BUFFER, gRingVbo);
-  glBufferData(GL_ARRAY_BUFFER, sizeof(ringQuad), ringQuad, GL_STATIC_DRAW);
-  glEnableVertexAttribArray(0);
-  glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 2 * sizeof(float), (void *)0);
-  glBindVertexArray(0);
+  // Ring mesh: a UV grid, so the foam ribbon can follow the wave surface.
+  {
+    const int kRingSeg = 40;
+    std::vector<float> uv;
+    std::vector<unsigned int> idx;
+    for (int r = 0; r <= kRingSeg; r++)
+      for (int c = 0; c <= kRingSeg; c++) {
+        uv.push_back((float)c / (float)kRingSeg * 2.0f - 1.0f);
+        uv.push_back((float)r / (float)kRingSeg * 2.0f - 1.0f);
+      }
+    for (int r = 0; r < kRingSeg; r++)
+      for (int c = 0; c < kRingSeg; c++) {
+        unsigned int i0 = (unsigned int)(r * (kRingSeg + 1) + c);
+        idx.push_back(i0); idx.push_back(i0 + kRingSeg + 1); idx.push_back(i0 + 1);
+        idx.push_back(i0 + 1); idx.push_back(i0 + kRingSeg + 1); idx.push_back(i0 + kRingSeg + 2);
+      }
+    gRingIndexCount = (int)idx.size();
+    glGenVertexArrays(1, &gRingVao);
+    glGenBuffers(1, &gRingVbo);
+    glBindVertexArray(gRingVao);
+    glBindBuffer(GL_ARRAY_BUFFER, gRingVbo);
+    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(uv.size() * sizeof(float)), uv.data(), GL_STATIC_DRAW);
+    GLuint ebo;
+    glGenBuffers(1, &ebo);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ebo);
+    glBufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)(idx.size() * sizeof(unsigned int)), idx.data(), GL_STATIC_DRAW);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 2 * sizeof(float), (void *)0);
+    glBindVertexArray(0);
+    (void)ebo; // owned by the VAO
+  }
 
   glEnable(GL_DEPTH_TEST);
   glDepthFunc(GL_LEQUAL);
@@ -1056,6 +1156,10 @@ static void DrawSplashRings(double t, const Mat4 &view) {
   Mat4Multiply(vp, gProj, view);
   glUseProgram(gRingProg.handle);
   glUniformMatrix4fv(gRingProg.loc("uViewProj"), 1, GL_FALSE, vp.data());
+  glUniform3f(gRingProg.loc("uEyePos"), gCamPos.x, gCamPos.y, gCamPos.z);
+  glUniform1f(gRingProg.loc("uGridCell"), kSeaSize / (float)(kSeaResolution - 1));
+  glUniform1f(gRingProg.loc("uTime"), (float)t);
+  UploadWaveSpectrum(gRingProg.handle);
 
   glDisable(GL_CULL_FACE);
   glDepthMask(GL_FALSE);
@@ -1063,18 +1167,26 @@ static void DrawSplashRings(double t, const Mat4 &view) {
   glBlendFunc(GL_SRC_ALPHA, GL_ONE);
   glBindVertexArray(gRingVao);
 
-  const float life = 1.7f;
+  const float life = 2.3f;
   for (int i = 0; i < n; i++) {
     const float age = (float)(t - events[i].time);
     if (age < 0.0f || age > life) continue;
     const float k = age / life;
-    const float radius = 0.7f + 9.5f * std::sqrt(k);
-    const float alpha = events[i].strength * std::pow(1.0f - k, 1.4f) * 0.55f;
-    const float y = CpuWaveHeight(events[i].pos.x, events[i].pos.z, (float)t) + 0.55f;
-    glUniform3f(gRingProg.loc("uCenter"), events[i].pos.x, y, events[i].pos.z);
-    glUniform1f(gRingProg.loc("uRadius"), radius);
-    glUniform1f(gRingProg.loc("uAlpha"), alpha);
-    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    glUniform3f(gRingProg.loc("uCenter"), events[i].pos.x, events[i].pos.y, events[i].pos.z);
+
+    // Crown: the thin fast crest thrown out by the impact.
+    const float crownR = (0.6f + 4.6f * std::sqrt(k)) * (0.85f + 0.10f * events[i].speed);
+    glUniform1f(gRingProg.loc("uRadius"), crownR);
+    glUniform1f(gRingProg.loc("uAlpha"), events[i].strength * std::pow(1.0f - k, 1.7f) * 0.95f);
+    glUniform1i(gRingProg.loc("uStyle"), 0);
+    glDrawElements(GL_TRIANGLES, gRingIndexCount, GL_UNSIGNED_INT, nullptr);
+
+    // Wash: the patchy foam field that spreads behind the crest.
+    const float washR = 1.4f + 9.0f * std::sqrt(k);
+    glUniform1f(gRingProg.loc("uRadius"), washR);
+    glUniform1f(gRingProg.loc("uAlpha"), events[i].strength * std::pow(1.0f - k, 2.2f) * 0.50f);
+    glUniform1i(gRingProg.loc("uStyle"), 1);
+    glDrawElements(GL_TRIANGLES, gRingIndexCount, GL_UNSIGNED_INT, nullptr);
   }
 
   glBindVertexArray(0);
@@ -1089,39 +1201,69 @@ static void DrawSplashParticles(double t, const Mat4 &view) {
 
   static std::vector<float> verts;
   verts.clear();
-  const float life = 1.7f;
-  const int kDrops = 110;
+  const float life = 2.1f;
+  const int kDrops = 150;
   for (int i = 0; i < n; i++) {
     const float age = (float)(t - events[i].time);
     if (age <= 0.0f || age > life) continue;
     const int seed = (int)(events[i].time * 977.0f) + i * 131;
     const float strength = events[i].strength;
+    const float impactSpeed = events[i].speed;
+
+    // Droplets: a crown thrown outward plus a slower central jet. Each one
+    // flies a ballistic arc with air drag, so it rises, hangs and falls back.
     for (int j = 0; j < kDrops; j++) {
       const float a1 = Hash01(j, 1, seed);
       const float a2 = Hash01(j, 2, seed);
       const float a3 = Hash01(j, 3, seed);
       const float a4 = Hash01(j, 4, seed);
-      const float dropLife = 0.55f + 0.85f * a4;
+      const float dropLife = 0.55f + 1.05f * a4;
       if (age > dropLife) continue;
 
       const float ang = a1 * 6.2831853f;
-      // A dense central column inside an outward crown.
-      const float radial = (a2 < 0.35f ? 0.25f : (0.60f + 0.90f * a2))
-                         * (1.6f + 3.6f * strength);
-      const float up = (2.6f + 8.0f * a3) * (0.70f + 0.30f * strength);
-      const float dist = radial * age;
-      Vec3 p = {events[i].pos.x + std::cos(ang) * dist, events[i].pos.y,
-                events[i].pos.z + std::sin(ang) * dist};
-      p.y += up * age - 0.5f * kMetalGravity * age * age;
-      if (p.y < events[i].pos.y - 0.25f) continue;
+      const float rim = (a2 < 0.22f) ? 0.10f : (0.45f + 0.75f * a2);
+      const float speed = impactSpeed * (0.15f + 0.32f * a3) * (0.55f + 0.45f * strength);
+      const float tilt = 0.26f + 0.80f * a3; // radians away from vertical
+      const float vy = speed * std::cos(tilt);
+      const float vr = speed * std::sin(tilt) * (0.35f + rim);
+      // Time-integral of a decaying velocity: fast at first, then slowing.
+      const float travel = (1.0f - std::exp(-1.25f * age)) / 1.25f;
 
-      const float fade = std::pow(std::fmax(0.0f, 1.0f - age / dropLife), 1.4f);
-      const float size = 0.035f + 0.055f * a1;
+      Vec3 p = {events[i].pos.x + std::cos(ang) * vr * travel,
+                events[i].pos.y + vy * travel - 0.5f * kMetalGravity * age * age,
+                events[i].pos.z + std::sin(ang) * vr * travel};
+      if (p.y < events[i].pos.y - 0.15f) continue; // already back in the sea
+
+      const float fade = std::pow(std::fmax(0.0f, 1.0f - age / dropLife), 1.5f);
+      // A few fat blobs among a lot of fine spray.
+      const float size = (a3 > 0.86f ? 0.075f + 0.055f * a1 : 0.016f + 0.040f * a1 * a1);
       verts.push_back(p.x);
       verts.push_back(p.y);
       verts.push_back(p.z);
-      verts.push_back(fade * strength * 0.85f);
+      verts.push_back(fade * strength * 0.90f);
       verts.push_back(size);
+      verts.push_back(0.0f); // hard droplet
+    }
+
+    // Mist: fine atomised water that swells and drifts off the impact point.
+    for (int j = 0; j < 26; j++) {
+      const float b1 = Hash01(j, 11, seed);
+      const float b2 = Hash01(j, 12, seed);
+      const float b3 = Hash01(j, 13, seed);
+      const float mistLife = 1.1f + 0.9f * b3;
+      if (age > mistLife) continue;
+      const float ang = b1 * 6.2831853f;
+      const float r = (0.5f + 1.9f * b2) * (0.8f + 0.9f * std::sqrt(age));
+      Vec3 p = {events[i].pos.x + std::cos(ang) * r,
+                events[i].pos.y + (0.35f + 1.1f * b3) * age,
+                events[i].pos.z + std::sin(ang) * r};
+      const float fade = (1.0f - age / mistLife) * (1.0f - age / mistLife);
+      verts.push_back(p.x);
+      verts.push_back(p.y);
+      verts.push_back(p.z);
+      verts.push_back(fade * strength * 0.20f);
+      verts.push_back(0.30f + 0.55f * (0.6f + age));
+      verts.push_back(1.0f); // soft mist
     }
   }
   if (verts.empty()) return;
@@ -1140,7 +1282,7 @@ static void DrawSplashParticles(double t, const Mat4 &view) {
   glEnable(GL_BLEND);
   glBlendFunc(GL_SRC_ALPHA, GL_ONE);
   glBindVertexArray(gSplashVao);
-  glDrawArrays(GL_POINTS, 0, (GLsizei)(verts.size() / 5));
+  glDrawArrays(GL_POINTS, 0, (GLsizei)(verts.size() / 6));
   glBindVertexArray(0);
   glDisable(GL_BLEND);
   glDisable(GL_PROGRAM_POINT_SIZE);
