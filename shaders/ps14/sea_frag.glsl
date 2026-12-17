@@ -238,13 +238,13 @@ void main() {
     float NoV = clamp(dot(N, V), 1e-3, 1.0);
 
     // ---- water body: absorption + crest transmission -----------------------
-    vec3 body = uWaterColor * 1.20 * (0.22 + 0.78 * NoL)
-              + vec3(0.005, 0.010, 0.024);
+    vec3 body = uWaterColor * 1.25 * (0.22 + 0.78 * NoL)
+              + vec3(0.004, 0.012, 0.032);
     float crestTop = smoothstep(1.10, 3.60, hC);
     // Sunlight scattered through a thin crest toward the eye; strongest when
     // the sun is behind the wave, which is exactly when real water glows green.
     float through = pow(clamp(dot(-V, L), 0.0, 1.0), 3.0);
-    body += vec3(0.035, 0.070, 0.050) * crestTop * (0.20 + 0.80 * through)
+    body += vec3(0.020, 0.055, 0.070) * crestTop * (0.20 + 0.80 * through)
           * (0.35 + 0.65 * shadow) * 0.60;
 
     // ---- sky reflection: the cubemap, through the water's roughness --------
@@ -261,9 +261,10 @@ void main() {
     vec3 reflColor = mix(skySharp, skyWide, 0.55);
     // Facets tilted away from the eye are shadowed by the waves in front of
     // them, so the reflected sky loses a good part of its energy on open water.
-    float reflVis = 0.85 / (1.0 + 1.35 * dot(N.xz, N.xz));
-    reflColor *= reflVis;
-    reflColor = min(reflColor, vec3(2.4));
+    // Blue reflection tone keeps the mauve sky from painting the sea purple.
+    float reflVis = 0.82 / (1.0 + 1.35 * dot(N.xz, N.xz));
+    reflColor *= vec3(0.46, 0.76, 1.10) * reflVis;
+    reflColor = min(reflColor, vec3(1.8));
 
     // ---- screen-space reflection of the sea itself -----------------------
     vec3 hitNormal;
@@ -271,8 +272,8 @@ void main() {
     if (hit > 0.0) {
         vec3 R2 = reflect(-V, hitNormal);
         R2.y = max(R2.y, 0.002);
-        vec3 hitCol = textureLod(uSkyEnvTex, R2, lod + 1.0).rgb * 0.62;
-        reflColor = mix(reflColor, min(hitCol, vec3(1.20)), hit * 0.42);
+        vec3 hitCol = textureLod(uSkyEnvTex, R2, lod + 1.0).rgb * vec3(0.32, 0.55, 0.80);
+        reflColor = mix(reflColor, min(hitCol, vec3(0.80)), hit * 0.42);
     }
 
     float fresnel = kWaterF0 + (1.0 - kWaterF0) * pow(1.0 - NoV, 5.0);
@@ -324,7 +325,8 @@ void main() {
     // patches. The third sample is advected with the dominant swell, so a
     // breaking crest drags a pale streak behind it instead of stamping a
     // stationary patch of white onto the water.
-    float crest = smoothstep(3.70, 5.30, hC);
+    // Only the highest crests break; the old low threshold left foam everywhere.
+    float crest = smoothstep(4.90, 6.30, hC);
     float steep = smoothstep(0.95, 1.60, length(grad));
     float chaos = texture(uRippleTex, vUV * 640.0 + vec2(uTime * 0.011, -uTime * 0.007)).g;
     vec2 adv = vec2(0.52, 0.30) * (uTime * 0.055);
@@ -335,9 +337,9 @@ void main() {
     float foam = crest * steep * smoothstep(0.20, 0.85, NoL)
                * (0.15 + 0.85 * chaos) * foamTex;
     foam *= mix(0.45, 1.0, shadow) * exp(-dist * 0.0013);
-    vec3 foamColor = vec3(0.62, 0.60, 0.60) * (0.20 + 0.80 * NoL)
-                   + sunTint * 0.08 * NoL;
-    body = mix(body, foamColor, clamp(foam * 0.55, 0.0, 0.38));
+    vec3 foamColor = vec3(0.44, 0.58, 0.72) * (0.20 + 0.80 * NoL)
+                   + sunTint * 0.04 * NoL;
+    body = mix(body, foamColor, clamp(foam * 0.22, 0.0, 0.12));
 
     // ---- combine -----------------------------------------------------------
     vec3 color = mix(body, reflColor, fresnel) + glintCol;
@@ -345,7 +347,8 @@ void main() {
     // ---- aerial perspective: melt into the sky's own horizon radiance ------
     vec3 horizonDir = normalize(vec3(vWorld.x - uEyePos.x, 0.020,
                                      vWorld.z - uEyePos.z));
-    vec3 skyAtHorizon = textureLod(uSkyEnvTex, horizonDir, 3.0).rgb;
+    vec3 skyAtHorizon = textureLod(uSkyEnvTex, horizonDir, 3.0).rgb * vec3(0.34, 0.62, 0.95);
+    skyAtHorizon = mix(skyAtHorizon, vec3(0.035, 0.095, 0.180), 0.30);
     float haze = 1.0 - exp(-dist * 0.00115);
     color = mix(color, skyAtHorizon, haze * (0.22 + 0.78 * haze));
 

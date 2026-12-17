@@ -1207,6 +1207,13 @@ static bool HouseSiteClear(float x, float z, float w, float d) {
   return true;
 }
 
+// Corridor houses go down before the side street exists; keep their footprints
+// out of the side-street carriageway.
+static bool ClearOfCrossRoad(float z, float d) {
+  const float z0 = z - d * 0.5f - 0.08f, z1 = z + d * 0.5f + 0.08f;
+  return z1 < kCrossZ - kRoadHalf - 0.02f || z0 > kCrossZ + kRoadHalf + 0.02f;
+}
+
 static void AddHouse(float x, float z, float w, float d, float h, float face) {
   const Vec3 site = XformPoint({x, 0.0f, z});
   gHouseSites.push_back({site.x, site.z, w * 0.5f + 0.52f, d * 0.5f + 0.52f});
@@ -1411,12 +1418,10 @@ static void AddTreeline() {
 static void BuildCrossStreet(const std::vector<PoleSpec> &lineA,
                              const std::vector<PoleSpec> &lineB) {
   const float z0 = -62.0f, z1 = 62.0f;
-  // Local Z runs along the side street (world X). The corridor's carriageway
-  // and verge occupy local z in [-kCrossVergeCut, kCrossVergeCut]. The side
-  // street's deck, paint and lines stop at that footprint so nothing at the
-  // junction is drawn twice on the same plane.
+  // Local Z runs along the side street (world X). The side street stops at
+  // the corridor deck edge so the two carriageways meet without overlapping.
   const float kCrossDeckCut = kRoadHalf + 0.05f;
-  const float kCrossVergeCut = kRoadHalf + 1.05f;
+  const float kCrossPaintCut = kRoadHalf + 0.10f;
   std::vector<PoleSpec> nearLine, farLine;
   BeginCrossFrame(kRoadX, kCrossZ);
 
@@ -1453,8 +1458,8 @@ static void BuildCrossStreet(const std::vector<PoleSpec> &lineA,
     }
     const Vec3 paint{0.880f, 0.884f, 0.860f};
     for (float z = z0; z < z1; z += 7.0f) {
-      // Keep the 3 m dash out of the corridor carriageway and its verge.
-      if (z + 3.0f > -kCrossVergeCut && z < kCrossVergeCut) continue;
+      // Keep the 3 m dash out of the corridor carriageway.
+      if (z + 3.0f > -kCrossDeckCut && z < kCrossDeckCut) continue;
       unsigned int ds = (unsigned int)gVerts.size();
       PushVert({-0.09f, kPaintY, z}, n, paint, kMatLine);
       PushVert({0.09f, kPaintY, z}, n, paint, kMatLine);
@@ -1468,8 +1473,8 @@ static void BuildCrossStreet(const std::vector<PoleSpec> &lineA,
     for (int e = 0; e < 2; e++) {
       float xl = e ? kRoadHalf - 0.40f : -kRoadHalf + 0.26f;
       for (int seg = 0; seg < 2; seg++) {
-        float a = seg ? kCrossVergeCut : z0;
-        float b = seg ? z1 : -kCrossVergeCut;
+        float a = seg ? kCrossPaintCut : z0;
+        float b = seg ? z1 : -kCrossPaintCut;
         unsigned int es = (unsigned int)gVerts.size();
         PushVert({xl, kPaintY, a}, n, paint, kMatLine);
         PushVert({xl + 0.14f, kPaintY, a}, n, paint, kMatLine);
@@ -1784,13 +1789,17 @@ static void BuildSceneGeometry() {
 
   for (int i = 0; i < 8; i++) {
     float z = -4.0f + 19.0f * i + 3.0f * ((i * 7) % 3);
-    AddHouse(-11.5f - 2.0f * (i % 3), z, 4.6f + 1.4f * ((i * 3) % 3),
-             5.2f + 1.2f * ((i * 5) % 3), 3.2f + 0.9f * ((i * 7) % 3), 1.0f);
+    float d = 5.2f + 1.2f * ((i * 5) % 3);
+    if (ClearOfCrossRoad(z, d))
+      AddHouse(-11.5f - 2.0f * (i % 3), z, 4.6f + 1.4f * ((i * 3) % 3),
+               d, 3.2f + 0.9f * ((i * 7) % 3), 1.0f);
   }
   for (int i = 0; i < 6; i++) {
     float z = 8.0f + 21.0f * i + 2.5f * ((i * 5) % 3);
-    AddHouse(15.0f + 2.5f * (i % 3), z, 4.8f + 1.5f * ((i * 3) % 3),
-             5.4f + 1.1f * ((i * 7) % 3), 3.1f + 1.0f * ((i * 5) % 3), -1.0f);
+    float d = 5.4f + 1.1f * ((i * 7) % 3);
+    if (ClearOfCrossRoad(z, d))
+      AddHouse(15.0f + 2.5f * (i % 3), z, 4.8f + 1.5f * ((i * 3) % 3),
+               d, 3.1f + 1.0f * ((i * 5) % 3), -1.0f);
   }
   // After the corridor's houses, so the crossing street knows which lots are
   // already taken.
@@ -1913,16 +1922,20 @@ static void BuildSceneGeometry() {
     gIdx.push_back(s); gIdx.push_back(s + 2); gIdx.push_back(s + 3);
     for (int e = 0; e < 2; e++) {
       // The road deck reaches 0.05 m into the verge; the footway strip starts
-      // at that edge instead of underneath it, so they share no surface.
+      // at that edge and breaks at the side street so the junction is all road.
       float xs = e ? kRoadX + kRoadHalf + 0.05f : kRoadX - kRoadHalf - 0.05f;
       float xe = e ? xs + 0.95f : xs - 0.95f;
-      unsigned int es = (unsigned int)gVerts.size();
-      PushVert({xs, kRoadY, z0}, n, edge, kMatGround);
-      PushVert({xe, kRoadY, z0}, n, edge, kMatGround);
-      PushVert({xe, kRoadY, z1}, n, edge, kMatGround);
-      PushVert({xs, kRoadY, z1}, n, edge, kMatGround);
-      gIdx.push_back(es); gIdx.push_back(es + 1); gIdx.push_back(es + 2);
-      gIdx.push_back(es); gIdx.push_back(es + 2); gIdx.push_back(es + 3);
+      for (int seg = 0; seg < 2; seg++) {
+        float a = seg ? kCrossZ + kRoadHalf : z0;
+        float b = seg ? z1 : kCrossZ - kRoadHalf;
+        unsigned int es = (unsigned int)gVerts.size();
+        PushVert({xs, kRoadY, a}, n, edge, kMatGround);
+        PushVert({xe, kRoadY, a}, n, edge, kMatGround);
+        PushVert({xe, kRoadY, b}, n, edge, kMatGround);
+        PushVert({xs, kRoadY, b}, n, edge, kMatGround);
+        gIdx.push_back(es); gIdx.push_back(es + 1); gIdx.push_back(es + 2);
+        gIdx.push_back(es); gIdx.push_back(es + 2); gIdx.push_back(es + 3);
+      }
     }
     // Kerbs stop at the cross street and pick up again on its far side, so
     // the junction has an open mouth instead of a kerb running through it.
@@ -1957,6 +1970,7 @@ static void BuildSceneGeometry() {
     // Storm drains at the gutter, with a couple of bars proud of the frame.
     for (int i = 0; i < 14; i++) {
       float dz = 3.0f + 27.0f * (float)i + 1.7f * (float)((i * 5) % 3);
+      if (std::fabs(dz - kCrossZ) < kGate) continue;
       for (int e = 0; e < 2; e++) {
         float dx = e ? kRoadX + kRoadHalf - 0.34f : kRoadX - kRoadHalf + 0.34f;
         AddBox({dx, kRoadY + 0.012f, dz}, {0.22f, 0.014f, 0.40f},
@@ -1977,11 +1991,14 @@ static void BuildSceneGeometry() {
           float wx = (e ? kRoadX + kRoadHalf : kRoadX - kRoadHalf)
                      + (e ? 1.0f : -1.0f) * (0.50f + 0.55f * r1);
           if (r1 < 0.30f) continue;
+          if (std::fabs(wz - kCrossZ) < 6.2f) continue;
           AddWeedTuft(wx, wz + 0.6f * (r1 - 0.5f), seed);
         }
       }
     }
     for (float z = -60.0f; z < 400.0f; z += 8.0f) {
+      if (z + 3.0f > kCrossZ - kRoadHalf - 0.2f && z < kCrossZ + kRoadHalf + 0.2f)
+        continue;
       unsigned int ds = (unsigned int)gVerts.size();
       PushVert({kRoadX - 0.09f, kPaintY, z}, n, paint, kMatLine);
       PushVert({kRoadX + 0.09f, kPaintY, z}, n, paint, kMatLine);
