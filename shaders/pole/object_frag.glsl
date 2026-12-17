@@ -91,9 +91,10 @@ float octaveRes(float foot, float freq) {
 // position (Mikkelsen's unparameterised bump mapping), so it works on geometry
 // with no tangents and no UVs, and it stays correct at the grazing angles
 // where a hand-rolled tangent basis falls apart. h is a height in metres.
-vec3 bumpNormal(vec3 N, vec3 P, float h) {
-    vec3 dpdx = dFdx(P);
-    vec3 dpdy = dFdy(P);
+// All derivatives are taken by the caller before any branch: a derivative
+// evaluated inside a non-uniform branch returns undefined values on AMD GPUs
+// and shows up as flickering patches along every material boundary.
+vec3 bumpNormal(vec3 N, vec3 dpdx, vec3 dpdy, float hdx, float hdy) {
     vec3 r1 = cross(dpdy, N);
     vec3 r2 = cross(N, dpdx);
     float det = dot(dpdx, r1);
@@ -109,7 +110,7 @@ vec3 bumpNormal(vec3 N, vec3 P, float h) {
     // can be trusted and leaves the silhouette clean.
     float conf = smoothstep(0.06, 0.35, adet / (length(dpdx) * length(dpdy) + 1e-9));
     if (conf <= 0.0) return N;
-    vec3 grad = sign(det == 0.0 ? 1.0 : det) * (dFdx(h) * r1 + dFdy(h) * r2);
+    vec3 grad = sign(det == 0.0 ? 1.0 : det) * (hdx * r1 + hdy * r2);
     // Slope in world units. The unparameterised reconstruction is singular at
     // grazing angles, where a one-pixel step covers metres of surface; cap the
     // slope so a noisy gradient cannot tip a ground plane into the sky.
@@ -150,7 +151,7 @@ float shadowFactor(vec3 P, vec3 N, float NoL) {
         float radius = sqrt(fi / float(kTaps)) * 3.0;
         float theta = fi * 2.39996323; // golden angle, evenly spread
         vec2 o = rot * vec2(cos(theta), sin(theta)) * radius;
-        sum += step(sc.z - bias, texture(uShadowMap, sc.xy + o * uShadowTexel).r);
+        sum += step(sc.z - bias, textureLod(uShadowMap, sc.xy + o * uShadowTexel, 0.0).r);
     }
     return sum / float(kTaps);
 }
@@ -376,14 +377,21 @@ void main() {
 
     vec3 L = normalize(uSunDir);
     vec3 P = vWorld;
+    // Screen-space derivatives are taken here, in uniform control flow, before
+    // any material branch or early return below.
+    vec3 dPosX = dFdx(P);
+    vec3 dPosY = dFdy(P);
     float foot = fwidth(P.x) + fwidth(P.z) + 0.0015;
 
     Surface s = makeSurface(m, P, foot);
     // Relief fades out once a pixel covers more than a few centimetres, so
     // distant surfaces stay smooth instead of boiling with shimmer.
     float reliefLod = 1.0 - smoothstep(0.008, 0.10, foot);
-    if (s.height != 0.0 && reliefLod > 0.0)
-        N = bumpNormal(N, P, s.height * reliefLod);
+    float reliefH = s.height * reliefLod;
+    float reliefDx = dFdx(reliefH);
+    float reliefDy = dFdy(reliefH);
+    if (reliefH != 0.0 && reliefLod > 0.0)
+        N = bumpNormal(N, dPosX, dPosY, reliefDx, reliefDy);
     vec3 albedo = s.albedo;
     float rough = clamp(s.rough, 0.03, 1.0);
     float metal = clamp(s.metal, 0.0, 1.0);
@@ -423,9 +431,12 @@ void main() {
     vec3 groundAmb = textureLod(uSkyEnvTex,
                                 normalize(vec3(N.x, -0.35, N.z)),
                                 max(uEnvMaxLod - 2.0, 0.0)).rgb * vec3(0.20, 0.22, 0.24);
-    vec3 ambient = mix(groundAmb, skyAmb, 0.5 + 0.5 * N.y) * 0.95;
+    // A low dusk sun leaves a lot of sky light; without a stronger ambient
+    // fill every wall that faces away from the sun collapsed to black as soon
+    // as the camera turned down the side street.
+    vec3 ambient = mix(groundAmb, skyAmb, 0.5 + 0.5 * N.y) * 1.75;
     ambient = mix(ambient, ambient * vec3(0.88, 1.00, 1.20), 0.45);
-    ambient *= mix(1.0, 0.55 + 0.45 * shadow, 0.55); // shadowed areas see less sky
+    ambient *= mix(1.0, 0.62 + 0.38 * shadow, 0.35); // shadowed areas see less sky
 
     // ---- sky reflection (roughness-matched) ----
     vec3 Nr = N;

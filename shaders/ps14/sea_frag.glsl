@@ -238,8 +238,8 @@ void main() {
     float NoV = clamp(dot(N, V), 1e-3, 1.0);
 
     // ---- water body: absorption + crest transmission -----------------------
-    vec3 body = uWaterColor * 1.35 * (0.24 + 0.76 * NoL)
-              + vec3(0.006, 0.013, 0.026);
+    vec3 body = uWaterColor * 1.20 * (0.22 + 0.78 * NoL)
+              + vec3(0.005, 0.010, 0.024);
     float crestTop = smoothstep(1.10, 3.60, hC);
     // Sunlight scattered through a thin crest toward the eye; strongest when
     // the sun is behind the wave, which is exactly when real water glows green.
@@ -254,16 +254,16 @@ void main() {
     // which no mesh resolves, smear the reflection over several degrees. That
     // is a roughness, so it is applied as a cubemap mip level here. Without it
     // the sea reads as polished chrome, not water.
-    float rough = clamp(0.22 + dist * 0.00055, 0.22, 0.90);
-    float lod = 2.0 + rough * 8.0;
+    float rough = clamp(0.20 + dist * 0.00050, 0.20, 0.84);
+    float lod = 1.6 + rough * 7.0;
     vec3 skySharp = textureLod(uSkyEnvTex, R, lod).rgb;
     vec3 skyWide  = textureLod(uSkyEnvTex, R, lod + 2.0).rgb;
     vec3 reflColor = mix(skySharp, skyWide, 0.55);
     // Facets tilted away from the eye are shadowed by the waves in front of
     // them, so the reflected sky loses a good part of its energy on open water.
-    float reflVis = 0.55 / (1.0 + 2.6 * dot(N.xz, N.xz));
+    float reflVis = 0.85 / (1.0 + 1.35 * dot(N.xz, N.xz));
     reflColor *= reflVis;
-    reflColor = min(reflColor, vec3(0.22));
+    reflColor = min(reflColor, vec3(2.4));
 
     // ---- screen-space reflection of the sea itself -----------------------
     vec3 hitNormal;
@@ -271,17 +271,17 @@ void main() {
     if (hit > 0.0) {
         vec3 R2 = reflect(-V, hitNormal);
         R2.y = max(R2.y, 0.002);
-        vec3 hitCol = textureLod(uSkyEnvTex, R2, lod + 1.0).rgb * 0.55;
-        reflColor = mix(reflColor, min(hitCol, vec3(0.30)), hit * 0.45);
+        vec3 hitCol = textureLod(uSkyEnvTex, R2, lod + 1.0).rgb * 0.62;
+        reflColor = mix(reflColor, min(hitCol, vec3(1.20)), hit * 0.42);
     }
 
     float fresnel = kWaterF0 + (1.0 - kWaterF0) * pow(1.0 - NoV, 5.0);
-    fresnel = clamp(fresnel, 0.0, 0.80);
+    fresnel = clamp(fresnel, 0.0, 0.90);
 
     // ---- sun: sharp lobe on the resolved normal + statistical broad lobe ---
     vec3 H = normalize(L + V);
-    float sunE = 2.0;
-    vec3 sunTint = vec3(1.0, 0.62, 0.54);
+    float sunE = 2.4;
+    vec3 sunTint = vec3(1.0, 0.70, 0.72);   // silver-pink glitter
 
     vec3 Ns = normalize(N + vec3(pert.x, 0.0, pert.y) * 0.22);
     float NoHs = max(dot(Ns, H), 0.0);
@@ -294,7 +294,7 @@ void main() {
 
     // Unresolved slope variance: a wide lobe on the smooth normal gives the
     // path its body; the ripples break it into the shimmer on top.
-    float aB = 0.012;
+    float aB = 0.050;
     float NoHb = max(dot(N, H), 0.0);
     float Fb = kWaterF0 + (1.0 - kWaterF0) * pow(1.0 - NoV, 5.0);
     float broad = GgxD(NoHb, aB) * Fb * SmithG(NoV, NoL, aB)
@@ -313,10 +313,10 @@ void main() {
     // Soft warm glow along the path: the unresolved forward-scattered body of
     // the reflection, which keeps the column readable between sparkle points.
     float sunAlign = max(dot(R, L), 0.0);
-    float pathGlow = pow(sunAlign, 26.0) * 0.10;
-    vec3 glintCol = sunTint * sunE * (sharp * 0.40 * sparkle + broad * 0.05
+    float pathGlow = pow(sunAlign, 12.0) * 0.24;
+    vec3 glintCol = sunTint * sunE * (sharp * 0.55 * sparkle + broad * 0.16
                                     + pathGlow) * shadow;
-    glintCol = min(glintCol, vec3(1.6));
+    glintCol = min(glintCol, vec3(3.0));
 
     // ---- foam: crest tips, and the trail they leave behind ------------------
     // A whitecap is the tip of a sharp crest, not a wash over a whole face:
@@ -324,7 +324,7 @@ void main() {
     // patches. The third sample is advected with the dominant swell, so a
     // breaking crest drags a pale streak behind it instead of stamping a
     // stationary patch of white onto the water.
-    float crest = smoothstep(4.30, 6.00, hC);
+    float crest = smoothstep(3.70, 5.30, hC);
     float steep = smoothstep(0.95, 1.60, length(grad));
     float chaos = texture(uRippleTex, vUV * 640.0 + vec2(uTime * 0.011, -uTime * 0.007)).g;
     vec2 adv = vec2(0.52, 0.30) * (uTime * 0.055);

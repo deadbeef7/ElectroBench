@@ -1331,8 +1331,12 @@ static void AddPropertyLine(float x, float z0, float z1, float mirror) {
   const Vec3 cap{0.172f, 0.180f, 0.188f};
   float z = z0;
   int i = 0;
-  while (z < z1) {
+  while (z < z1 - 0.25f) {
     float seg = 7.0f + 3.0f * (float)((i * 7) % 4) / 4.0f;
+    // Never let the last panel overshoot the requested end: at the junction
+    // an unclipped segment ran straight across the side road.
+    if (seg > z1 - z) seg = z1 - z;
+    if (seg < 0.5f) break;
     float h = 1.50f + 0.26f * (float)((i * 5) % 3) / 3.0f;
     float cz = z + seg * 0.5f;
     AddBox({x, h * 0.5f, cz}, {0.11f, h * 0.5f, seg * 0.5f}, wall, kMatPaint);
@@ -1407,6 +1411,12 @@ static void AddTreeline() {
 static void BuildCrossStreet(const std::vector<PoleSpec> &lineA,
                              const std::vector<PoleSpec> &lineB) {
   const float z0 = -62.0f, z1 = 62.0f;
+  // Local Z runs along the side street (world X). The corridor's carriageway
+  // and verge occupy local z in [-kCrossVergeCut, kCrossVergeCut]. The side
+  // street's deck, paint and lines stop at that footprint so nothing at the
+  // junction is drawn twice on the same plane.
+  const float kCrossDeckCut = kRoadHalf + 0.05f;
+  const float kCrossVergeCut = kRoadHalf + 1.05f;
   std::vector<PoleSpec> nearLine, farLine;
   BeginCrossFrame(kRoadX, kCrossZ);
 
@@ -1415,19 +1425,20 @@ static void BuildCrossStreet(const std::vector<PoleSpec> &lineA,
     // Same colour as the corridor deck so the two overlapping surfaces at the
     // junction read as one continuous road instead of a patchwork seam.
     const Vec3 road{0.132f, 0.138f, 0.154f};
-    // One continuous deck across the whole side street. Splitting it at the
-    // junction square left a hairline crack between the two pieces and the
-    // corridor deck that read as a gap in the road; a single quad has no
-    // internal seam. The overlap with the corridor deck at the junction square
-    // z-fights, but both surfaces are now the same colour and height, so the
-    // result is identical either way and nothing is visible.
-    unsigned int s = (unsigned int)gVerts.size();
-    PushVert({-kRoadHalf, kRoadY, z0}, n, road, kMatRoad);
-    PushVert({kRoadHalf, kRoadY, z0}, n, road, kMatRoad);
-    PushVert({kRoadHalf, kRoadY, z1}, n, road, kMatRoad);
-    PushVert({-kRoadHalf, kRoadY, z1}, n, road, kMatRoad);
-    gIdx.push_back(s); gIdx.push_back(s + 1); gIdx.push_back(s + 2);
-    gIdx.push_back(s); gIdx.push_back(s + 2); gIdx.push_back(s + 3);
+    // The side street's carriageway runs up to each edge of the corridor's
+    // deck and stops there. The corridor road itself covers the junction
+    // square, so no part of the junction is drawn twice on the same plane.
+    for (int seg = 0; seg < 2; seg++) {
+      float za = seg ? kCrossDeckCut : z0;
+      float zb = seg ? z1 : -kCrossDeckCut;
+      unsigned int s = (unsigned int)gVerts.size();
+      PushVert({-kRoadHalf, kRoadY, za}, n, road, kMatRoad);
+      PushVert({kRoadHalf, kRoadY, za}, n, road, kMatRoad);
+      PushVert({kRoadHalf, kRoadY, zb}, n, road, kMatRoad);
+      PushVert({-kRoadHalf, kRoadY, zb}, n, road, kMatRoad);
+      gIdx.push_back(s); gIdx.push_back(s + 1); gIdx.push_back(s + 2);
+      gIdx.push_back(s); gIdx.push_back(s + 2); gIdx.push_back(s + 3);
+    }
     // Kerbs run up to the mouth of the junction and stop, the way the
     // corridor's own kerbs now stop on either side of it.
     for (int e = 0; e < 2; e++) {
@@ -1442,7 +1453,8 @@ static void BuildCrossStreet(const std::vector<PoleSpec> &lineA,
     }
     const Vec3 paint{0.880f, 0.884f, 0.860f};
     for (float z = z0; z < z1; z += 7.0f) {
-      if (std::fabs(z + 1.5f) < 5.0f) continue;
+      // Keep the 3 m dash out of the corridor carriageway and its verge.
+      if (z + 3.0f > -kCrossVergeCut && z < kCrossVergeCut) continue;
       unsigned int ds = (unsigned int)gVerts.size();
       PushVert({-0.09f, kPaintY, z}, n, paint, kMatLine);
       PushVert({0.09f, kPaintY, z}, n, paint, kMatLine);
@@ -1456,8 +1468,8 @@ static void BuildCrossStreet(const std::vector<PoleSpec> &lineA,
     for (int e = 0; e < 2; e++) {
       float xl = e ? kRoadHalf - 0.40f : -kRoadHalf + 0.26f;
       for (int seg = 0; seg < 2; seg++) {
-        float a = seg ? 3.2f : z0;
-        float b = seg ? z1 : -3.2f;
+        float a = seg ? kCrossVergeCut : z0;
+        float b = seg ? z1 : -kCrossVergeCut;
         unsigned int es = (unsigned int)gVerts.size();
         PushVert({xl, kPaintY, a}, n, paint, kMatLine);
         PushVert({xl + 0.14f, kPaintY, a}, n, paint, kMatLine);
@@ -1787,7 +1799,7 @@ static void BuildSceneGeometry() {
   // carriageway. Break each one only where the side road's asphalt crosses it,
   // so the walls still line both streets but the junction runs open kerb to
   // kerb instead of carrying a fence across the road.
-  const float crossMouth = kRoadHalf + 0.30f;
+  const float crossMouth = kRoadHalf + 0.55f;
   AddPropertyLine(-9.0f, -14.0f, kCrossZ - crossMouth, -1.0f);
   AddPropertyLine(-9.0f, kCrossZ + crossMouth, 168.0f, -1.0f);
   AddPropertyLine(13.0f, -8.0f, kCrossZ - crossMouth, 1.0f);
@@ -1900,8 +1912,10 @@ static void BuildSceneGeometry() {
     gIdx.push_back(s); gIdx.push_back(s + 1); gIdx.push_back(s + 2);
     gIdx.push_back(s); gIdx.push_back(s + 2); gIdx.push_back(s + 3);
     for (int e = 0; e < 2; e++) {
-      float xs = e ? kRoadX + kRoadHalf : kRoadX - kRoadHalf;
-      float xe = e ? xs + 0.90f : xs - 0.90f;
+      // The road deck reaches 0.05 m into the verge; the footway strip starts
+      // at that edge instead of underneath it, so they share no surface.
+      float xs = e ? kRoadX + kRoadHalf + 0.05f : kRoadX - kRoadHalf - 0.05f;
+      float xe = e ? xs + 0.95f : xs - 0.95f;
       unsigned int es = (unsigned int)gVerts.size();
       PushVert({xs, kRoadY, z0}, n, edge, kMatGround);
       PushVert({xe, kRoadY, z0}, n, edge, kMatGround);
@@ -2359,9 +2373,11 @@ static void CreateShadowResources(const Vec3 &sunDir) {
   glGenTextures(1, &gShadowTex);
   glBindTexture(GL_TEXTURE_2D, gShadowTex);
   glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, gShadowTexSize, gShadowTexSize,
-               0, GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
+               0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, nullptr);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+  // Plain depth fetch in the fragment shader: no hardware compare, no mips.
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_NONE);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_BORDER);
   const float border[4] = {1.0f, 1.0f, 1.0f, 1.0f};
@@ -2387,6 +2403,11 @@ static void RenderShadowMap() {
   gShadowBuilt = true;
   UpdateLightMatrix(SunDir());
 
+  // The post pipeline leaves the window's scissor rectangle enabled. The
+  // shadow map is not the window, so clear and draw it with scissor off, then
+  // put the previous state back.
+  const GLboolean scissor = glIsEnabled(GL_SCISSOR_TEST);
+  if (scissor) glDisable(GL_SCISSOR_TEST);
   glBindFramebuffer(GL_FRAMEBUFFER, gShadowFbo);
   glViewport(0, 0, gShadowTexSize, gShadowTexSize);
   glClearDepth(1.0);
@@ -2409,6 +2430,7 @@ static void RenderShadowMap() {
   glCullFace(GL_BACK);
   glBindFramebuffer(GL_FRAMEBUFFER, 0);
   glViewport(0, 0, gWindowWidth, gWindowHeight);
+  if (scissor) glEnable(GL_SCISSOR_TEST);
 }
 
 // ------------------------------------------------------- shadow map debug dump
@@ -2469,109 +2491,6 @@ static void DumpShadowMap() {
               gShadowNear, gShadowFar, gShadowIndexCount / 3,
               100.0 * (double)covered / (double)n, lo, hi);
   std::fflush(stdout);
-}
-
-// ---------------------------------------------------------- pole shadows
-static void DrawGroundShadows(const Mat4 &view, const Vec3 &eye, double timeSec) {
-  static GLuint vao = 0, vbo = 0, ibo = 0;
-  const float kDecalY = 0.08f; // above the road (0.03) and its paint (0.05)
-
-  struct DecalVert { float x, y, z, nx, ny, nz, r, g, b, mat, alpha; };
-  static std::vector<DecalVert> verts;
-  static std::vector<unsigned int> idx;
-
-  Vec3 sunDir = SunDir();
-  Vec3 sun = Vec3Norm({sunDir.x, 0.0f, sunDir.z});
-  Vec3 perp{-sun.z, 0.0f, sun.x};
-  const int kStations = 14;
-  const int kAcross = 5;
-
-  verts.clear();
-  idx.clear();
-  verts.reserve((gLineA.size() + gLineB.size()) * (size_t)(kStations + 1) * kAcross);
-  idx.reserve((gLineA.size() + gLineB.size()) * (size_t)kStations * 24);
-  for (const std::vector<PoleSpec> *line : {&gLineA, &gLineB}) {
-    for (const PoleSpec &p : *line) {
-      // A 10 m pole throws a ~30 m shadow at this sun. Fading the strip out
-      // along its length, the way the old decal did, is what made it read as a
-      // smudge at the foot rather than as the pole's shadow, so the darkness
-      // stays flat and only the last quarter tapers off.
-      float reach = 26.0f * (1.0f + 0.05f * (float)((int(p.z) % 7)));
-      Vec3 b{p.x, kDecalY, p.z};
-      unsigned int first = (unsigned int)verts.size();
-      for (int s = 0; s <= kStations; s++) {
-        float u = (float)s / (float)kStations;
-        Vec3 c = Vec3Add(b, Vec3Scale(sun, -reach * u));
-        float w = 0.22f + 1.00f * u;
-        float taper = u < 0.75f ? 1.0f : 1.0f - (u - 0.75f) * 4.0f;
-        float a = 0.92f * taper;
-        const float off[kAcross] = {-w, -0.55f * w, 0.0f, 0.55f * w, w};
-        const float shade[kAcross] = {0.0f, 0.80f, 1.0f, 0.80f, 0.0f};
-        for (int k = 0; k < kAcross; k++) {
-          verts.push_back({c.x + perp.x * off[k], kDecalY, c.z + perp.z * off[k],
-                           0, 1, 0, 0, 0, 0, kMatShadow, a * shade[k]});
-        }
-      }
-      for (int s = 0; s < kStations; s++) {
-        unsigned int i0 = first + (unsigned int)(s * kAcross);
-        unsigned int i1 = i0 + kAcross;
-        for (int k = 0; k < kAcross - 1; k++) {
-          idx.push_back(i0 + k); idx.push_back(i0 + k + 1); idx.push_back(i1 + k + 1);
-          idx.push_back(i0 + k); idx.push_back(i1 + k + 1); idx.push_back(i1 + k);
-        }
-      }
-    }
-  }
-
-  if (!vao) {
-    glGenVertexArrays(1, &vao);
-    glGenBuffers(1, &vbo);
-    glGenBuffers(1, &ibo);
-  }
-  glBindVertexArray(vao);
-  glBindBuffer(GL_ARRAY_BUFFER, vbo);
-  glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(verts.size() * sizeof(DecalVert)),
-               verts.data(), GL_STREAM_DRAW);
-  glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ibo);
-  glBufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)(idx.size() * sizeof(unsigned int)),
-               idx.data(), GL_STREAM_DRAW);
-  glEnableVertexAttribArray(0);
-  glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(DecalVert), (void *)0);
-  glEnableVertexAttribArray(1);
-  glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, sizeof(DecalVert), (void *)(3 * sizeof(float)));
-  glEnableVertexAttribArray(2);
-  glVertexAttribPointer(2, 3, GL_FLOAT, GL_FALSE, sizeof(DecalVert), (void *)(6 * sizeof(float)));
-  glEnableVertexAttribArray(3);
-  glVertexAttribPointer(3, 1, GL_FLOAT, GL_FALSE, sizeof(DecalVert), (void *)(9 * sizeof(float)));
-  glEnableVertexAttribArray(4);
-  glVertexAttribPointer(4, 1, GL_FLOAT, GL_FALSE, sizeof(DecalVert), (void *)(10 * sizeof(float)));
-
-  Mat4 vp;
-  Mat4Multiply(vp, gProj, view);
-  Mat4 model;
-  Mat4Identity(model);
-  glUseProgram(gObjProg.handle);
-  glUniformMatrix4fv(gObjProg.loc("uViewProj"), 1, GL_FALSE, vp.data());
-  glUniformMatrix4fv(gObjProg.loc("uModel"), 1, GL_FALSE, model.data());
-  glUniform3f(gObjProg.loc("uEyePos"), eye.x, eye.y, eye.z);
-  glUniform3f(gObjProg.loc("uSunDir"), sunDir.x, sunDir.y, sunDir.z);
-  glUniform1f(gObjProg.loc("uTime"), (float)timeSec);
-  glUniform1f(gObjProg.loc("uRoadX"), kRoadX);
-  glUniform1f(gObjProg.loc("uHdrOut"), gPost.ready ? 1.0f : 0.0f);
-  glActiveTexture(GL_TEXTURE0);
-  glBindTexture(GL_TEXTURE_CUBE_MAP, gSkyCube);
-  glUniform1i(gObjProg.loc("uSkyEnvTex"), 0);
-  glUniform1f(gObjProg.loc("uEnvMaxLod"), 8.0f);
-
-  glDisable(GL_CULL_FACE);
-  glEnable(GL_BLEND);
-  glBlendFunc(GL_ZERO, GL_ONE_MINUS_SRC_ALPHA);
-  glDepthMask(GL_FALSE);
-  glDrawElements(GL_TRIANGLES, (GLsizei)idx.size(), GL_UNSIGNED_INT, nullptr);
-  glDepthMask(GL_TRUE);
-  glDisable(GL_BLEND);
-  glEnable(GL_CULL_FACE);
-  glBindVertexArray(0);
 }
 
 static void RenderSkyEnv(const Vec3 &eye, double timeSec) {
@@ -2676,7 +2595,6 @@ static void RenderScene() {
   glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
   DrawGrid(view, eye, gSimTime);
-  DrawGroundShadows(view, eye, gSimTime);
   DrawSky(view, eye, gSimTime);
   if (hdr) postproc::End(gPost, gPostSettings, t);
   gGpu.End();

@@ -236,8 +236,8 @@ float cloudCover(vec2 worldXZ, out float hf) {
                 + 0.035 * (micro - 0.5) + 0.20 * (0.46 - cells);
     // Dusk deck: broken, not overcast. The old thresholds closed almost the
     // whole sky, which then mirrored off the sea as one bright sheet.
-    float cover = smoothstep(0.605, 0.735, shape);
-    cover *= 0.62 + 0.38 * smoothstep(0.38, 0.72, det);
+    float cover = smoothstep(0.615, 0.755, shape);
+    cover *= 0.64 + 0.36 * smoothstep(0.38, 0.72, det);
     hf = clamp((shape - 0.55) * 4.0, 0.0, 1.0);
     return cover;
 }
@@ -300,20 +300,23 @@ void main() {
     // fighting the physical gradient.
     float h = clamp(dir.y, 0.0, 1.0);
     sky *= mix(vec3(1.0), uZenithColor / max(vec3(dot(uZenithColor, vec3(0.333))), vec3(1e-4)),
-               smoothstep(0.18, 0.85, h) * 0.55);
+               smoothstep(0.10, 0.75, h) * 0.70);
     sky *= mix(vec3(1.0), uHorizonColor / max(vec3(dot(uHorizonColor, vec3(0.333))), vec3(1e-4)),
-               (1.0 - smoothstep(0.02, 0.22, h)) * 0.30);
+               (1.0 - smoothstep(0.0, 0.30, h)) * 0.62);
 
     // Deep dusk blue. The palette tints above preserve luminance, so darkening
     // the upper sky needs its own term; it also keeps the sea's cubemap
     // reflection in step with what is on screen.
     float deep = smoothstep(0.05, 0.70, h);
-    sky *= mix(vec3(1.0), vec3(0.74, 0.60, 0.94), deep * 0.75);
+    sky *= mix(vec3(1.0), vec3(0.76, 0.56, 0.96), deep * 0.86);
 
     // Warm horizon band under the low sun: the direct signal the palette wants,
     // tied to the sun azimuth so it never paints the whole horizon flat.
-    float horizonGlow = exp(-h * 9.0) * (0.35 + 0.65 * pow(max(mu, 0.0), 2.0));
-    sky += vec3(0.30, 0.105, 0.100) * horizonGlow * viewT.g;
+    float horizonGlow = exp(-h * 8.0) * (0.35 + 0.65 * pow(max(mu, 0.0), 2.0));
+    sky += vec3(0.44, 0.155, 0.215) * horizonGlow * (0.35 + 0.65 * viewT.g);
+    // Low rose haze: a real low sun throws a pink-mauve wash along the whole
+    // horizon, not only straight under the disc.
+    sky += vec3(0.16, 0.060, 0.095) * exp(-h * 22.0);
 
     // ---- clouds ----
     vec3 eyeWorld = vec3(0.0, 7.5, 0.0);
@@ -346,15 +349,15 @@ void main() {
         float phase = min(miePhase(mu, 0.70) * 4.0 * PI, 5.0);
         // A dusk deck is a dark silhouette with a lit rim, not a bright solid:
         // sunlit cloud tops sit near the sky's own radiance, bases in shadow.
-        vec3 sunCol = vec3(1.55, 0.86, 0.76) * viewT * kSunI * 1.00;
-        vec3 ambCol = vec3(0.125, 0.085, 0.105) * (0.40 + 0.60 * cloudHf);
+        vec3 sunCol = vec3(1.72, 0.94, 0.94) * viewT * kSunI * 1.10;
+        vec3 ambCol = vec3(0.115, 0.078, 0.130) * (0.40 + 0.60 * cloudHf);
 
         vec3 cloud = ambCol;
         cloud += sunCol * (0.12 + 0.88 * transmit)
                * (0.40 + 0.60 * phase) * (0.35 + 0.65 * cloudHf);
 
         float powder = 1.0 - exp(-tau * 3.0);
-        cloud *= 1.0 - 0.32 * powder;
+        cloud *= 1.0 - 0.24 * powder;
 
         // Second-order light transport inside the deck. Single scattering
         // alone leaves a dusk cloud black between its lit rim and its sunlit
@@ -365,10 +368,10 @@ void main() {
         float ms = exp(-tau * 0.65);
         cloud += sunCol * ms * (0.10 + 0.22 * phase / (1.0 + phase))
                * (1.0 - powder) * 0.55;
-        cloud += vec3(0.100, 0.078, 0.105) * ms * (1.0 - cloudHf) * 0.85;
+        cloud += vec3(0.115, 0.088, 0.140) * ms * (1.0 - cloudHf) * 0.90;
 
         float silver = pow(max(mu, 0.0), 7.0) * cl * (1.0 - cl)
-                     * exp(-tau * 0.55) * 1.7;
+                     * exp(-tau * 0.55) * 2.1;
         cloud += sunCol * silver;
 
         float alpha = 1.0 - exp(-cl * 1.15);
@@ -399,18 +402,18 @@ void main() {
     float cover = cl;
     // Surface brightness rises with the exposure we give the low sun, but the
     // disc stays a disc: no painted bloom, the aureole does that work.
-    float sunGain = 1.75 * (1.0 + 1.90 * low);
-    vec3 discCol = mix(uSunColor, vec3(1.0, 0.93, 0.88), low * 0.55);
+    float sunGain = 1.85 * (1.0 + 2.15 * low);
+    vec3 discCol = mix(uSunColor, vec3(1.08, 0.97, 1.00), low * 0.72);
     vec3 sunDisc = discCol * viewT * kSunI * sunGain * disc * limb
                  * (1.0 - 0.92 * clamp(cover, 0.0, 1.0));
 
     // The sun's aureole: two narrow forward-scattering cores plus a wide warm
     // shoulder. The shoulder grows near the horizon, where the ray crosses far
     // more aerosol; that is the pale glow the reference photograph shows.
-    float aureole = pow(max(mu, 0.0), 200.0) * (0.55 + 0.50 * low)
+    float aureole = pow(max(mu, 0.0), 200.0) * (0.55 + 0.55 * low)
                   + pow(max(mu, 0.0), 700.0) * 1.00
-                  + pow(max(mu, 0.0), 34.0) * (0.035 + 0.060 * low);
-    sunDisc += vec3(1.0, 0.54, 0.42) * viewT * aureole * (1.0 - cover);
+                  + pow(max(mu, 0.0), 34.0) * (0.035 + 0.075 * low);
+    sunDisc += vec3(1.0, 0.64, 0.64) * viewT * aureole * (1.0 - cover);
 
     sky += sunDisc;
 

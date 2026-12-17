@@ -231,12 +231,12 @@ static GLuint LoadPngTexture(const char *path, bool srgb) {
     std::fprintf(stderr, "Cannot decode texture %s (%u)\n", path, err);
     std::exit(EXIT_FAILURE);
   }
-  // The OBJ/UV convention in this repository has v = 0 at the bottom of the
-  // image, so the rows are flipped on upload (same as the old scene 1 loader).
+  // These OBJ UVs are authored against the PNG as stored (v = 0 is the top
+  // row), so upload the rows in file order. Flipping them mirrored every map
+  // vertically and put each atlas island on the wrong part of the gun, which
+  // made the texture look pasted on instead of wrapped around the model.
   std::vector<unsigned char> px((size_t)w * h * 4);
-  for (unsigned y = 0; y < h; y++)
-    std::memcpy(&px[(size_t)y * w * 4], &rgba[(size_t)(h - 1 - y) * w * 4],
-                (size_t)w * 4);
+  std::memcpy(px.data(), rgba, (size_t)w * h * 4);
   std::free(rgba);
 
   GLuint tex = 0;
