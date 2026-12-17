@@ -2254,6 +2254,7 @@ static void DrawGrid(const Mat4 &view, const Vec3 &eye, double timeSec) {
   glUniform1f(gObjProg.loc("uShadowBias"), gShadowBias);
   glUniform1f(gObjProg.loc("uShadowNoffset"), 0.02f);
   glUniform1f(gObjProg.loc("uShadowEnabled"), gShadowReady ? 1.0f : 0.0f);
+  glUniform1f(gObjProg.loc("uShadowRange"), gShadowFar - gShadowNear);
   glUniform1f(gObjProg.loc("uEnvMaxLod"), 8.0f);
   glDrawElements(GL_TRIANGLES, gObjIndexCount, GL_UNSIGNED_INT, nullptr);
   glBindVertexArray(0);

@@ -40,6 +40,7 @@ uniform vec2  uShadowTexel;
 uniform float uShadowBias;
 uniform float uShadowNoffset;
 uniform float uShadowEnabled;
+uniform float uShadowRange;
 
 const float kMatPaint     = 0.0;
 const float kMatWood      = 1.0;
@@ -136,22 +137,43 @@ float shadowFactor(vec3 P, vec3 N, float NoL) {
     float tanT = sqrt(max(1.0 - cosT * cosT, 0.0)) / max(cosT, 0.08);
     float bias = uShadowBias * (1.0 + clamp(tanT, 0.0, 12.0));
 
-    // A 24-tap Vogel disk about three texels across, rotated per pixel. An
-    // axis-aligned kernel over this map beats against the texel grid wherever a
-    // terminator runs almost along the surface, which reads as stair steps or a
-    // diamond lattice; spreading the taps on a rotated disk turns that into
-    // noise, and three texels is about the penumbra an 11 degree sun gives.
-    float angle = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453)
+    // Interleaved gradient noise rotates each pixel's disk so the texel grid
+    // dissolves into fine grain instead of stair-stepped shadow edges.
+    float angle = fract(52.9829189 * fract(dot(gl_FragCoord.xy,
+                                               vec2(0.06711056, 0.00583715))))
                   * 6.2831853;
     mat2 rot = mat2(cos(angle), sin(angle), -sin(angle), cos(angle));
-    const int kTaps = 24;
+
+    // Contact-hardening penumbra (PCSS): a sparse wide ring finds the average
+    // blocker depth, then the filter radius follows the sun's angular size and
+    // the blocker distance. Contact stays crisp, long shadows go soft.
+    const int kBlockTaps = 8;
+    float blockSum = 0.0;
+    float blockCount = 0.0;
+    for (int i = 0; i < kBlockTaps; i++) {
+        float fi = float(i) + 0.5;
+        float radius = sqrt(fi / float(kBlockTaps)) * 10.0;
+        float theta = fi * 2.39996323;
+        vec2 o = rot * vec2(cos(theta), sin(theta)) * radius;
+        float d = textureLod(uShadowMap, sc.xy + o * uShadowTexel, 0.0).r;
+        if (d < sc.z - bias) {
+            blockSum += d;
+            blockCount += 1.0;
+        }
+    }
+    if (blockCount <= 0.0) return 1.0;
+    float blockerDist = max((sc.z - bias) - blockSum / blockCount, 0.0) * uShadowRange;
+    float penTexels = clamp(blockerDist * 0.27, 1.3, 9.0);
+
+    const int kTaps = 20;
     float sum = 0.0;
     for (int i = 0; i < kTaps; i++) {
         float fi = float(i) + 0.5;
-        float radius = sqrt(fi / float(kTaps)) * 3.0;
-        float theta = fi * 2.39996323; // golden angle, evenly spread
+        float radius = sqrt(fi / float(kTaps)) * penTexels;
+        float theta = fi * 2.39996323;
         vec2 o = rot * vec2(cos(theta), sin(theta)) * radius;
-        sum += step(sc.z - bias, textureLod(uShadowMap, sc.xy + o * uShadowTexel, 0.0).r);
+        sum += step(sc.z - bias,
+                    textureLod(uShadowMap, sc.xy + o * uShadowTexel, 0.0).r);
     }
     return sum / float(kTaps);
 }
@@ -438,6 +460,16 @@ void main() {
     ambient = mix(ambient, ambient * vec3(0.88, 1.00, 1.20), 0.45);
     ambient *= mix(1.0, 0.62 + 0.38 * shadow, 0.35); // shadowed areas see less sky
 
+    // Realism pass: the sunlit ground throws warm bounce back onto walls,
+    // poles and eaves, and the glowing horizon fills the sun-facing sides with
+    // the same dusk hue the sky pass uses.
+    float skyView = 0.5 + 0.5 * N.y;
+    vec3 groundBounce = sunT * 0.22 * (1.0 - skyView)
+                        * exp(-max(P.y, 0.0) * 0.20);
+    float sunSide = max(dot(normalize(vec3(N.x, 0.22, N.z)), L), 0.0);
+    vec3 horizonGlow = sunT * 0.16 * sunSide * (0.35 + 0.35 * (1.0 - skyView));
+    ambient += groundBounce + horizonGlow;
+
     // ---- sky reflection (roughness-matched) ----
     vec3 Nr = N;
     float wet = 0.0;
@@ -481,6 +513,11 @@ void main() {
     }
 
     vec3 col = diffuse + specSun + specEnv + s.emission;
+    if (m == kMatLeaf) {
+        // Thin blades glow when the low sun is behind them.
+        float back = pow(clamp(dot(V, -L), 0.0, 1.0), 3.0);
+        col += albedo * sunT * sunIrr * back * (0.22 + 0.18 * shadow);
+    }
     col += ambient * albedo * (1.0 - metal) * (0.55 + 0.45 * NoV);
 
     // Metal reflections also carry the sky, tinted by albedo.
