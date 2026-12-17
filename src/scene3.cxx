@@ -1429,7 +1429,7 @@ static void BuildCrossStreet(const std::vector<PoleSpec> &lineA,
     const Vec3 n{0.0f, 1.0f, 0.0f};
     // Same colour as the corridor deck so the two overlapping surfaces at the
     // junction read as one continuous road instead of a patchwork seam.
-    const Vec3 road{0.132f, 0.138f, 0.154f};
+    const Vec3 road{0.022f, 0.022f, 0.025f};
     // The side street's carriageway runs up to each edge of the corridor's
     // deck and stops there. The corridor road itself covers the junction
     // square, so no part of the junction is drawn twice on the same plane.
@@ -1908,7 +1908,7 @@ static void BuildSceneGeometry() {
   {
     Vec3 n{0, 1, 0};
     const float z0 = -200.0f, z1 = 520.0f;
-    Vec3 road{0.132f, 0.138f, 0.154f};
+    Vec3 road{0.022f, 0.022f, 0.025f};
     Vec3 edge{0.150f, 0.150f, 0.148f};
     Vec3 paint{0.880f, 0.884f, 0.860f};   // white thermoplastic, not bone
     // Extend the deck 0.05 m into the verge on each side so it buries the

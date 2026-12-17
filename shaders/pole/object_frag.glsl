@@ -200,7 +200,7 @@ Surface makeSurface(float m, vec3 P, float foot) {
     } else if (m == kMatRoad) {
         float rx = P.x - uRoadX;
         float n = vnoise(P.xz * 1.30);
-        s.albedo *= 0.66 + 0.62 * n;
+        s.albedo *= 0.70 + 0.56 * n;
 
         float gLong = octaveRes(foot, 2.6);
         float nLong = gLong > 0.02
@@ -212,23 +212,23 @@ Surface makeSurface(float m, vec3 P, float foot) {
 
         float wp = exp(-pow((abs(rx) - 1.05) / 0.44, 2.0));
         float wpHalo = exp(-pow((abs(rx) - 1.05) / 0.95, 2.0));
-        s.albedo = mix(s.albedo, s.albedo * 1.42 + vec3(0.010), wp * 0.62);
-        s.albedo = mix(s.albedo, s.albedo * 1.12, wpHalo * 0.20);
+        s.albedo = mix(s.albedo, s.albedo * 1.20 + vec3(0.003), wp * 0.45);
+        s.albedo = mix(s.albedo, s.albedo * 1.08, wpHalo * 0.15);
 
         float gRoad = octaveRes(foot, 11.0);
         if (gRoad > 0.02)
-            s.albedo += (vnoise(P.xz * 11.0) - 0.5) * 0.20 * gRoad;
+            s.albedo += (vnoise(P.xz * 11.0) - 0.5) * 0.07 * gRoad;
 
         s.albedo *= 1.0 - 0.18 * exp(-pow(rx / 0.55, 2.0));
 
         // Damp patches and standing water. Water darkens the substrate and
         // drops the roughness; it is not a separate additive sheen.
-        float damp = smoothstep(0.58, 0.90, vnoise(P.xz * 0.30 + 11.0));
-        damp = clamp(damp * 0.62 + wpHalo * 0.44, 0.0, 1.0);
-        damp = clamp(damp + 0.55 * exp(-pow((abs(rx) - 2.45) / 0.38, 2.0)), 0.0, 1.0);
-        s.albedo *= mix(1.0, 0.46, damp);
-        s.rough = mix(0.92, 0.055, damp);
-        s.f0 = mix(vec3(0.04), vec3(0.020), damp);   // wet = water interface
+        float damp = smoothstep(0.66, 0.94, vnoise(P.xz * 0.30 + 11.0));
+        damp = clamp(damp * 0.45 + wpHalo * 0.25, 0.0, 1.0);
+        damp = clamp(damp + 0.35 * exp(-pow((abs(rx) - 2.45) / 0.38, 2.0)), 0.0, 1.0);
+        s.albedo *= mix(1.0, 0.72, damp);
+        s.rough = mix(0.94, 0.50, damp);
+        s.f0 = mix(vec3(0.03), vec3(0.014), damp);   // wet = water interface
         // Coarse aggregate and the tar-filled joint, flattened where water
         // stands: a puddle is a flat mirror, not a rough patch.
         s.height = (0.0030 * (n - 0.5)
@@ -475,6 +475,10 @@ void main() {
     if (wet > 0.01)
         envF = mix(envF, vec3(0.020 + 0.98 * pow(1.0 - NoV, 5.0)), wet);
     vec3 specEnv = reflCol * envF * mix(1.0, 0.62, wet);
+    if (m == kMatRoad) {
+        specEnv *= 0.18;
+        specSun *= 0.30;
+    }
 
     vec3 col = diffuse + specSun + specEnv + s.emission;
     col += ambient * albedo * (1.0 - metal) * (0.55 + 0.45 * NoV);
