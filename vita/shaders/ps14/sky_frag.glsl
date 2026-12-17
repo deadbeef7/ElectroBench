@@ -78,7 +78,7 @@ vec2 opticalDepth(vec3 pos, vec3 dir, int steps) {
 
     float stepLen = tMax / float(steps);
     vec2 depth = vec2(0.0);
-    for (int i = 0; i < 12; i++) {
+    for (int i = 0; i < 5; i++) {
         if (i >= steps) break;
         float t = (float(i) + 0.5) * stepLen;
         vec3 p = pos + dir * t;
@@ -113,8 +113,8 @@ vec3 atmosphereRadiance(vec3 pos, vec3 dir, vec3 sun, vec2 viewDepth, out vec3 v
     float tGround = groundHit(pos, dir);
     if (tGround > 0.0) tMax = min(tMax, tGround);
 
-    const int kViewSteps = 10;
-    const int kSunSteps = 5;
+    const int kViewSteps = 5;
+    const int kSunSteps = 2;
     float stepLen = tMax / float(kViewSteps);
 
     vec3 sumR = vec3(0.0);
@@ -162,8 +162,8 @@ float valueNoise(vec2 p) {
 float cellNoise(vec2 p) {
     vec2 i = floor(p), f = fract(p);
     float d = 1.0;
-    for (int y = -1; y <= 1; y++) {
-        for (int x = -1; x <= 1; x++) {
+    for (int y = -1; y <= 0; y++) {
+        for (int x = -1; x <= 0; x++) {
             vec2 g = vec2(float(x), float(y));
             vec2 o = vec2(hash21(i + g), hash21(i + g + 17.3));
             d = min(d, length(g + o - f));
@@ -173,11 +173,9 @@ float cellNoise(vec2 p) {
 }
 
 float erosionNoise(vec2 p) {
-    float n = 0.57 * valueNoise(p);
+    float n = 0.66 * valueNoise(p);
     p = mat2(0.80, -0.60, 0.60, 0.80) * p * 2.03 + 17.1;
-    n += 0.29 * valueNoise(p);
-    p = mat2(0.80, -0.60, 0.60, 0.80) * p * 2.01 + 11.7;
-    return n + 0.14 * valueNoise(p);
+    return n + 0.34 * valueNoise(p);
 }
 
 const float kDeckHeight = 1500.0;
@@ -244,7 +242,7 @@ void main() {
         dir = normalize(vec3(dir.x, 0.02, dir.z));
     }
 
-    vec2 viewDepth = opticalDepth(eyePos, dir, 10);
+    vec2 viewDepth = opticalDepth(eyePos, dir, 5);
     vec3 viewT;
     vec3 sky = atmosphereRadiance(eyePos, dir, sun, viewDepth, viewT);
     float mu = dot(dir, sun);
@@ -285,10 +283,7 @@ void main() {
         // The doubled weight keeps the average sunward depth the same.
         float depth = 0.0;
         float hfTmp;
-        for (int s = 1; s <= 2; s++) {
-            depth += cloudCover(sunUV + sunStep * (680.0 * float(s)), hfTmp);
-        }
-        depth *= 2.0;
+        depth = 2.0 * cloudCover(sunUV + sunStep * 680.0, hfTmp);
         float tau = cl * 1.15 + depth * 0.16;
         float transmit = exp(-tau);
 

@@ -2552,7 +2552,11 @@ static void RenderScene() {
   gGpu.Init();
   gGpu.Begin();
   const bool hdr = postproc::Begin(gPost, gWindowWidth, gWindowHeight);
+#ifdef ELECTROBENCH_VITA
+  glViewport(0, 0, gPost.width, gPost.height);
+#else
   glViewport(0, 0, gWindowWidth, gWindowHeight);
+#endif
   glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
   DrawGrid(view, eye, gSimTime);

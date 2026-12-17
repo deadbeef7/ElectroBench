@@ -43,7 +43,7 @@ extern bool gWindowedMode;
 // 288² instead of 384², and warped (see BuildSeaMesh): the console pays for every
 // vertex twice, once here and once displaced in the vertex shader, and the outer
 // half of this patch is sub-pixel at an eye height of 7.5 m in any case.
-static const int kSeaResolution = 288;
+static const int kSeaResolution = 192;
 #else
 static const int kSeaResolution = 384;   // vertices per side of the ocean grid (2.25x the
                                          // vertex count of 256 — pushed for realism)
@@ -1235,7 +1235,11 @@ static void RenderScene() {
 
   // ---- pass 2: the HDR camera target (default framebuffer if unavailable) ----
   const bool hdr = postproc::Begin(gPost, gWindowWidth, gWindowHeight);
+#ifdef ELECTROBENCH_VITA
+  glViewport(0, 0, gPost.width, gPost.height);
+#else
   glViewport(0, 0, gWindowWidth, gWindowHeight);
+#endif
   glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
   SCENE1_PHASE("sky pass");

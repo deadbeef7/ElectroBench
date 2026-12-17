@@ -73,7 +73,7 @@ CXX_x86_64 := $(TOOLCHAIN)/bin/x86_64-linux-android$(API)-clang++
 CC_x86_64 := $(TOOLCHAIN)/bin/x86_64-linux-android$(API)-clang
 ARCH_x86_64 := -march=x86-64
 
-INCLUDES := -I$(ROOT)/android/include -I$(ROOT)/vita/include -I$(ROOT)/vita/lib \
+INCLUDES := -I$(ROOT)/android/include -I$(ROOT)/vita/include -I$(ROOT)/vita/lib -I$(ROOT)/vita/src \
             -I$(NDK)/sources/android/native_app_glue
 CXXFLAGS := -std=c++17 -O3 -ffast-math -fPIC -Wall -pthread $(INCLUDES)
 CFLAGS := -O2 -fPIC
@@ -83,8 +83,8 @@ LIBS := -lEGL -lGLESv3 -llog -landroid -lm
 PORT_CPP := $(ROOT)/android/jni/android_main.cxx \
             $(ROOT)/android/jni/android_sdl.cxx \
             $(ROOT)/vita/src/jobs.cxx \
-            $(ROOT)/vita/src/scene1.cxx \
-            $(ROOT)/vita/src/scene2.cxx
+            $(ROOT)/android/jni/android_scene_ocean.cxx \
+            $(ROOT)/android/jni/android_scene_poles.cxx
 PORT_HEADERS := $(ROOT)/android/jni/android_port.hxx \
                 $(ROOT)/android/include/GL/glew.h \
                 $(ROOT)/android/include/SDL2/SDL_opengl.h \
@@ -94,7 +94,7 @@ PORT_HEADERS := $(ROOT)/android/jni/android_port.hxx \
                 $(ROOT)/vita/src/jobs.hxx
 SOURCES := $(PORT_CPP) $(PORT_HEADERS)
 
-SHADERS := $(wildcard $(ROOT)/vita/shaders/*/*.glsl)
+SHADERS := $(wildcard $(ROOT)/vita/shaders/*/*.glsl) $(wildcard $(ROOT)/android/shaders/*/*.glsl)
 ICON_DENSITIES := mdpi hdpi xhdpi xxhdpi xxxhdpi
 ICON_SIZE_mdpi := 48
 ICON_SIZE_hdpi := 72
@@ -130,12 +130,14 @@ FORCE:
 # checkout instead of the console's app0: mount, which is why both targets below
 # run from the directory that holds the shader tree.
 HOST_CXX ?= g++
-HOST_INCLUDES := -I$(ROOT)/android/include -I$(ROOT)/vita/include -I$(ROOT)/vita/lib
+HOST_INCLUDES := -I$(ROOT)/android/include -I$(ROOT)/vita/include -I$(ROOT)/vita/lib -I$(ROOT)/vita/src
 HOST_CFLAGS := -std=c++17 -O2 -pthread $(HOST_INCLUDES) \
-               -DELECTROBENCH_VITA -DELECTROBENCH_ASSET_PREFIX='""'
-HOST_CWD := $(ROOT)/vita
+               -DELECTROBENCH_ANDROID -DELECTROBENCH_ASSET_PREFIX='""'
+HOST_ASSETS := $(BUILD)/host/assets
+HOST_CWD := $(HOST_ASSETS)
 HOST_SRCS := $(ROOT)/android/host/host_main.cxx $(ROOT)/android/host/host_sdl.cxx \
-             $(ROOT)/vita/src/jobs.cxx $(ROOT)/vita/src/scene1.cxx $(ROOT)/vita/src/scene2.cxx
+             $(ROOT)/vita/src/jobs.cxx $(ROOT)/android/jni/android_scene_ocean.cxx \
+             $(ROOT)/android/jni/android_scene_poles.cxx
 HOST_BIN := $(BUILD)/host/host_bench
 # The moment each scene is captured at, in benchmark seconds.
 #   * Scene 1 counts real seconds, so its capture waits out one full orbit lap
@@ -148,7 +150,10 @@ HOST_SHOT_SECONDS_S2 ?= 0.0
 HOST_SHOT_ENV := LIBGL_ALWAYS_SOFTWARE=1 ELECTROBENCH_HOST_SIZE=1366x768
 
 $(HOST_BIN): $(HOST_SRCS) $(SHADERS)
-	@mkdir -p $(dir $@)
+	@mkdir -p $(dir $@) $(HOST_ASSETS)
+	@rm -rf $(HOST_ASSETS)/shaders
+	@cp -R $(ROOT)/vita/shaders $(HOST_ASSETS)/shaders
+	@cp -R $(ROOT)/android/shaders/. $(HOST_ASSETS)/shaders/
 	$(HOST_CXX) $(HOST_CFLAGS) -o $@ $(HOST_SRCS) -lEGL -lGLESv2
 
 host-render: $(HOST_BIN)
@@ -227,6 +232,7 @@ $(ALIGNED): FORCE $(SO_FILES) $(RES) $(SHADERS) $(ROOT)/android/AndroidManifest.
 	@rm -rf $(STAGE)
 	@mkdir -p $(STAGE)/assets
 	cp -R $(ROOT)/vita/shaders $(STAGE)/assets/shaders
+	cp -R $(ROOT)/android/shaders/. $(STAGE)/assets/shaders/
 	@for abi in $(ABIS); do \
 	    mkdir -p $(STAGE)/lib/$$abi; \
 	    cp $(BUILD)/$$abi/libmain.so $(STAGE)/lib/$$abi/; \

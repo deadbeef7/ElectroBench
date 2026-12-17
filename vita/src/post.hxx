@@ -36,7 +36,15 @@ void VitaLog(const char *fmt, ...);
 
 namespace postproc {
 
+#if defined(ELECTROBENCH_VITA)
+// The console targets 10 fps: two bloom levels and a half-resolution scene
+// target (480x272) are upscaled once in the composite pass.
+constexpr int kLevels = 2;
+constexpr int kSceneDiv = 2;
+#else
 constexpr int kLevels = 5;
+constexpr int kSceneDiv = 1;
+#endif
 
 // ------------------------------------------------------------------ shaders
 static const char *kFullscreenVert =
@@ -231,6 +239,8 @@ struct Pipeline {
   bool ready = false;
   int width = 0;
   int height = 0;
+  int outW = 0;
+  int outH = 0;
   int samples = 1;  // kept for API parity with the desktop pipeline
 
   GLuint fbo = 0;
@@ -356,8 +366,13 @@ static inline void AllocHalfFloat(int w, int h) {
 }
 inline bool AllocateTargets(Pipeline &p, int w, int h) {
   DestroyTargets(p);
-  p.width = w > 0 ? w : 1;
-  p.height = h > 0 ? h : 1;
+  p.outW = w > 0 ? w : 1;
+  p.outH = h > 0 ? h : 1;
+  int sw = w / kSceneDiv, sh = h / kSceneDiv;
+  if (sw < 1) sw = 1;
+  if (sh < 1) sh = 1;
+  p.width = sw;
+  p.height = sh;
 
   glGenTextures(1, &p.colorTex);
   glBindTexture(GL_TEXTURE_2D, p.colorTex);
@@ -459,11 +474,11 @@ inline void Destroy(Pipeline &p) {
   p.progDown = p.progUp = p.progFinal = 0;
   p.vao = p.vbo = 0;
   p.ready = false;
-  p.width = p.height = 0;
+  p.width = p.height = p.outW = p.outH = 0;
 }
 inline bool Begin(Pipeline &p, int w, int h) {
   if (!p.ready) return false;
-  if (w != p.width || h != p.height) {
+  if (w != p.outW || h != p.outH) {
     if (!AllocateTargets(p, w, h)) {
       p.ready = false;
       glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -517,7 +532,7 @@ inline void End(Pipeline &p, const Settings &s, float timeSeconds) {
 
   // ---- composite ----
   glBindFramebuffer(GL_FRAMEBUFFER, 0);
-  glViewport(0, 0, p.width, p.height);
+  glViewport(0, 0, p.outW, p.outH);
   glUseProgram(p.progFinal);
   glActiveTexture(GL_TEXTURE0);
   glBindTexture(GL_TEXTURE_2D, p.colorTex);

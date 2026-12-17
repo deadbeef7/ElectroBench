@@ -158,8 +158,8 @@ float shadowFactor(vec3 P, vec3 N, float NoL, float dist) {
     float angle = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453)
                   * 6.2831853;
     mat2 rot = mat2(cos(angle), sin(angle), -sin(angle), cos(angle));
-    const int kTaps = 16;
-    float radius = 2.8 + clamp(dist * 0.09, 0.0, 3.2);
+    const int kTaps = 8;
+    float radius = 2.4 + clamp(dist * 0.07, 0.0, 2.0);
     // Blend a couple of texels either side of the split so a shadow crossing it
     // does not show a step. Away from the band only the near cascade is read.
     float band = uShadowTexel.x;

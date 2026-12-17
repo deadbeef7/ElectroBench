@@ -1,0 +1,3063 @@
+// ElectroBench - Android scene 2 of the single ElectroBench binary: the
+// power-lines (lain) scene. The geometry and shading follow current master
+// scene 2; the rendering path uses the Android port's GLES shaders, packed
+// shadow map and z-banded batch.
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdarg>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+#include <GL/glew.h>
+#include <SDL2/SDL.h>
+#include <SDL2/SDL_opengl.h>
+#ifndef SDL_GL_SAMPLES
+#define SDL_GL_SAMPLES SDL_GL_MULTISAMPLESAMPLES
+#endif
+
+#include "../lib/asset_path.hxx"
+
+extern bool gWindowedMode;
+#include "font_atlas.hxx"
+#include "post.hxx"
+#include "frame_stats.hxx"
+
+#if defined(__ANDROID__) || defined(ELECTROBENCH_ANDROID)
+void PortLog(const char *fmt, ...);  // android/jni/android_sdl.cxx
+#define SCENE2_LOG(...) PortLog(__VA_ARGS__)
+#elif defined(ELECTROBENCH_VITA)
+void VitaLog(const char *fmt, ...);
+#define SCENE2_LOG(...) VitaLog(__VA_ARGS__)
+#else
+#define SCENE2_LOG(...) ((void)0)
+#endif
+
+// --------------------------------------------------------------- math block
+struct Vec3 {
+  float x, y, z;
+};
+static inline Vec3 Vec3Add(const Vec3 &a, const Vec3 &b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
+static inline Vec3 Vec3Scale(const Vec3 &a, float s) { return {a.x * s, a.y * s, a.z * s}; }
+static inline Vec3 Vec3Sub(const Vec3 &a, const Vec3 &b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
+static inline float Vec3Dot(const Vec3 &a, const Vec3 &b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+static inline Vec3 Vec3Cross(const Vec3 &a, const Vec3 &b) {
+  return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
+}
+static inline float Vec3Len(const Vec3 &a) {
+  return std::sqrt(a.x * a.x + a.y * a.y + a.z * a.z);
+}
+static inline Vec3 Vec3Norm(const Vec3 &a) {
+  float l = Vec3Len(a);
+  return l > 1e-8f ? Vec3Scale(a, 1.0f / l) : Vec3{0.0f, 1.0f, 0.0f};
+}
+static inline Vec3 Vec3PerpTo(const Vec3 &v) {
+  const Vec3 ref = (std::fabs(v.y) < 0.9f) ? Vec3{0, 1, 0} : Vec3{1, 0, 0};
+  return Vec3Norm(Vec3Cross(v, ref));
+}
+
+using Mat4 = std::array<float, 16>;
+static void Mat4Identity(Mat4 &m) { m.fill(0.0f); m[0] = m[5] = m[10] = m[15] = 1.0f; }
+static void Mat4Multiply(Mat4 &out, const Mat4 &a, const Mat4 &b) {
+  Mat4 r{};
+  for (int c = 0; c < 4; c++)
+    for (int rw = 0; rw < 4; rw++) {
+      float s = 0.0f;
+      for (int k = 0; k < 4; k++) s += a[k * 4 + rw] * b[c * 4 + k];
+      r[c * 4 + rw] = s;
+    }
+  out = r;
+}
+static void Mat4Perspective(Mat4 &m, float fovYDeg, float aspect, float zNear, float zFar) {
+  m.fill(0.0f);
+  float f = 1.0f / std::tan(fovYDeg * 3.14159265f / 360.0f);
+  m[0] = f / aspect;
+  m[5] = f;
+  m[10] = (zFar + zNear) / (zNear - zFar);
+  m[11] = -1.0f;
+  m[14] = (2.0f * zFar * zNear) / (zNear - zFar);
+}
+static void Mat4LookAt(Mat4 &m, const Vec3 &eye, const Vec3 &center, const Vec3 &up) {
+  Vec3 f = Vec3Norm(Vec3Sub(center, eye));
+  Vec3 s = Vec3Norm(Vec3Cross(f, up));
+  Vec3 u = Vec3Cross(s, f);
+  Mat4 r{};
+  r[0] = s.x;  r[4] = s.y;  r[8] = s.z;
+  r[1] = u.x;  r[5] = u.y;  r[9] = u.z;
+  r[2] = -f.x; r[6] = -f.y; r[10] = -f.z;
+  r[12] = -Vec3Dot(s, eye);
+  r[13] = -Vec3Dot(u, eye);
+  r[14] = Vec3Dot(f, eye);
+  r[15] = 1.0f;
+  m = r;
+}
+
+static void Mat4Ortho(Mat4 &m, float l, float r, float b, float t, float n, float f) {
+  m.fill(0.0f);
+  m[0] = 2.0f / (r - l);
+  m[5] = 2.0f / (t - b);
+  m[10] = -2.0f / (f - n);
+  m[12] = -(r + l) / (r - l);
+  m[13] = -(t + b) / (t - b);
+  m[14] = -(f + n) / (f - n);
+  m[15] = 1.0f;
+}
+
+static double NowSeconds() {
+  return (double)SDL_GetPerformanceCounter() / (double)SDL_GetPerformanceFrequency();
+}
+
+// ------------------------------------------------------------ shader plumbing
+struct Program {
+  GLuint handle = 0;
+  std::vector<std::pair<std::string, GLint>> uniforms;
+
+  GLint loc(const char *name) {
+    for (auto &u : uniforms)
+      if (u.first == name) return u.second;
+    GLint l = glGetUniformLocation(handle, name);
+    uniforms.emplace_back(name, l);
+    return l;
+  }
+};
+
+static GLuint CompileShader(GLenum type, const char *src, const char *name) {
+  GLuint sh = glCreateShader(type);
+  glShaderSource(sh, 1, &src, nullptr);
+  glCompileShader(sh);
+  GLint ok = 0;
+  glGetShaderiv(sh, GL_COMPILE_STATUS, &ok);
+  if (!ok) {
+    char log[2048];
+    glGetShaderInfoLog(sh, sizeof(log), nullptr, log);
+    std::fprintf(stderr, "pole scene: shader %s failed:\n%s\n", name, log);
+  }
+  return sh;
+}
+
+static Program LinkProgram(const char *vsPath, const char *fsPath) {
+  FILE *f = std::fopen(vsPath, "rb");
+  if (!f) { std::fprintf(stderr, "pole scene: cannot open %s\n", vsPath); return {}; }
+  std::string vs;
+  {
+    char buf[8192];
+    size_t n;
+    while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0) vs.append(buf, n);
+  }
+  std::fclose(f);
+  f = std::fopen(fsPath, "rb");
+  if (!f) { std::fprintf(stderr, "pole scene: cannot open %s\n", fsPath); return {}; }
+  std::string fs;
+  {
+    char buf[8192];
+    size_t n;
+    while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0) fs.append(buf, n);
+  }
+  std::fclose(f);
+
+  Program p;
+  p.handle = glCreateProgram();
+  GLuint v = CompileShader(GL_VERTEX_SHADER, vs.c_str(), vsPath);
+  GLuint fr = CompileShader(GL_FRAGMENT_SHADER, fs.c_str(), fsPath);
+  glAttachShader(p.handle, v);
+  glAttachShader(p.handle, fr);
+  glLinkProgram(p.handle);
+  GLint ok = 0;
+  glGetProgramiv(p.handle, GL_LINK_STATUS, &ok);
+  if (!ok) {
+    char log[2048];
+    glGetProgramInfoLog(p.handle, sizeof(log), nullptr, log);
+    std::fprintf(stderr, "pole scene: link %s+%s failed:\n%s\n", vsPath, fsPath, log);
+  }
+  glDeleteShader(v);
+  glDeleteShader(fr);
+  return p;
+}
+
+// ------------------------------------------------------------------ constants
+static const char *const gName = "ElectroBench - Scene 2 (Lain)";
+static const int WIDTH = 1280, HEIGHT = 720;
+static const float kGroundY = 0.0f;
+// Fixed sun. It used to creep down with simulated time, so the shadows (and the
+// sun disk in the sky) drifted on their own while the camera dollied. The
+// corridor is graded and lit for one late-afternoon angle, so it stays put.
+static Vec3 SunDir() {
+  const Vec3 s{0.30f, 0.20f, 0.93f};
+  return Vec3Norm(s);
+}
+// The cross street's centreline, measured along the corridor. It sits in the
+// gap between the 6th and 7th poles of both main lines, so no pole ends up
+// standing in the junction itself.
+static const float kCrossZ = 58.5f;
+
+// ---------------------------------------------------------------- scene state
+static Program gSkyProg, gObjProg, gHudProg;
+
+// Scene 2 is drawn into a half-float MSAA target and finished by the shared
+// camera pipeline: every pass writes linear radiance and one ACES composite
+// puts the frame on screen, with the bloom pyramid carrying the glare the
+// sun, the wet kerb and the galvanised steel actually throw.
+static postproc::Pipeline gPost;
+static postproc::Settings gPostSettings;
+
+static GLuint gFontTex = 0;
+static GLuint gSkyVao = 0, gSkyVbo = 0, gSkyIbo = 0;
+static int gSkyIndexCount = 0;
+
+static const int kEnvSize = 256;
+static GLuint gSkyCube = 0, gSkyEnvFbo = 0, gSkyEnvDepth = 0;
+static bool gSkyEnvReady = false;
+static GLuint gObjVao = 0, gObjVbo = 0, gObjIbo = 0;
+static int gObjIndexCount = 0;
+
+// Z-banded index buffer and the static shadow map's caster batch.
+struct DrawBand { unsigned int first; unsigned int count; unsigned int essential; };
+static const int kBandCount = 5;
+static const float kBandZ0 = -20.0f, kBandZSize = 45.0f;
+static DrawBand gBands[kBandCount];
+static unsigned int gSpanCount = 0, gSpanFirst = 0;
+static bool gBanded = false;
+
+static GLuint gSunShadowVao = 0, gSunShadowIbo = 0;
+static std::vector<unsigned int> gSunCasterIdx;
+static int gSunShadowIndexCount = 0;
+static SDL_Window *gWindow = nullptr;
+static SDL_GLContext gContext = nullptr;
+static int gWindowWidth = WIDTH, gWindowHeight = HEIGHT;
+
+static int gFrame = 0, gFps = 0, gFrameAccum = 0;
+static double gFpsTimer = 0.0;
+static double gStartTime = 0.0;
+static double gSimTime = 0.0;      
+static bool gQuit = false;
+static bool gFusedDone = false;
+static bool gStandaloneScene = false;
+static double gResultsShownAt = 0.0;
+static bool gResultsShown = false;
+static double gResultsElapsed = 0.0, gResultsFps = 0.0, gResultsScore = 0.0;
+static const double kResultsScreenSeconds = 4.0;
+double gFusedPoleScore = 0.0;
+double gFusedPoleFps = 0.0;
+static framestats::Stats gStats;
+static framestats::GpuTimer gGpu;
+
+static const char *gScreenshotPath = nullptr;
+static std::vector<float> gShotTimes;
+static size_t gNextShot = 0;
+static int gWindowWidthOverride = 0;
+
+// ------------------------------------------------------------------- camera
+static bool gAutoCam = true;
+static Vec3 gCamPos{0.0f, 2.0f, 4.0f};
+static float gCamYaw = 0.0f, gCamPitch = -0.06f, gCamDist = 7.0f;
+
+static void UpdateAutoCamera(float t) {
+  const float span = 161.0f;   
+  float z = 4.0f + std::fmod(t * 2.6f, span);
+  gCamPos = {2.0f + std::sin(t * 0.05f) * 0.30f,        
+             1.55f + 0.18f * std::sin(t * 0.11f),        
+             z};
+  Vec3 target{-1.15f, 7.6f, z + 17.0f};
+  Vec3 f = Vec3Norm(Vec3Sub(target, gCamPos));
+  gCamYaw = std::atan2(-f.x, -f.z);
+  gCamPitch = std::asin(f.y) * -1.0f;  
+}
+
+static Vec3 OrbitCamPos() {
+  float cp = std::cos(gCamPitch), sp = std::sin(gCamPitch);
+  Vec3 pos;
+  pos.x = gCamPos.x + std::sin(gCamYaw) * cp * gCamDist;
+  pos.y = gCamPos.y + sp * gCamDist;
+  pos.z = gCamPos.z + std::cos(gCamYaw) * cp * gCamDist;
+  if (pos.y < 0.5f) pos.y = 0.5f;                       
+  return pos;
+}
+struct ObjVertex { float x, y, z, nx, ny, nz, r, g, b, mat, alpha; };
+static std::vector<ObjVertex> gVerts;
+static std::vector<unsigned int> gIdx;
+
+static const float kMatPaint = 0.0f;     
+static const float kMatWood = 1.0f;
+static const float kMatGround = 2.0f;
+static const float kMatRoad = 3.0f;
+static const float kMatLine = 4.0f;       
+static const float kMatCable = 5.0f;
+static const float kMatCeramic = 6.0f;
+static const float kMatMetal = 7.0f;
+static const float kMatWall = 8.0f;
+static const float kMatRoof = 9.0f;
+static const float kMatGlass = 10.0f;
+static const float kMatLeaf = 11.0f;
+static const float kMatGlow = 13.0f;     
+static const float kMatSteel = 14.0f;
+static const float kMatKerb = 15.0f;
+static const float kMatConcrete = 16.0f;
+static const Vec3 kConcreteGrey{0.270f, 0.274f, 0.280f};
+
+static const Vec3 kCeramic{0.780f, 0.760f, 0.700f};  
+static const Vec3 kCable{0.055f, 0.050f, 0.055f};    
+static const Vec3 kCableOld{0.085f, 0.075f, 0.070f};
+static const Vec3 kMetal{0.190f, 0.195f, 0.200f};   
+static const Vec3 kSteelGalv{0.252f, 0.261f, 0.273f}; 
+static const Vec3 kSteelArm{0.265f, 0.272f, 0.282f};  
+static const Vec3 kSteelPlate{0.560f, 0.545f, 0.505f};
+static const Vec3 kGravel{0.158f, 0.156f, 0.153f};  
+static const float kRoadX = 2.6f;    
+static const float kRoadHalf = 2.7f;    
+static const float kRoadY = 0.030f;
+
+// Looking up the corridor is the shot, except at the cross street, where the
+// eye glances down each arm as it passes the mouth the way a driver checks the
+// side road, then picks the corridor back up and carries on.
+//
+// Each look aims at a point 24 m along the arm from the junction centre rather
+// than turning by a fixed yaw. A fixed angle is only right for one eye position:
+// the dolly covers 2.6 m a second, so the same yaw a second earlier points
+// across the front gardens of the near corner and the frame fills with a house
+// wall instead of the street. The arm point also carries its own height, a
+// little above the road, because the corridor's look point is 26 m up the run
+// and deliberately raised to hold the wire web in frame: reusing that pitch
+// down a side street pushed the road onto the bottom edge.
+static Vec3 CrossLookPoint(float t, const Vec3 &eye, const Vec3 &corridorLook) {
+  const float kSpeed = 2.6f;
+  const float tJ = (kCrossZ - 4.0f) / kSpeed;   // eye level with the junction
+  const float u = t - tJ;                       // seconds either side of that
+  if (u <= -2.0f || u >= 7.0f) return corridorLook;
+  auto seg = [u](float a, float b) {
+    float f = (u - a) / (b - a);
+    f = std::min(std::max(f, 0.0f), 1.0f);
+    return f * f * (3.0f - 2.0f * f);
+  };
+  float w;
+  if (u < 0.0f) w = seg(-2.0f, -0.7f);
+  else if (u < 1.5f) w = 1.0f - 2.0f * seg(0.0f, 1.5f);
+  else w = -(1.0f - seg(3.8f, 7.0f));
+  if (w == 0.0f) return corridorLook;
+  const float armX = w > 0.0f ? kRoadX + 24.0f : kRoadX - 24.0f;
+  const float a = std::fabs(w);
+  const Vec3 arm{armX, eye.y + 1.35f, kCrossZ};
+  return {corridorLook.x + (arm.x - corridorLook.x) * a,
+          corridorLook.y + (arm.y - corridorLook.y) * a,
+          corridorLook.z + (arm.z - corridorLook.z) * a};
+}
+
+static const float kPaintY = 0.050f;
+static const float kKerbTopY = 0.190f;
+static bool gXformOn = false;
+static float gXfS = 0.0f, gXfC = 1.0f, gXfPx = 0.0f, gXfPz = 0.0f;
+static void BeginCrossFrame(float px, float pz) {
+  gXformOn = true;
+  gXfS = 1.0f;   // +90 degrees: local +Z becomes world +X
+  gXfC = 0.0f;
+  gXfPx = px;
+  gXfPz = pz;
+}
+static void EndCrossFrame() { gXformOn = false; }
+static Vec3 XformPoint(const Vec3 &v) {
+  if (!gXformOn) return v;
+  return {gXfPx + v.x * gXfC + v.z * gXfS, v.y, gXfPz - v.x * gXfS + v.z * gXfC};
+}
+static Vec3 XformNormal(const Vec3 &n) {
+  if (!gXformOn) return n;
+  return {n.x * gXfC + n.z * gXfS, n.y, -n.x * gXfS + n.z * gXfC};
+}
+
+static void PushVert(const Vec3 &p, const Vec3 &n, const Vec3 &c,
+                     float mat = kMatPaint, float alpha = 1.0f) {
+  const Vec3 pp = XformPoint(p);
+  const Vec3 nn = XformNormal(n);
+  gVerts.push_back({pp.x, pp.y, pp.z, nn.x, nn.y, nn.z, c.x, c.y, c.z, mat, alpha});
+}
+static void AddCylinder(const Vec3 &base, const Vec3 &top, float rBase, float rTop,
+                        int segs, const Vec3 &color, float mat = kMatPaint) {
+  Vec3 axis = Vec3Norm(Vec3Sub(top, base));
+  Vec3 helper = std::abs(axis.y) > 0.9f ? Vec3{1, 0, 0} : Vec3{0, 1, 0};
+  Vec3 s = Vec3Norm(Vec3Cross(axis, helper));
+  Vec3 u = Vec3Cross(axis, s);
+  unsigned int start = (unsigned int)gVerts.size();
+  for (int i = 0; i <= segs; i++) {
+    float a = (float)i / segs * 6.2831853f;
+    Vec3 dir = Vec3Add(Vec3Scale(s, std::cos(a)), Vec3Scale(u, std::sin(a)));
+    Vec3 n = dir;
+    PushVert(Vec3Add(base, Vec3Scale(dir, rBase)), n, color, mat);
+    PushVert(Vec3Add(top, Vec3Scale(dir, rTop)), n, color, mat);
+  }
+  for (int i = 0; i < segs; i++) {
+    unsigned int a = start + (unsigned int)i * 2;
+    gIdx.push_back(a); gIdx.push_back(a + 1); gIdx.push_back(a + 2);
+    gIdx.push_back(a + 1); gIdx.push_back(a + 3); gIdx.push_back(a + 2);
+  }
+  for (int cap = 0; cap < 2; cap++) {
+    Vec3 c = cap ? top : base;
+    Vec3 n = cap ? axis : Vec3Scale(axis, -1.0f);
+    float r = cap ? rTop : rBase;
+    unsigned int ci = (unsigned int)gVerts.size();
+    PushVert(c, n, color, mat);
+    for (int i = 0; i <= segs; i++) {
+      float a = (float)i / segs * 6.2831853f;
+      Vec3 dir = Vec3Add(Vec3Scale(s, std::cos(a)), Vec3Scale(u, std::sin(a)));
+      PushVert(Vec3Add(c, Vec3Scale(dir, r)), n, color, mat);
+    }
+    for (int i = 0; i < segs; i++) {
+      unsigned int a = ci + 1 + (unsigned int)i;
+      if (cap) { gIdx.push_back(ci); gIdx.push_back(a); gIdx.push_back(a + 1); }
+      else     { gIdx.push_back(ci); gIdx.push_back(a + 1); gIdx.push_back(a); }
+    }
+  }
+}
+
+static void AddWire(const Vec3 &a, const Vec3 &b, float sag, float radius,
+                    int samples, const Vec3 &color, float mat = kMatCable);
+
+static Vec3 WirePoint(const Vec3 &a, const Vec3 &b, float sag, float t) {
+  Vec3 delta = Vec3Sub(b, a);
+  float len = Vec3Len(delta);
+  if (len < 1e-3f) return a;
+  Vec3 dir = Vec3Scale(delta, 1.0f / len);
+  Vec3 side = Vec3PerpTo(dir);
+  Vec3 up = Vec3Norm(Vec3Cross(side, dir));
+  float halfSpan = len * 0.5f;
+  Vec3 mid = Vec3Add(a, Vec3Scale(delta, 0.5f));
+  float x = (t - 0.5f) * len;
+  float y = sag * (1.0f - 4.0f * (t - 0.5f) * (t - 0.5f));
+  float tail = sag * 0.06f * (std::cosh(x / (halfSpan * 0.72f)) - 1.0f)
+             / (float)std::cosh(halfSpan / (halfSpan * 0.72f));
+  return Vec3Add(Vec3Add(mid, Vec3Scale(dir, x)), Vec3Scale(up, -y - tail));
+}
+
+static std::vector<Vec3> gDropAnchors;
+static void AddTelecomBundle(const Vec3 &a, const Vec3 &b, int seed,
+                             float radius, int samples, const Vec3 &color) {
+  // Bundles run level pole to pole, like the conductors above them.
+  const float sag = 0.0f;
+  AddWire(a, b, sag, radius, samples, color, kMatCable);
+  int drops = 2 + (seed % 2);                    
+  for (int i = 0; i < drops; i++) {
+    float t = 0.18f + 0.62f * (float)((seed * 13 + i * 29) % 100) / 100.0f;
+    Vec3 peel = WirePoint(a, b, sag, t);
+    Vec3 p{peel.x, peel.y - 0.035f, peel.z};
+    AddCylinder(Vec3Add(peel, Vec3{0, -0.035f, 0}), Vec3Add(peel, Vec3{0, 0.035f, 0}),
+                0.030f, 0.030f, 6, kMetal, kMatMetal);
+    int best = -1;
+    float bestD = 1e9f;
+    const size_t n = gDropAnchors.size();
+    for (size_t kk = 0; kk < n; kk++) {
+      const Vec3 &q = gDropAnchors[(kk + (size_t)seed * 3 + (size_t)i) % n];
+      float dxz = std::sqrt((q.x - p.x) * (q.x - p.x) + (q.z - p.z) * (q.z - p.z));
+      if (dxz > 11.0f || q.y > p.y - 1.6f) continue;   // too far / uphill
+      if (dxz < bestD) { bestD = dxz; best = (int)((kk + (size_t)seed * 3 +
+                                                   (size_t)i) % n); }
+    }
+    if (best >= 0) {
+      const Vec3 &q = gDropAnchors[best];
+      AddWire(p, q, 0.16f + 0.10f * (float)(i % 2), radius * 0.55f, 9, color,
+              kMatCable);
+    } else {
+      float len = 1.05f + 0.85f * (float)((seed * 23 + i * 13) % 100) / 100.0f;
+      Vec3 q{p.x, p.y - len, p.z};
+      AddWire(p, q, 0.08f, radius * 0.55f, 5, color, kMatCable);
+      AddCylinder(q, Vec3Add(q, Vec3{0, -0.11f, 0}), 0.030f, 0.022f, 6,
+                  kCableOld, kMatMetal);
+      AddCylinder(Vec3Add(q, Vec3{0, -0.01f, 0}), Vec3Add(q, Vec3{0, 0.06f, 0}),
+                  0.026f, 0.026f, 6, kCeramic, kMatCeramic);
+    }
+  }
+}
+
+
+static void AddWire(const Vec3 &a, const Vec3 &b, float sag, float radius,
+                    int samples, const Vec3 &color, float mat) {
+  Vec3 delta = Vec3Sub(b, a);
+  float len = Vec3Len(delta);
+  if (len < 1e-3f) return;
+
+  std::vector<Vec3> centres(samples + 1);
+  for (int i = 0; i <= samples; i++) {
+    centres[i] = WirePoint(a, b, sag, (float)i / samples);
+  }
+  unsigned int start = (unsigned int)gVerts.size();
+  for (int i = 0; i <= samples; i++) {
+    Vec3 t0 = centres[i < samples ? i + 1 : i];
+    Vec3 t1 = centres[i > 0 ? i - 1 : i];
+    Vec3 tang = Vec3Norm(Vec3Sub(t0, t1));
+    Vec3 s2 = Vec3PerpTo(tang);
+    Vec3 u2 = Vec3Norm(Vec3Cross(s2, tang));
+    for (int k = 0; k < 4; k++) {
+      float a2 = (float)k * 1.5707963f;
+      Vec3 n = Vec3Add(Vec3Scale(s2, std::cos(a2)), Vec3Scale(u2, std::sin(a2)));
+      PushVert(Vec3Add(centres[i], Vec3Scale(n, radius)), n, color, mat);
+    }
+  }
+  for (int i = 0; i < samples; i++) {
+    unsigned int r0 = start + (unsigned int)i * 4;
+    unsigned int r1 = r0 + 4;
+    for (int k = 0; k < 4; k++) {
+      unsigned int p0 = r0 + (unsigned int)k;
+      unsigned int p1 = r0 + (unsigned int)((k + 1) % 4);
+      unsigned int q0 = r1 + (unsigned int)k;
+      unsigned int q1 = r1 + (unsigned int)((k + 1) % 4);
+      gIdx.push_back(p0); gIdx.push_back(q0); gIdx.push_back(q1);
+      gIdx.push_back(p0); gIdx.push_back(q1); gIdx.push_back(p1);
+    }
+  }
+}
+
+static void AddBox(const Vec3 &center, const Vec3 &half, const Vec3 &color,
+                   float mat = kMatPaint) {
+  static const int quads[6][4] = {
+      {0, 1, 3, 2}, {4, 6, 7, 5}, {0, 4, 5, 1},
+      {2, 3, 7, 6}, {0, 2, 6, 4}, {1, 5, 7, 3}};
+  static const Vec3 norms[6] = {{0, 0, 1},  {0, 0, -1}, {1, 0, 0},
+                                {-1, 0, 0}, {0, 1, 0},  {0, -1, 0}};
+  Vec3 c[8];
+  int m = 0;
+  for (int dz = -1; dz <= 1; dz += 2)
+    for (int dy = -1; dy <= 1; dy += 2)
+      for (int dx = -1; dx <= 1; dx += 2)
+        c[m++] = {center.x + half.x * dx, center.y + half.y * dy, center.z + half.z * dz};
+  for (int q = 0; q < 6; q++) {
+    unsigned int s = (unsigned int)gVerts.size();
+    for (int k = 0; k < 4; k++) PushVert(c[quads[q][k]], norms[q], color, mat);
+    gIdx.push_back(s); gIdx.push_back(s + 1); gIdx.push_back(s + 2);
+    gIdx.push_back(s); gIdx.push_back(s + 2); gIdx.push_back(s + 3);
+  }
+}
+
+struct PoleSpec {
+  float x, z; float height; bool transformer; bool serviceSpool;
+  float leanX, leanZ;
+};
+static Vec3 PoleAxisAt(const PoleSpec &p, float h) {
+  float f = h / p.height;
+  return {p.x + p.leanX * f, h, p.z + p.leanZ * f};
+}
+static const float kShaftRBase = 0.185f;
+static const float kShaftRTop  = 0.112f;
+static float TrunkRadius(const PoleSpec &p, float h) {
+  float f = h / p.height;
+  return kShaftRBase + (kShaftRTop - kShaftRBase) * f;
+}
+
+// Where a span with no insulator to hang from actually meets the shaft.
+// A span that ends on PoleAxisAt() disappears into the pole and looks attached;
+// one that stops a fixed offset away from the axis (0.2 m, 0.9 m, whatever the
+// scatter picked) leaves a gap of daylight and reads as hanging in midair.
+// This returns the point on the trunk's surface facing `toward`, so the run
+// visibly starts and stops on the pole it names.
+static Vec3 PoleSurfaceToward(const PoleSpec &p, float h, const Vec3 &toward) {
+  const Vec3 axis = PoleAxisAt(p, h);
+  const float dx = toward.x - axis.x;
+  const float dz = toward.z - axis.z;
+  const float d = std::sqrt(dx * dx + dz * dz);
+  if (d < 1e-4f) return axis;
+  const float r = TrunkRadius(p, h) + 0.012f;  // the cable sits on the surface
+  return {axis.x + dx / d * r, h, axis.z + dz / d * r};
+}
+static std::vector<PoleSpec> gLineA, gLineB;
+// Each pole's hardware reaches out to one side only, over the road. Every
+// function below takes a reach measured from the shaft toward that side, so
+// the arm geometry and the wire attachment cannot drift apart.
+static float PoleRoadSide(const PoleSpec &p) { return p.x < kRoadX ? 1.0f : -1.0f; }
+// How far each bracket reaches from the shaft, and where the pins sit along it.
+// The spans below read the same numbers, so hardware and conductor stay put
+// together.
+static const float kArmReach = 1.25f;
+static const float kArmPins[3] = {0.45f, 0.82f, 1.14f};
+static const float kArm2Reach = 0.95f;
+static const float kArm2Pins[2] = {0.32f, 0.78f};
+static const float kTopBracketReach = 0.68f;
+static const float kTopSpools[2] = {0.26f, 0.60f};
+static const float kTelecomReach = 0.95f;
+static const float kTelecomPins[3] = {0.14f, 0.48f, 0.82f};
+static Vec3 TelecomBracketTop(const PoleSpec &p, float reach) {
+  float telY = p.height - 0.55f - 1.30f;
+  Vec3 a = PoleAxisAt(p, telY);
+  return {a.x + PoleRoadSide(p) * reach, telY + 0.15f, a.z};
+}
+static Vec3 ArmInsulatorTop(const PoleSpec &p, float reach) {
+  Vec3 a = PoleAxisAt(p, p.height - 0.25f);
+  return {a.x + PoleRoadSide(p) * reach, p.height - 0.25f, a.z};
+}
+static Vec3 PoleTopInsulatorTop(const PoleSpec &p) {
+  Vec3 a = PoleAxisAt(p, p.height + 0.24f);
+  return {a.x, p.height + 0.24f, a.z};
+}
+static Vec3 TopBracketInsulatorTop(const PoleSpec &p, float reach) {
+  Vec3 a = PoleAxisAt(p, p.height + 0.24f);
+  return {a.x + PoleRoadSide(p) * reach, p.height + 0.24f, a.z};
+}
+static Vec3 Arm2InsulatorTop(const PoleSpec &p, float reach) {
+  Vec3 a = PoleAxisAt(p, p.height - 0.87f);
+  return {a.x + PoleRoadSide(p) * reach, p.height - 0.87f, a.z};
+}
+
+static void AddInsulator(const Vec3 &ib) {
+  AddCylinder(ib, Vec3Add(ib, Vec3{0, 0.055f, 0}), 0.040f, 0.034f, 6, kMetal,
+              kMatMetal);
+  float iy = ib.y + 0.055f;
+  for (int i = 0; i < 3; i++) {
+    float f = (float)i;
+    AddCylinder({ib.x, iy, ib.z}, {ib.x, iy + 0.036f, ib.z}, 0.044f - 0.003f * f,
+                0.060f - 0.005f * f, 8, kCeramic, kMatCeramic);
+    iy += 0.036f;
+  }
+  AddCylinder({ib.x, iy, ib.z}, {ib.x, iy + 0.050f, ib.z}, 0.050f, 0.030f, 8,
+              kCeramic, kMatCeramic);
+  Vec3 top = Vec3Add(ib, Vec3{0, 0.205f, 0});
+  for (float s : {-1.0f, 1.0f})
+    AddWire(top, {ib.x + s * 0.080f, ib.y + 0.150f, ib.z + 0.030f}, 0.004f,
+            0.006f, 3, kCable, kMatCable);
+}
+
+static void AddStepBolts(const PoleSpec &p, float from, float to, float side) {
+  int i = 0;
+  for (float h = from; h <= to + 1e-3f; h += 0.30f, i++) {
+    float s = (i & 1) ? -side : side;
+    Vec3 a = PoleAxisAt(p, h);
+    float r = TrunkRadius(p, h);
+    AddCylinder({a.x + s * (r - 0.02f), h, a.z}, {a.x + s * (r + 0.10f), h, a.z},
+                0.024f, 0.019f, 5, kSteelArm, kMatSteel);
+  }
+}
+
+static void AddGuyWire(const PoleSpec &p, float side, float zSign) {
+  float hAtt = p.height - 0.95f;
+  Vec3 att = PoleAxisAt(p, hAtt);
+  float r = TrunkRadius(p, hAtt);
+  att.x += side * (r + 0.11f);
+  AddBox({att.x - side * 0.06f, att.y, att.z}, {0.05f, 0.13f, 0.09f}, kSteelArm,
+         kMatSteel);
+  Vec3 mid{att.x + side * 0.13f, att.y - 0.44f, att.z + zSign * 0.28f};
+  AddCylinder(att, mid, 0.026f, 0.023f, 5, kSteelGalv, kMatSteel);
+  Vec3 anc{p.x + side * 0.62f, 0.34f, p.z + zSign * 3.40f};
+  AddWire(mid, anc, 0.03f, 0.015f, 5, kSteelGalv, kMatSteel);
+  AddCylinder({anc.x - side * 0.30f, -0.10f, anc.z}, {anc.x, 0.42f, anc.z},
+              0.042f, 0.032f, 6, kSteelGalv, kMatSteel);
+  AddBox({anc.x - side * 0.13f, 0.14f, anc.z}, {0.36f, 0.14f, 0.36f},
+         {0.230f, 0.222f, 0.208f}, kMatPaint);
+}
+static void AddSlackCoil(const PoleSpec &p, float h, float side, int turns,
+                         float radius, float pitch) {
+  float r0 = TrunkRadius(p, h);
+  Vec3 a = PoleAxisAt(p, h);
+  float cx = a.x + side * (r0 + radius);
+  const int steps = turns * 12;
+  const float coilRun = (float)turns * radius * 0.62f;
+  AddCylinder({a.x + side * (r0 - 0.02f), h + pitch * 0.5f, a.z},
+              {cx, h + pitch * 0.5f, a.z}, 0.022f, 0.022f, 5, kSteelArm,
+              kMatSteel);
+  Vec3 prev{cx + radius * 0.28f, h + pitch * 0.5f, a.z};
+  for (int i = 1; i <= steps; i++) {
+    float t = (float)i / (float)steps;
+    float ang = t * (float)turns * 6.28318f;
+    Vec3 cur{cx + radius * 0.28f * std::cos(ang),
+             h + pitch * 0.5f + radius * std::sin(ang),
+             a.z + coilRun * t};
+    AddWire(prev, cur, 0.0f, 0.0115f, 2, kCable, kMatCable);
+    prev = cur;
+  }
+  AddWire(prev, {a.x + side * (r0 + 0.03f), h + pitch * 0.5f + 0.06f, a.z},
+          0.05f, 0.0115f, 8, kCable, kMatCable);
+}
+
+static void AddSlackLoop(const PoleSpec &p, float h, float side, float radius) {
+  float r0 = TrunkRadius(p, h);
+  Vec3 a = PoleAxisAt(p, h);
+  const int steps = 22;
+  Vec3 prev = a;
+  for (int i = 1; i <= steps; i++) {
+    float t = (float)i / (float)steps;
+    float ang = 3.14159f * t;
+    Vec3 cur{a.x + side * (r0 + 0.10f + radius * std::sin(ang) * 0.85f),
+             h - radius * (1.0f - std::cos(ang)) * 0.5f,
+             a.z};
+    AddWire(prev, cur, 0.0f, 0.0115f, 2, kCable, kMatCable);
+    prev = cur;
+  }
+  AddWire(prev, a, 0.0f, 0.0115f, 2, kCable, kMatCable);
+}
+static void AddPylon(float x, float z, float height) {
+  const Vec3 steel{0.170f, 0.172f, 0.180f};
+  const Vec3 galv{0.215f, 0.220f, 0.232f};
+  const float footHalf = height * 0.175f;   
+  const float kneeY = height * 0.34f;      
+  const float kneeHalf = footHalf * 0.46f;
+  const float topHalf = height * 0.048f;
+  for (int c = 0; c < 4; c++) {
+    float sx = (c == 0 || c == 3) ? -1.0f : 1.0f;
+    float sz = (c < 2) ? -1.0f : 1.0f;
+    AddBox({x + sx * footHalf, 0.16f, z + sz * footHalf},
+           {0.78f, 0.16f, 0.78f}, {0.255f, 0.250f, 0.238f}, kMatConcrete);
+  }
+  for (int c = 0; c < 4; c++) {
+    float sx = (c == 0 || c == 3) ? -1.0f : 1.0f;
+    float sz = (c < 2) ? -1.0f : 1.0f;
+    AddCylinder({x + sx * footHalf, 0.12f, z + sz * footHalf},
+                {x + sx * kneeHalf, kneeY, z + sz * kneeHalf}, 0.195f,
+                0.145f, 5, steel, kMatSteel);
+  }
+  for (int c = 0; c < 4; c++) {
+    float sx = (c == 0 || c == 3) ? -1.0f : 1.0f;
+    float sz = (c < 2) ? -1.0f : 1.0f;
+    AddCylinder({x + sx * kneeHalf, kneeY, z + sz * kneeHalf},
+                {x + sx * topHalf, height, z + sz * topHalf}, 0.145f, 0.095f,
+                5, steel, kMatSteel);
+  }
+  for (int s = 0; s < 4; s++) {
+    float ax = (s == 0 || s == 3) ? -kneeHalf : kneeHalf;
+    float az = (s < 2) ? -kneeHalf : kneeHalf;
+    AddCylinder({x + ax, kneeY, z + az}, {x - ax, kneeY, z + az}, 0.105f,
+                0.105f, 4, steel, kMatSteel);
+    AddCylinder({x + ax, kneeY, z + az}, {x + ax, kneeY, z - az}, 0.105f,
+                0.105f, 4, steel, kMatSteel);
+  }
+  for (float t = 0.0f; t < 0.94f; t += 0.235f) {
+    float h = kneeY * (t + 0.118f);
+    float hb = footHalf + (kneeHalf - footHalf) * ((t + 0.118f));
+    for (int s = 0; s < 4; s++) {
+      int n = (s + 1) & 3;
+      float a0x = (s == 0 || s == 3) ? -hb : hb;
+      float a0z = (s < 2) ? -hb : hb;
+      float a1x = (n == 0 || n == 3) ? -hb : hb;
+      float a1z = (n < 2) ? -hb : hb;
+      AddCylinder({x + a0x, h, z + a0z}, {x + a1x, h + kneeY * 0.235f,
+                                         z + a1z}, 0.085f, 0.085f, 3, steel,
+                  kMatSteel);
+    }
+  }
+  auto crossarm = [&](float y, float halfLen) {
+    AddBox({x, y + 0.38f, z}, {halfLen, 0.38f, 0.42f}, steel, kMatSteel);
+    AddBox({x, y - 0.34f, z}, {halfLen, 0.34f, 0.38f}, steel, kMatSteel);
+    int bays = (int)(halfLen / 1.9f);
+    for (int b = -bays; b <= bays; b++) {
+      float bx = b * 1.9f;
+      AddCylinder({x + bx, y - 0.34f, z}, {x + bx, y + 0.38f, z}, 0.105f,
+                  0.105f, 4, steel, kMatSteel);
+      if (std::fabs(bx) > topHalf + 0.4f && std::fabs(bx) < halfLen - 1.0f) {
+        float sgn = bx < 0.0f ? -1.0f : 1.0f;
+        AddCylinder({x + bx, y - 0.34f, z},
+                    {x + bx - sgn * 1.9f, y - 1.45f, z}, 0.085f, 0.085f, 3,
+                    steel, kMatSteel);
+      }
+    }
+  };
+  const float upperY = height * 0.735f, lowerY = height * 0.545f;
+  crossarm(upperY, height * 0.345f);
+  crossarm(lowerY, height * 0.265f);
+
+  const Vec3 shed{0.300f, 0.288f, 0.262f};  
+  auto insulator = [&](float ix, float iy) {
+    AddBox({ix, iy + 0.13f, z}, {0.24f, 0.19f, 0.24f}, galv, kMatSteel);
+    const float drop = 1.55f;             
+    AddCylinder({ix, iy - 0.05f, z}, {ix, iy - drop - 0.05f, z}, 0.055f,
+                0.046f, 5, steel, kMatSteel);
+    const int sheds = 7;
+    for (int i = 0; i < sheds; i++) {
+      float t = (float)(i + 1) / (float)(sheds + 1);
+      float y = iy - 0.05f - drop * t;
+      float rr = 0.150f - 0.052f * t;     
+      AddCylinder({ix, y - 0.042f, z}, {ix, y + 0.042f, z}, rr, rr, 6,
+                  shed, kMatCeramic);
+    }
+    AddCylinder({ix, iy - drop - 0.04f, z}, {ix, iy - drop - 0.34f, z},
+                0.050f, 0.040f, 6, steel, kMatSteel);
+  };
+  {
+    const float uh = height * 0.345f, lh = height * 0.265f;
+    for (float f : {0.94f, 0.66f, 0.38f})
+      insulator(x + uh * f, upperY + 0.02f);
+    for (float f : {0.90f, 0.58f})
+      insulator(x - lh * f, lowerY + 0.02f);
+  }
+}
+
+// ---------------------------------------------------- modern pole hardware
+static void AddConcreteShaft(const PoleSpec &p) {
+  const float jointH = p.height * 0.46f;
+  Vec3 b = PoleAxisAt(p, kGroundY);
+  Vec3 m = PoleAxisAt(p, jointH);
+  Vec3 t = PoleAxisAt(p, p.height);
+  float rb = TrunkRadius(p, kGroundY);
+  float rm = TrunkRadius(p, jointH);
+  float rt = TrunkRadius(p, p.height);
+  AddCylinder(b, m, rb, rm, 14, kConcreteGrey, kMatConcrete);
+  AddCylinder(m, t, rm * 0.992f, rt, 12, kConcreteGrey, kMatConcrete);
+  // the joint between the two pours, wrapped in a galvanised collar
+  AddCylinder({m.x, jointH - 0.055f, m.z}, {m.x, jointH + 0.055f, m.z},
+              rm + 0.014f, rm + 0.014f, 12, kSteelGalv, kMatMetal);
+  // band clamps where the arm brackets, riser and guy hardware take hold
+  for (float h : {1.10f, 2.30f, p.height - 2.55f, p.height - 0.95f}) {
+    Vec3 c = PoleAxisAt(p, h);
+    float r = TrunkRadius(p, h);
+    AddCylinder({c.x, h - 0.030f, c.z}, {c.x, h + 0.030f, c.z},
+                r + 0.011f, r + 0.011f, 10, kSteelGalv, kMatMetal);
+  }
+}
+
+static void AddRiserDuct(const PoleSpec &p, float side) {
+  const float ductR = 0.038f;
+  const Vec3 duct{0.128f, 0.126f, 0.120f};
+  const float h0 = 0.26f, h1 = p.height - 1.05f;
+  Vec3 a = PoleAxisAt(p, h0);
+  Vec3 b = PoleAxisAt(p, h1);
+  a.x -= side * (TrunkRadius(p, h0) + ductR + 0.006f);
+  b.x -= side * (TrunkRadius(p, h1) + ductR + 0.006f);
+  AddCylinder(a, b, ductR, ductR, 8, duct, kMatMetal);
+  for (float h = 0.75f; h < h1; h += 1.35f) {
+    Vec3 c = PoleAxisAt(p, h);
+    float r = TrunkRadius(p, h);
+    AddBox({c.x - side * (r + ductR + 0.012f), h, c.z}, {0.052f, 0.024f, 0.050f},
+           kSteelGalv, kMatSteel);
+  }
+  // the sweep where the duct turns into the ground, then a service box
+  AddCylinder(a, {a.x + side * 0.13f, 0.055f, a.z}, ductR, ductR * 0.92f, 8, duct,
+              kMatMetal);
+  Vec3 sb = PoleAxisAt(p, 1.75f);
+  sb.x -= side * (TrunkRadius(p, 1.75f) + ductR + 0.075f);
+  AddBox(sb, {0.085f, 0.145f, 0.115f}, {0.180f, 0.178f, 0.170f}, kMatMetal);
+  AddBox({sb.x - side * 0.088f, sb.y, sb.z}, {0.010f, 0.105f, 0.085f},
+         {0.240f, 0.238f, 0.230f}, kMatPaint);
+}
+
+static void AddFiberClosure(const PoleSpec &p, float side) {
+  // The black splice closure an aerial fibre run leaves on the shaft, with a
+  // few metres of spare cable coiled under it.
+  Vec3 a = PoleAxisAt(p, 6.35f);
+  float r = TrunkRadius(p, 6.35f);
+  const Vec3 shell{0.062f, 0.062f, 0.060f};
+  AddCylinder({a.x + side * (r - 0.01f), 6.35f, a.z},
+              {a.x + side * (r + 0.10f), 6.35f, a.z}, 0.030f, 0.030f, 6, kMetal,
+              kMatMetal);
+  AddBox({a.x + side * (r + 0.20f), 6.30f, a.z}, {0.075f, 0.145f, 0.085f},
+         shell, kMatMetal);
+  AddBox({a.x + side * (r + 0.20f), 6.46f, a.z}, {0.062f, 0.020f, 0.070f},
+         {0.105f, 0.104f, 0.100f}, kMatMetal);
+  // spare fibre loop hanging off the same bracket
+  const int steps = 16;
+  Vec3 prev{a.x + side * (r + 0.24f), 6.15f, a.z};
+  for (int i = 1; i <= steps; i++) {
+    float t = (float)i / (float)steps;
+    float ang = 3.14159f * t;
+    Vec3 cur{a.x + side * (r + 0.24f + 0.16f * std::sin(ang)),
+             6.15f - 0.30f * (1.0f - std::cos(ang)) * 0.5f, a.z + 0.30f * t};
+    AddWire(prev, cur, 0.0f, 0.009f, 2, kCable, kMatCable);
+    prev = cur;
+  }
+  AddWire(prev, {a.x + side * (r + 0.02f), 6.05f, a.z + 0.30f}, 0.02f, 0.009f,
+          4, kCable, kMatCable);
+}
+
+static void AddPolePlates(const PoleSpec &p, float side) {
+  Vec3 a = PoleAxisAt(p, 2.55f);
+  float r = TrunkRadius(p, 2.55f);
+  // pole number / owner plate
+  AddBox({a.x + side * (r + 0.014f), 2.55f, a.z}, {0.016f, 0.155f, 0.105f},
+         {0.760f, 0.752f, 0.712f}, kMatPaint);
+  AddBox({a.x + side * (r + 0.026f), 2.64f, a.z}, {0.008f, 0.030f, 0.095f},
+         {0.085f, 0.250f, 0.135f}, kMatPaint);
+  // the yellow anti-climb marker a real pole wears near its foot
+  Vec3 b = PoleAxisAt(p, 0.62f);
+  float r2 = TrunkRadius(p, 0.62f);
+  AddCylinder({b.x, 0.56f, b.z}, {b.x, 0.68f, b.z}, r2 + 0.008f, r2 + 0.008f, 10,
+              {0.620f, 0.560f, 0.150f}, kMatPaint);
+}
+
+static void AddCutoutBank(const PoleSpec &p, float armY, float side) {
+  const Vec3 bracket{0.230f, 0.232f, 0.236f};
+  const Vec3 shell{0.400f, 0.398f, 0.386f};
+  float by = armY - 1.60f;
+  Vec3 bc = PoleAxisAt(p, by);
+  float br = TrunkRadius(p, by);
+  AddBox({bc.x + side * (br + 0.34f), by, bc.z}, {0.30f, 0.028f, 0.032f},
+         bracket, kMatMetal);
+  AddCylinder({bc.x + side * br, by - 0.16f, bc.z},
+              {bc.x + side * (br + 0.30f), by - 0.02f, bc.z}, 0.024f, 0.024f, 5,
+              bracket, kMatMetal);
+  for (int i = 0; i < 3; i++) {
+    float dz = (float)(i - 1) * 0.34f;
+    Vec3 ct{bc.x + side * (br + 0.60f), by - 0.06f, bc.z + dz};
+    AddBox({ct.x, ct.y + 0.10f, ct.z}, {0.055f, 0.045f, 0.055f}, bracket,
+           kMatMetal);
+    AddCylinder({ct.x, ct.y - 0.05f, ct.z}, {ct.x, ct.y + 0.07f, ct.z}, 0.030f,
+                0.034f, 6, kMetal, kMatMetal);
+    AddCylinder({ct.x, ct.y - 0.30f, ct.z}, {ct.x, ct.y - 0.05f, ct.z}, 0.050f,
+                0.056f, 8, shell, kMatCeramic);
+    AddCylinder({ct.x, ct.y - 0.36f, ct.z}, {ct.x, ct.y - 0.30f, ct.z}, 0.062f,
+                0.048f, 8, kCeramic, kMatCeramic);
+    AddCylinder({ct.x, ct.y - 0.40f, ct.z}, {ct.x, ct.y - 0.36f, ct.z}, 0.026f,
+                0.026f, 6, kMetal, kMatMetal);
+    float reach = kArmPins[dz < -0.1f ? 0 : (dz > 0.1f ? 2 : 1)];
+    AddWire({ct.x, ct.y + 0.12f, ct.z}, ArmInsulatorTop(p, reach), 0.02f,
+            0.008f, 5, kCable, kMatCable);
+  }
+}
+
+static void AddTransformerBank(const PoleSpec &p, const Vec3 &armC, float armY,
+                               float side) {
+  const Vec3 tank{0.404f, 0.400f, 0.386f};
+  const Vec3 trim{0.300f, 0.298f, 0.288f};
+  const float canR = 0.295f, canH = 1.02f;
+  const float cx = armC.x + side * 0.70f;
+  const float cy = armY - 1.16f;
+  {
+    float br = TrunkRadius(p, armY - 0.52f);
+    Vec3 bc = PoleAxisAt(p, armY - 0.52f);
+    AddBox({bc.x + side * (br + 0.44f), armY - 0.52f, bc.z}, {0.50f, 0.045f, 0.55f},
+           kSteelArm, kMatSteel);
+    AddCylinder({bc.x + side * br, armY - 1.02f, bc.z},
+                {bc.x + side * (br + 0.42f), armY - 0.58f, bc.z}, 0.030f, 0.030f,
+                5, kSteelArm, kMatSteel);
+  }
+  for (float dz : {-0.36f, 0.36f}) {
+    Vec3 c{cx, cy, armC.z + dz};
+    for (float dx : {-0.14f, 0.14f})
+      AddBox({c.x + dx, armY - 0.59f, c.z}, {0.035f, 0.075f, 0.045f}, kSteelArm,
+             kMatSteel);
+    AddBox({c.x, armY - 0.63f, c.z}, {0.42f, 0.032f, 0.30f}, kSteelArm,
+           kMatSteel);
+    AddCylinder({c.x, c.y - canH * 0.5f, c.z}, {c.x, c.y + canH * 0.5f, c.z},
+                canR, canR * 0.985f, 16, tank, kMatMetal);
+    AddCylinder({c.x, c.y + canH * 0.5f, c.z},
+                {c.x, c.y + canH * 0.5f + 0.075f, c.z}, canR * 0.94f,
+                canR * 0.84f, 16, trim, kMatMetal);
+    AddCylinder({c.x, c.y - canH * 0.5f - 0.06f, c.z},
+                {c.x, c.y - canH * 0.5f + 0.02f, c.z}, canR * 0.90f, canR, 16,
+                trim, kMatMetal);
+    for (int f = 0; f < 7; f++) {
+      float fy = c.y - 0.38f + 0.13f * f;
+      AddBox({c.x, fy, c.z + canR + 0.048f}, {0.225f, 0.024f, 0.052f}, tank,
+             kMatMetal);
+      AddBox({c.x, fy, c.z - canR - 0.048f}, {0.225f, 0.024f, 0.052f}, tank,
+             kMatMetal);
+    }
+    // HV bushings on the lid, jumped across to the primary arm
+    for (float bz : {-0.15f, 0.15f}) {
+      Vec3 bt{c.x + side * 0.06f, c.y + canH * 0.5f + 0.07f, c.z + bz};
+      AddCylinder(bt, {bt.x, bt.y + 0.10f, bt.z}, 0.040f, 0.046f, 8, kCeramic,
+                  kMatCeramic);
+      AddCylinder({bt.x, bt.y + 0.10f, bt.z}, {bt.x, bt.y + 0.16f, bt.z},
+                  0.030f, 0.024f, 6, kMetal, kMatMetal);
+      AddWire({bt.x, bt.y + 0.17f, bt.z},
+              ArmInsulatorTop(p, bz < 0.0f ? kArmPins[1] : kArmPins[2]), 0.04f,
+              0.009f, 6, kCable, kMatCable);
+    }
+    // LV bushings and the service leads on the street side
+    for (float bz : {-0.11f, 0.11f}) {
+      Vec3 lt{c.x + side * (canR - 0.02f), c.y + 0.30f, c.z + bz};
+      AddCylinder({lt.x, lt.y, lt.z}, {lt.x + side * 0.09f, lt.y, lt.z}, 0.034f,
+                  0.028f, 6, kCeramic, kMatCeramic);
+      AddWire({lt.x + side * 0.10f, lt.y, lt.z},
+              {lt.x + side * 0.10f, lt.y - 0.75f, lt.z}, 0.02f, 0.008f, 5,
+              kCable, kMatCable);
+    }
+    // nameplate, and the tank's ground lead back to the shaft
+    AddBox({c.x + side * (canR + 0.02f), c.y + 0.06f, c.z},
+           {0.010f, 0.085f, 0.135f}, {0.560f, 0.545f, 0.500f}, kMatPaint);
+    AddWire({c.x + side * (canR + 0.01f), c.y - canH * 0.5f, c.z},
+            PoleAxisAt(p, 3.05f), 0.10f, 0.008f, 6, kSteelGalv, kMatCable);
+  }
+  // the LV neutrals of the two cans are tied together under the bank
+  AddWire({cx + side * 0.10f, cy + 0.30f, armC.z - 0.34f},
+          {cx + side * 0.10f, cy + 0.30f, armC.z + 0.34f}, 0.06f, 0.010f, 6,
+          kCable, kMatCable);
+}
+
+static void AddPole(const PoleSpec &p, bool concrete = false) {
+  Vec3 base = PoleAxisAt(p, kGroundY);
+  Vec3 top = PoleAxisAt(p, p.height);
+  const float side = PoleRoadSide(p);
+  if (concrete)
+    AddConcreteShaft(p);
+  else
+    AddCylinder(base, top, kShaftRBase, kShaftRTop, 12, kSteelGalv, kMatSteel);
+  AddCylinder({base.x, kGroundY - 0.02f, base.z}, {base.x, 0.10f, base.z},
+              0.52f, 0.34f, 8, {0.30f, 0.24f, 0.18f}, kMatGround);
+  AddCylinder({base.x, 0.03f, base.z}, {base.x, 0.29f, base.z}, 0.268f, 0.238f,
+              10, kSteelArm, kMatSteel);
+
+  float armY = p.height - 0.55f;
+  Vec3 armC = PoleAxisAt(p, armY);
+  // Slim channel steel: a tall slab read as a timber crossarm from the road.
+  // The arm is bolted on one side of the shaft only, so the pole reads as a
+  // bracket rather than a symmetrical T.
+  const float armMid = side * kArmReach * 0.5f;
+  AddBox({armC.x + armMid, armY, armC.z}, {kArmReach * 0.5f, 0.052f, 0.011f},
+         kSteelArm, kMatSteel);
+  AddBox({armC.x + armMid, armY + 0.050f, armC.z},
+         {kArmReach * 0.5f, 0.011f, 0.050f}, kSteelArm, kMatSteel);
+  AddBox({armC.x + armMid, armY - 0.050f, armC.z},
+         {kArmReach * 0.5f, 0.011f, 0.050f}, kSteelArm, kMatSteel);
+  float arm2Y = armY - 0.62f;
+  Vec3 arm2C = PoleAxisAt(p, arm2Y);
+  const float arm2Mid = side * kArm2Reach * 0.5f;
+  AddBox({arm2C.x + arm2Mid, arm2Y, arm2C.z},
+         {kArm2Reach * 0.5f, 0.052f, 0.011f}, kSteelArm, kMatSteel);
+  AddBox({arm2C.x + arm2Mid, arm2Y + 0.050f, arm2C.z},
+         {kArm2Reach * 0.5f, 0.011f, 0.046f}, kSteelArm, kMatSteel);
+  AddBox({arm2C.x + arm2Mid, arm2Y - 0.050f, arm2C.z},
+         {kArm2Reach * 0.5f, 0.011f, 0.046f}, kSteelArm, kMatSteel);
+  // a diagonal knee brace under the arm, flat bar this time
+  Vec3 brT = PoleAxisAt(p, armY - 0.05f);
+  Vec3 brB = PoleAxisAt(p, armY - 0.57f);
+  AddCylinder({brT.x + side * 0.30f, brT.y, brT.z + 0.05f},
+              {brB.x + side * 0.92f, brB.y, brB.z + 0.05f}, 0.028f, 0.028f, 6,
+              kSteelArm, kMatSteel);
+  // closed arm end and the U-bolt clamps that hold the channel steel on
+  AddBox({armC.x + side * kArmReach, armY, armC.z}, {0.032f, 0.092f, 0.064f},
+         kSteelArm, kMatSteel);
+  AddBox({armC.x + side * 0.16f, armY, armC.z}, {0.030f, 0.098f, 0.070f},
+         kMetal, kMatMetal);
+  AddBox({arm2C.x + side * 0.16f, arm2Y, arm2C.z}, {0.028f, 0.098f, 0.062f},
+         kMetal, kMatMetal);
+  // bolted arm-to-shaft clamps: two bands and a nut each
+  for (float by : {armY + 0.075f, arm2Y + 0.075f}) {
+    Vec3 ba = PoleAxisAt(p, by);
+    float br2 = TrunkRadius(p, by);
+    AddCylinder({ba.x, by - 0.030f, ba.z}, {ba.x, by + 0.030f, ba.z},
+                br2 + 0.035f, br2 + 0.035f, 8, kSteelArm, kMatSteel);
+  }
+  for (float reach : kArmPins)
+    AddInsulator({armC.x + side * reach, armY + 0.087f, armC.z});
+  for (float reach : kArm2Pins)
+    AddInsulator({arm2C.x + side * reach, arm2Y + 0.087f, arm2C.z});
+  // short top bracket above the primary arm, carrying the two spool insulators
+  // the service drops ride, plus the static wire that ties the corridor's
+  // pole tops together
+  {
+    Vec3 tb = PoleAxisAt(p, p.height + 0.02f);
+    AddBox({tb.x + side * kTopBracketReach * 0.5f, p.height + 0.02f, tb.z},
+           {kTopBracketReach * 0.5f, 0.055f, 0.055f}, kSteelArm, kMatSteel);
+    for (float reach : kTopSpools) {
+      AddBox({tb.x + side * reach, p.height + 0.10f, tb.z},
+             {0.055f, 0.040f, 0.070f}, kMetal, kMatMetal);
+      AddCylinder({tb.x + side * reach, p.height + 0.13f, tb.z},
+                  {tb.x + side * reach, p.height + 0.24f, tb.z}, 0.058f, 0.050f,
+                  8, kCeramic, kMatCeramic);
+    }
+    Vec3 stay = PoleAxisAt(p, p.height - 0.32f);
+    float sr = TrunkRadius(p, p.height - 0.32f);
+    for (float reach : kTopSpools)
+      AddCylinder({tb.x + side * reach, p.height - 0.01f, tb.z},
+                  {stay.x + side * reach * 0.30f, stay.y, stay.z + sr * 0.4f},
+                  0.022f, 0.022f, 4, kSteelArm, kMatSteel);
+  }
+  AddCylinder(top, Vec3Add(top, Vec3{0, 0.18f, 0}), 0.05f, 0.058f, 8, kCeramic,
+              kMatCeramic);
+  AddCylinder(Vec3Add(top, Vec3{0, 0.18f, 0}), Vec3Add(top, Vec3{0, 0.24f, 0}),
+              0.058f, 0.038f, 8, kCeramic, kMatCeramic);
+  AddCylinder({top.x + 0.06f, p.height - 0.20f, top.z},
+              {top.x + 0.13f, p.height + 0.60f, top.z}, 0.021f, 0.010f, 5,
+              kSteelGalv, kMatSteel);
+
+  {
+    const float eside = -side;
+    Vec3 prev = PoleAxisAt(p, 0.32f);
+    prev.x += eside * (TrunkRadius(p, 0.32f) + 0.024f);
+    AddWire(prev, {base.x + eside * 0.19f, 0.14f, base.z}, 0.01f, 0.012f, 3,
+            kSteelGalv, kMatCable);
+    for (float h = 1.4f; h <= 5.01f; h += 1.2f) {
+      Vec3 cur = PoleAxisAt(p, h);
+      cur.x += eside * (TrunkRadius(p, h) + 0.024f);
+      AddWire(prev, cur, 0.012f, 0.012f, 3, kSteelGalv, kMatCable);
+      Vec3 mid{(prev.x + cur.x) * 0.5f, (prev.y + cur.y) * 0.5f,
+               (prev.z + cur.z) * 0.5f};
+      Vec3 clip0 = PoleAxisAt(p, mid.y);   
+      AddCylinder(clip0, mid, 0.019f, 0.019f, 4, kSteelArm, kMatSteel);
+      prev = cur;
+    }
+  }
+
+  AddStepBolts(p, 3.15f, 6.15f, side);
+  {
+    Vec3 pa = PoleAxisAt(p, 2.35f);
+    float pr = TrunkRadius(p, 2.35f);
+    AddCylinder({pa.x + pr, 2.35f, pa.z}, {pa.x + pr + 0.035f, 2.35f, pa.z},
+                pr + 0.030f, pr + 0.030f, 8, kSteelArm, kMatSteel);
+    AddBox({pa.x + pr + 0.042f, 2.62f, pa.z}, {0.012f, 0.085f, 0.062f},
+           kSteelPlate, kMatMetal);
+    AddBox({pa.x + pr + 0.058f, 2.62f, pa.z}, {0.006f, 0.020f, 0.050f},
+           {0.075f, 0.070f, 0.065f}, kMatMetal);
+    AddBox({pa.x + pr + 0.058f, 2.545f, pa.z}, {0.006f, 0.012f, 0.050f},
+           {0.075f, 0.070f, 0.065f}, kMatMetal);
+  }
+  if (concrete && ((((int)(p.z * 0.5f)) % 2) == 0))
+    AddSlackCoil(p, 5.2f, -side, 6, 0.30f, 1.15f);
+  if (concrete && ((((int)(p.z * 0.7f)) % 3) == 1))
+    AddSlackLoop(p, 6.5f, side, 0.85f);
+  if (concrete && ((((int)(p.z * 1.3f)) % 3) == 0))
+    AddFiberClosure(p, side);
+  if ((((int)(p.z * 0.4f)) % 3) == 0) {
+    AddGuyWire(p, side, 1.0f);
+    if ((((int)(p.z * 0.8f)) % 5) == 0) AddGuyWire(p, side, -1.0f);
+  }
+
+  if (p.serviceSpool) {
+    Vec3 sa = PoleAxisAt(p, 5.4f);
+    float sr = TrunkRadius(p, 5.4f);
+    AddCylinder({sa.x - sr, 5.4f, sa.z}, {sa.x - sr - 0.10f, 5.4f, sa.z}, 0.035f,
+                0.035f, 6, kMetal, kMatMetal);
+    AddCylinder({sa.x - sr - 0.10f, 5.4f, sa.z}, {sa.x - sr - 0.13f, 5.4f, sa.z},
+                0.135f, 0.135f, 10, kSteelArm, kMatSteel);
+    AddCylinder({sa.x - sr - 0.13f, 5.4f, sa.z}, {sa.x - sr - 0.24f, 5.4f, sa.z},
+                0.135f, 0.135f, 10, kSteelArm, kMatSteel);
+    AddCylinder({sa.x - sr - 0.17f, 5.4f, sa.z}, {sa.x - sr - 0.22f, 5.4f, sa.z},
+                0.052f, 0.052f, 8, kMetal, kMatMetal);
+  }
+  float telY = armY - 1.30f;
+  Vec3 telC = PoleAxisAt(p, telY);
+  AddBox({telC.x + side * kTelecomReach * 0.5f, telY, telC.z},
+         {kTelecomReach * 0.5f, 0.05f, 0.014f}, kSteelArm, kMatSteel);
+  AddBox({telC.x + side * kTelecomReach * 0.5f, telY + 0.045f, telC.z},
+         {kTelecomReach * 0.5f, 0.012f, 0.048f}, kSteelArm, kMatSteel);
+  for (float reach : kTelecomPins) {
+    AddCylinder({telC.x + side * reach, telY + 0.05f, telC.z},
+                {telC.x + side * reach, telY + 0.15f, telC.z}, 0.038f, 0.032f,
+                6, kMetal, kMatMetal);
+  }
+  if (((int(p.z * 7.0f)) % 3) == 0) {
+    Vec3 ca = PoleAxisAt(p, 3.9f);
+    float cr = TrunkRadius(p, 3.9f);
+    float cx = ca.x + cr + 0.075f;
+    for (float by : {3.99f, 4.41f})
+      AddBox({ca.x + cr * 0.5f, by, ca.z}, {0.075f, 0.030f, 0.075f}, kSteelArm,
+             kMatSteel);
+    AddCylinder({cx, 3.9f, ca.z}, {cx, 4.5f, ca.z}, 0.11f, 0.11f, 8, kMetal,
+                kMatMetal);
+    AddCylinder({cx, 4.36f, ca.z}, {cx, 4.40f, ca.z}, 0.125f, 0.125f, 8,
+                kSteelArm, kMatSteel);
+    AddBox({cx, 4.06f, ca.z}, {0.055f, 0.045f, 0.115f}, kSteelArm, kMatSteel);
+  }
+
+  if (p.transformer) {
+    AddTransformerBank(p, armC, armY, side);
+    AddCutoutBank(p, armY, side);
+  }
+  if (concrete) {
+    AddRiserDuct(p, side);
+    AddPolePlates(p, side);
+  }
+}
+static void AddQuad(const Vec3 &p0, const Vec3 &p1, const Vec3 &p2,
+                    const Vec3 &p3, const Vec3 &color, float mat) {
+  Vec3 n = Vec3Norm(Vec3Cross(Vec3Sub(p1, p0), Vec3Sub(p3, p0)));
+  unsigned int s = (unsigned int)gVerts.size();
+  PushVert(p0, n, color, mat);
+  PushVert(p1, n, color, mat);
+  PushVert(p2, n, color, mat);
+  PushVert(p3, n, color, mat);
+  gIdx.push_back(s); gIdx.push_back(s + 1); gIdx.push_back(s + 2);
+  gIdx.push_back(s); gIdx.push_back(s + 2); gIdx.push_back(s + 3);
+}
+// A tuft of grass blades rather than a box: five to eight tapered quads
+// leaning out of the gutter. Real verge weeds read by silhouette, and a
+// boxed silhouette is the one thing that instantly says "primitive".
+static void AddWeedTuft(float x, float z, unsigned int seed) {
+  unsigned int s = seed;
+  auto rnd = [&]() {
+    s = s * 1664525u + 1013904223u;
+    return (float)((s >> 8) & 1023u) / 1023.0f;
+  };
+  int blades = 5 + (int)(rnd() * 4.0f);
+  for (int b = 0; b < blades; b++) {
+    float ang = rnd() * 6.2831853f;
+    float spread = 0.04f + 0.10f * rnd();
+    float bx = x + std::cos(ang) * spread;
+    float bz = z + std::sin(ang) * spread;
+    float hgt = 0.18f + 0.24f * rnd();
+    float w = 0.020f + 0.016f * rnd();
+    Vec3 side{-std::sin(ang), 0.0f, std::cos(ang)};
+    Vec3 tip{bx + std::cos(ang) * (0.05f + 0.16f * rnd()), hgt,
+             bz + std::sin(ang) * (0.05f + 0.16f * rnd())};
+    Vec3 p0{bx - side.x * w, 0.015f, bz - side.z * w};
+    Vec3 p1{bx + side.x * w, 0.015f, bz + side.z * w};
+    Vec3 p2{tip.x + side.x * w * 0.15f, tip.y, tip.z + side.z * w * 0.15f};
+    Vec3 p3{tip.x - side.x * w * 0.15f, tip.y, tip.z - side.z * w * 0.15f};
+    AddQuad(p0, p1, p2, p3,
+            {0.062f + 0.050f * rnd(), 0.100f + 0.055f * rnd(), 0.055f},
+            kMatLeaf);
+  }
+}
+
+// Blue-hour palette: mortar rendered in cool grey-green and pale plaster,
+// slate and oxide roofs. Nothing here is orange any more - the warm light
+// comes from the sun and the sodium lamps, not from the paint.
+static const Vec3 kWallTints[5] = {
+    {0.240f, 0.246f, 0.242f}, {0.282f, 0.272f, 0.252f}, {0.188f, 0.200f, 0.208f},
+    {0.296f, 0.288f, 0.266f}, {0.160f, 0.176f, 0.188f}};
+static const Vec3 kRoofTints[3] = {
+    {0.084f, 0.100f, 0.132f}, {0.168f, 0.096f, 0.082f}, {0.112f, 0.126f, 0.150f}};
+
+// Footprints of everything placed so far, in world space, so a second street
+// running through the corridor's back gardens can leave a lot empty instead of
+// putting a second house through the first one's walls.
+struct HouseSite { float x, z, halfW, halfD; };
+static std::vector<HouseSite> gHouseSites;
+static bool HouseSiteClear(float x, float z, float w, float d) {
+  const Vec3 site = XformPoint({x, 0.0f, z});
+  const float hw = w * 0.5f + 0.52f, hd = d * 0.5f + 0.52f;
+  for (const HouseSite &f : gHouseSites)
+    if (std::fabs(site.x - f.x) < hw + f.halfW &&
+        std::fabs(site.z - f.z) < hd + f.halfD)
+      return false;
+  return true;
+}
+
+// Corridor houses go down before the side street exists; keep their footprints
+// out of the side-street carriageway.
+static bool ClearOfCrossRoad(float z, float d) {
+  const float z0 = z - d * 0.5f - 0.08f, z1 = z + d * 0.5f + 0.08f;
+  return z1 < kCrossZ - kRoadHalf - 0.02f || z0 > kCrossZ + kRoadHalf + 0.02f;
+}
+
+static void AddHouse(float x, float z, float w, float d, float h, float face) {
+  const Vec3 site = XformPoint({x, 0.0f, z});
+  gHouseSites.push_back({site.x, site.z, w * 0.5f + 0.52f, d * 0.5f + 0.52f});
+  int pick = (int)std::fmod(std::fabs(std::sin(x * 12.9898f + z * 78.233f)) *
+                                43758.5453f,
+                            5.0f);
+  const Vec3 &wall = kWallTints[pick];
+  const Vec3 &roof = kRoofTints[pick % 3];
+  float streetX = face * w * 0.5f;         
+
+  AddBox({x, 0.09f, z}, {w * 0.5f + 0.07f, 0.09f, d * 0.5f + 0.07f},
+         {0.150f, 0.142f, 0.132f}, kMatPaint);
+  AddBox({x, 0.10f + h * 0.5f, z}, {w * 0.5f, h * 0.5f, d * 0.5f}, wall,
+         kMatWall);
+
+  const float ov = 0.42f;                    
+  const float rh = 0.55f + 0.06f * (float)(pick % 3);
+  float yEave = 0.10f + h;
+  float yRidge = yEave + rh;
+  float x0 = x - w * 0.5f - ov, x1 = x + w * 0.5f + ov;
+  float zA = z - d * 0.5f - ov, zB = z + d * 0.5f + ov;
+  Vec3 r0{x0, yRidge, z}, r1{x1, yRidge, z};
+  Vec3 eA{x0, yEave, zA}, eB{x1, yEave, zA};
+  Vec3 eC{x1, yEave, zB}, eD{x0, yEave, zB};
+  AddQuad(r0, r1, eB, eA, roof, kMatRoof);
+  AddQuad(r1, r0, eD, eC, roof, kMatRoof);
+  AddQuad(eA, eB, eC, eD, Vec3Add(roof, Vec3{0, 0.10f, 0}), kMatRoof);
+  AddCylinder({x0, yRidge + 0.02f, z}, {x1, yRidge + 0.02f, z}, 0.055f, 0.055f,
+              5, Vec3Add(roof, Vec3{0.05f, 0.03f, 0.02f}), kMatRoof);
+  // Gutters along both eaves and a downpipe at the street corner: the thin
+  // painted line under every Japanese roofline, and the one thing that makes
+  // the overhang read as a real roof rather than a floating slab.
+  {
+    const Vec3 gutter{0.205f, 0.200f, 0.192f};
+    for (float gz2 : {zA + 0.055f, zB - 0.055f}) {
+      AddBox({x, yEave - 0.030f, gz2}, {w * 0.5f + ov - 0.02f, 0.048f, 0.048f},
+             gutter, kMatMetal);
+      for (float gx : {x0 + 0.10f, x1 - 0.10f})
+        AddCylinder({gx, yEave - 0.075f, gz2}, {gx, yEave - 0.005f, gz2},
+                    0.030f, 0.030f, 6, gutter, kMatMetal);
+    }
+    float dx = x0 + 0.09f;
+    AddCylinder({dx, 0.14f, zA + 0.055f}, {dx, yEave - 0.06f, zA + 0.055f},
+                0.043f, 0.043f, 8, gutter, kMatMetal);
+    AddCylinder({dx, yEave - 0.10f, zA + 0.055f},
+                {dx, yEave - 0.02f, zA + 0.16f}, 0.043f, 0.043f, 6, gutter,
+                kMatMetal);
+    for (float sy : {0.95f, 2.15f})
+      AddBox({dx, sy, zA + 0.055f}, {0.058f, 0.022f, 0.058f}, gutter, kMatMetal);
+  }
+  if (pick % 3 != 1) {
+    float tx = x - w * 0.22f, tz = z + d * 0.10f;
+    const Vec3 tank{0.055f, 0.058f, 0.062f};
+    for (int l = 0; l < 4; l++) {
+      float lx = tx + (l & 1 ? 0.26f : -0.26f);
+      float lz = tz + (l & 2 ? 0.22f : -0.22f);
+      AddCylinder({lx, yRidge - 0.45f, lz}, {lx, yRidge + 0.52f, lz}, 0.045f,
+                  0.045f, 4, {0.090f, 0.086f, 0.082f}, kMatMetal);
+    }
+    AddCylinder({tx, yRidge + 0.52f, tz}, {tx, yRidge + 1.02f, tz}, 0.34f, 0.31f,
+                8, tank, kMatMetal);
+  }
+  {   
+    float ax = x + w * 0.28f, az = z - d * 0.06f;
+    AddCylinder({ax, yRidge - 0.45f, az}, {ax, yRidge + 0.95f, az}, 0.028f,
+                0.020f, 4, {0.120f, 0.118f, 0.115f}, kMatMetal);
+    for (int k = 0; k < 2; k++)
+      AddBox({ax, yRidge + 0.62f + 0.24f * k, az}, {0.30f, 0.016f, 0.016f},
+             {0.120f, 0.118f, 0.115f}, kMatMetal);
+  }
+  if (pick % 2 == 0) { 
+    float cx2 = x + streetX + face * 0.15f;
+    AddBox({cx2, 1.85f, z + d * 0.12f}, {0.20f, 0.17f, 0.28f},
+           {0.165f, 0.160f, 0.155f}, kMatMetal);
+  }
+
+  const Vec3 frame{0.320f, 0.300f, 0.270f};
+  const Vec3 glass{0.060f, 0.075f, 0.095f};
+  for (int i = 0; i < 3; i++) {
+    float wx = x + streetX + face * 0.03f;
+    float wz = z + (float)(i - 1) * (d * 0.30f);
+    float wy = 0.10f + h * 0.60f;
+    AddBox({wx + face * 0.02f, wy, wz}, {0.05f, 0.26f, 0.34f}, frame, kMatPaint);
+    bool lit = ((i + pick) % 3) == 0;
+    AddBox({wx + face * 0.06f, wy, wz}, {0.02f, 0.21f, 0.29f},
+           lit ? Vec3{0.96f, 0.71f, 0.40f} : glass, lit ? kMatGlow : kMatGlass);
+    if (lit) { 
+      AddBox({wx + face * 0.082f, wy, wz}, {0.012f, 0.21f, 0.020f}, frame,
+             kMatPaint);
+      AddBox({wx + face * 0.082f, wy, wz}, {0.012f, 0.020f, 0.29f}, frame,
+             kMatPaint);
+    }
+    AddBox({wx + face * 0.09f, wy - 0.28f, wz}, {0.07f, 0.035f, 0.40f}, frame,
+           kMatPaint);
+  }
+  AddBox({x - w * 0.5f + 0.03f * face, 0.10f + h * 0.55f, z + d * 0.22f},
+         {0.03f, 0.20f, 0.28f}, frame, kMatPaint);
+  AddBox({x - w * 0.5f + 0.06f * face, 0.10f + h * 0.55f, z + d * 0.22f},
+         {0.02f, 0.16f, 0.24f}, glass, kMatGlass);
+
+  if (pick % 2 == 0) {
+    Vec3 deck{0.290f, 0.270f, 0.240f};
+    AddBox({x + streetX + face * 0.55f, 2.32f, z - d * 0.18f},
+           {0.55f, 0.05f, 0.62f}, deck, kMatRoof);
+    AddCylinder({x + streetX + face * 1.02f, 0.0f, z - d * 0.18f},
+                {x + streetX + face * 1.02f, 2.30f, z - d * 0.18f}, 0.055f,
+                0.045f, 6, deck, kMatPaint);
+    AddBox({x + streetX + face * 0.02f, 1.20f, z - d * 0.18f},
+           {0.04f, 0.55f, 0.34f}, frame, kMatPaint);
+  }
+  Vec3 anchor{x + streetX + face * 0.16f, 0.10f + h * 0.78f, z + d * 0.30f};
+  AddBox({anchor.x - face * 0.04f, anchor.y, anchor.z}, {0.07f, 0.045f, 0.045f},
+         kMetal, kMatMetal);
+  AddCylinder({anchor.x, anchor.y + 0.04f, anchor.z},
+              {anchor.x, anchor.y + 0.17f, anchor.z}, 0.030f, 0.026f, 6,
+              kCeramic, kMatCeramic);
+  gDropAnchors.push_back(XformPoint({anchor.x, anchor.y + 0.17f, anchor.z}));
+}
+
+static void AddPropertyLine(float x, float z0, float z1, float mirror) {
+  const Vec3 wall{0.132f, 0.140f, 0.148f};
+  const Vec3 cap{0.172f, 0.180f, 0.188f};
+  float z = z0;
+  int i = 0;
+  while (z < z1 - 0.25f) {
+    float seg = 7.0f + 3.0f * (float)((i * 7) % 4) / 4.0f;
+    // Never let the last panel overshoot the requested end: at the junction
+    // an unclipped segment ran straight across the side road.
+    if (seg > z1 - z) seg = z1 - z;
+    if (seg < 0.5f) break;
+    float h = 1.50f + 0.26f * (float)((i * 5) % 3) / 3.0f;
+    float cz = z + seg * 0.5f;
+    AddBox({x, h * 0.5f, cz}, {0.11f, h * 0.5f, seg * 0.5f}, wall, kMatPaint);
+    AddBox({x, h + 0.045f, cz}, {0.17f, 0.045f, seg * 0.5f}, cap, kMatRoof);
+    if ((i % 3) == 1) {                     
+      AddBox({x, 1.05f, z}, {0.17f, 1.05f, 0.17f}, cap, kMatPaint);
+      AddBox({x, 2.14f, z}, {0.22f, 0.05f, 0.22f}, cap, kMatRoof);
+    }
+    if ((i % 2) == 0) {                     
+      float hx = x + mirror * (0.95f + 0.55f * (float)((i * 3) % 3) / 3.0f);
+      AddBox({hx, 0.58f, cz}, {0.46f, 0.58f, seg * 0.40f},
+             {0.046f, 0.080f, 0.056f}, kMatLeaf);
+    }
+    z += seg + 0.35f;
+    i++;
+  }
+}
+
+static void AddStreetLight(const PoleSpec &p, float side) {
+  float armY = p.height - 2.35f;
+  Vec3 a = PoleAxisAt(p, armY);
+  float tipx = a.x + side * 2.15f;
+  AddCylinder({a.x, armY, a.z}, {tipx, armY + 0.30f, a.z}, 0.055f, 0.045f, 6,
+              {0.140f, 0.138f, 0.135f}, kMatMetal);
+  AddBox({tipx + side * 0.12f, armY + 0.26f, a.z}, {0.26f, 0.07f, 0.15f},
+         {0.150f, 0.148f, 0.145f}, kMatMetal);
+  AddBox({tipx + side * 0.12f, armY + 0.145f, a.z}, {0.21f, 0.045f, 0.12f},
+         {0.88f, 0.68f, 0.42f}, kMatGlow);
+}
+static void AddVendingMachine(float x, float z, float face) {
+  AddBox({x, 0.78f, z}, {0.42f, 0.78f, 0.32f}, {0.185f, 0.150f, 0.120f},
+         kMatMetal);
+  AddBox({x + face * 0.46f, 0.80f, z}, {0.03f, 0.62f, 0.26f},
+         {0.88f, 0.93f, 1.00f}, kMatGlow);
+  AddBox({x + face * 0.45f, 0.18f, z}, {0.03f, 0.12f, 0.24f},
+         {0.30f, 0.26f, 0.22f}, kMatMetal);
+}
+static void AddTreeline() {
+  const int kCount = 74;
+  for (int i = 0; i < kCount; i++) {
+    float a = (float)i * 2.3999632f;               
+    float rad = 205.0f + 95.0f * (float)((i * 7) % 5) / 5.0f;
+    float cx = std::sin(a) * rad * 1.25f;
+    float cz = 90.0f + std::cos(a) * rad;
+    float th = 9.0f + 9.0f * (float)((i * 13) % 7) / 7.0f;
+    float wd = 2.6f + 1.8f * (float)((i * 5) % 4) / 4.0f;
+    float g = 0.55f + 0.45f * (float)((i * 11) % 5) / 5.0f;
+    Vec3 leaf{0.088f * g + 0.045f, 0.130f * g + 0.050f, 0.070f * g + 0.035f};
+    AddBox({cx, th * 0.5f, cz}, {wd, th * 0.5f, wd * 0.9f}, leaf, kMatLeaf);
+    AddBox({cx + wd * 0.5f, th * 0.34f, cz - wd * 0.4f},
+           {wd * 0.8f, th * 0.34f, wd * 0.7f}, leaf, kMatLeaf);
+    // trunk
+    AddCylinder({cx, 0.0f, cz}, {cx, th * 0.30f, cz}, 0.24f, 0.18f, 5,
+                {0.100f, 0.082f, 0.070f}, kMatWood);
+  }
+  // a low ridge of hills behind the trees, so the skyline is not a hard line
+  for (int i = 0; i < 26; i++) {
+    float a = (float)i * 0.2417f + 0.3f;
+    float rad = 330.0f + 40.0f * (float)((i * 3) % 4);
+    float cx = std::sin(a) * rad * 1.5f;
+    float cz = 90.0f + std::cos(a) * rad;
+    float hh = 26.0f + 16.0f * (float)((i * 9) % 5) / 5.0f;
+    AddBox({cx, hh * 0.30f, cz}, {hh * 1.7f, hh * 0.30f, hh * 1.2f},
+           {0.215f, 0.185f, 0.175f}, kMatLeaf);
+  }
+}
+// ------------------------------------------------------------ cross street
+// A second street meets the corridor at kCrossZ: a road with its own kerbs and
+// centre line, a line of poles down each footpath, houses on both sides and its
+// own conductors, then spans tying its poles back into the corridor's. It is
+// laid out in the corridor's frame and rotated into place by PushVert.
+static void BuildCrossStreet(const std::vector<PoleSpec> &lineA,
+                             const std::vector<PoleSpec> &lineB) {
+  const float z0 = -62.0f, z1 = 62.0f;
+  // Local Z runs along the side street (world X). The side street stops at
+  // the corridor deck edge so the two carriageways meet without overlapping.
+  const float kCrossDeckCut = kRoadHalf + 0.05f;
+  const float kCrossPaintCut = kRoadHalf + 0.10f;
+  std::vector<PoleSpec> nearLine, farLine;
+  BeginCrossFrame(kRoadX, kCrossZ);
+
+  {
+    const Vec3 n{0.0f, 1.0f, 0.0f};
+    // Same colour as the corridor deck so the two overlapping surfaces at the
+    // junction read as one continuous road instead of a patchwork seam.
+    const Vec3 road{0.022f, 0.022f, 0.025f};
+    // The side street's carriageway runs up to each edge of the corridor's
+    // deck and stops there. The corridor road itself covers the junction
+    // square, so no part of the junction is drawn twice on the same plane.
+    for (int seg = 0; seg < 2; seg++) {
+      float za = seg ? kCrossDeckCut : z0;
+      float zb = seg ? z1 : -kCrossDeckCut;
+      unsigned int s = (unsigned int)gVerts.size();
+      PushVert({-kRoadHalf, kRoadY, za}, n, road, kMatRoad);
+      PushVert({kRoadHalf, kRoadY, za}, n, road, kMatRoad);
+      PushVert({kRoadHalf, kRoadY, zb}, n, road, kMatRoad);
+      PushVert({-kRoadHalf, kRoadY, zb}, n, road, kMatRoad);
+      gIdx.push_back(s); gIdx.push_back(s + 1); gIdx.push_back(s + 2);
+      gIdx.push_back(s); gIdx.push_back(s + 2); gIdx.push_back(s + 3);
+    }
+    // Kerbs run up to the mouth of the junction and stop, the way the
+    // corridor's own kerbs now stop on either side of it.
+    for (int e = 0; e < 2; e++) {
+      float xc = e ? kRoadHalf + 0.16f : -kRoadHalf - 0.16f;
+      for (int seg = 0; seg < 2; seg++) {
+        float a = seg ? 5.0f : z0;
+        float b = seg ? z1 : -5.0f;
+        AddBox({xc, kKerbTopY * 0.5f, (a + b) * 0.5f},
+               {0.16f, kKerbTopY * 0.5f, (b - a) * 0.5f},
+               {0.200f, 0.202f, 0.204f}, kMatKerb);
+      }
+    }
+    const Vec3 paint{0.880f, 0.884f, 0.860f};
+    for (float z = z0; z < z1; z += 7.0f) {
+      // Keep the 3 m dash out of the corridor carriageway.
+      if (z + 3.0f > -kCrossDeckCut && z < kCrossDeckCut) continue;
+      unsigned int ds = (unsigned int)gVerts.size();
+      PushVert({-0.09f, kPaintY, z}, n, paint, kMatLine);
+      PushVert({0.09f, kPaintY, z}, n, paint, kMatLine);
+      PushVert({0.09f, kPaintY, z + 3.0f}, n, paint, kMatLine);
+      PushVert({-0.09f, kPaintY, z + 3.0f}, n, paint, kMatLine);
+      gIdx.push_back(ds); gIdx.push_back(ds + 1); gIdx.push_back(ds + 2);
+      gIdx.push_back(ds); gIdx.push_back(ds + 2); gIdx.push_back(ds + 3);
+    }
+    // Edge lines, laid the way the corridor's are: a solid strip just inside
+    // each kerb, broken across the mouth of the junction.
+    for (int e = 0; e < 2; e++) {
+      float xl = e ? kRoadHalf - 0.40f : -kRoadHalf + 0.26f;
+      for (int seg = 0; seg < 2; seg++) {
+        float a = seg ? kCrossPaintCut : z0;
+        float b = seg ? z1 : -kCrossPaintCut;
+        unsigned int es = (unsigned int)gVerts.size();
+        PushVert({xl, kPaintY, a}, n, paint, kMatLine);
+        PushVert({xl + 0.14f, kPaintY, a}, n, paint, kMatLine);
+        PushVert({xl + 0.14f, kPaintY, b}, n, paint, kMatLine);
+        PushVert({xl, kPaintY, b}, n, paint, kMatLine);
+        gIdx.push_back(es); gIdx.push_back(es + 1); gIdx.push_back(es + 2);
+        gIdx.push_back(es); gIdx.push_back(es + 2); gIdx.push_back(es + 3);
+      }
+    }
+  }
+
+  for (int i = 0; i <= 8; i++) {
+    float z = -56.0f + 14.0f * i;
+    if (std::fabs(z) < 10.0f) continue;   // leave the junction mouth clear
+    nearLine.push_back({-6.0f, z, 9.0f, (i % 3) != 1, i == 2,
+                        0.09f * ((i * 7) % 3 - 1), 0.07f * ((i * 5) % 3 - 1)});
+    farLine.push_back({5.4f, z, 8.7f, (i % 4) == 2, i == 6,
+                       0.07f * ((i * 3) % 3 - 1), 0.06f * ((i * 11) % 3 - 1)});
+  }
+  for (const PoleSpec &p : nearLine) AddPole(p, true);
+  for (const PoleSpec &p : farLine) AddPole(p, true);
+  for (int i = 0; i < (int)nearLine.size(); i += 2)
+    AddStreetLight(nearLine[i], 1.0f);
+
+  // houses down both footpaths, set back behind their own low walls. A lot is
+  // left empty where the corridor's own houses already stand, because two boxes
+  // sharing a wall face z-fight into blocks of one wall tint and then another.
+  for (int i = 0; i < 7; i++) {
+    float z = -54.0f + 18.0f * i;
+    if (std::fabs(z) < 13.0f) continue;
+    const float w0 = 5.0f + 1.2f * (float)(i % 3);
+    const float d0 = 5.4f + 1.0f * (float)((i * 5) % 3);
+    if (HouseSiteClear(-14.0f - 1.6f * (float)(i % 3), z, w0, d0))
+      AddHouse(-14.0f - 1.6f * (float)(i % 3), z, w0, d0,
+               3.2f + 0.8f * (float)((i * 7) % 3), 1.0f);
+    const float w1 = 5.2f + 1.1f * (float)((i * 3) % 3);
+    const float d1 = 5.6f + 0.9f * (float)((i * 7) % 3);
+    if (HouseSiteClear(15.0f + 1.8f * (float)(i % 2), z + 3.0f, w1, d1))
+      AddHouse(15.0f + 1.8f * (float)(i % 2), z + 3.0f, w1, d1,
+               3.0f + 0.9f * (float)((i * 5) % 3), -1.0f);
+  }
+  // Its own low walls and clipped hedges, set back from the kerbs up both
+  // footpaths and broken only at the mouth of the junction.
+  for (int seg = 0; seg < 2; seg++) {
+    float a = seg ? 14.0f : z0;
+    float b = seg ? z1 : -14.0f;
+    AddPropertyLine(-10.2f, a, b, -1.0f);
+    AddPropertyLine(11.6f, a, b, 1.0f);
+  }
+
+  // its own conductors, comms bundles and loose spans, pole to pole
+  for (const std::vector<PoleSpec> *line : {&nearLine, &farLine}) {
+    for (int i = 0; i + 1 < (int)line->size(); i++) {
+      const PoleSpec &p = (*line)[i];
+      const PoleSpec &q = (*line)[i + 1];
+      for (float reach : kArmPins)
+        AddWire(ArmInsulatorTop(p, reach), ArmInsulatorTop(q, reach), 0.0f,
+                0.030f, 12, kCable, kMatCable);
+      AddWire(PoleTopInsulatorTop(p), PoleTopInsulatorTop(q), 0.0f, 0.035f, 12,
+              kCableOld, kMatCable);
+      for (float reach : kArm2Pins)
+        AddWire(Arm2InsulatorTop(p, reach), Arm2InsulatorTop(q, reach), 0.0f,
+                0.027f, 12, kCableOld, kMatCable);
+      for (float reach : kTopSpools)
+        AddWire(TopBracketInsulatorTop(p, reach), TopBracketInsulatorTop(q, reach),
+                0.0f, 0.022f, 10, kCable, kMatCable);
+      for (int k = 0; k < 14; k++) {
+        float u0 = (float)k * 0.37f;  u0 -= std::floor(u0);
+        float u1 = (float)k * 0.61f + 0.23f; u1 -= std::floor(u1);
+        float u2 = (float)k * 0.83f;  u2 -= std::floor(u2);
+        AddWire(TelecomBracketTop(p, 0.10f + 0.78f * u0),
+                TelecomBracketTop(q, 0.10f + 0.78f * u1), 0.0f,
+                0.019f + 0.010f * u2, 9, (k % 4 == 0) ? kCable : kCableOld,
+                kMatCable);
+      }
+      for (int k = 0; k < 5; k++) {
+        float u0 = (float)k * 0.41f + 0.07f; u0 -= std::floor(u0);
+        float h = 5.4f + 2.1f * u0;
+        const Vec3 pa = PoleAxisAt(p, h);
+        const Vec3 pb = PoleAxisAt(q, h);
+        AddWire(PoleSurfaceToward(p, h, pb), PoleSurfaceToward(q, h, pa), 0.0f,
+                0.009f, 9, kCableOld, kMatCable);
+      }
+    }
+    AddTelecomBundle(TelecomBracketTop((*line)[0], 0.35f),
+                     TelecomBracketTop((*line)[1], 0.35f), 5, 0.024f, 11, kCable);
+  }
+  // horizontal spans straight across the side road between the two lines
+  for (int i = 0; i < (int)nearLine.size(); i++) {
+    const PoleSpec &p = nearLine[i];
+    const PoleSpec &q = farLine[i % farLine.size()];
+    for (int k = 0; k < 6; k++) {
+      float u = (float)k / 6.0f;
+      float h = 4.6f + 4.0f * u;
+      const Vec3 pa = PoleAxisAt(p, h);
+      const Vec3 pb = PoleAxisAt(q, h);
+      AddWire(PoleSurfaceToward(p, h, pb), PoleSurfaceToward(q, h, pa),
+              0.12f + 0.05f * (float)(k % 3),
+              0.009f + 0.005f * (float)((k + i) % 3), 10,
+              (k % 2 == 0) ? kCable : kCableOld, kMatCable);
+    }
+  }
+
+  EndCrossFrame();
+
+  // ---- tie the cross street into the corridor itself
+  auto nearestPole = [](const std::vector<PoleSpec> &line, float z) {
+    const PoleSpec *best = &line[0];
+    for (const PoleSpec &p : line)
+      if (std::fabs(p.z - z) < std::fabs(best->z - z)) best = &p;
+    return best;
+  };
+  struct Tie { float lx, lz; const std::vector<PoleSpec> *line; float mz; };
+  const Tie ties[4] = {{-6.0f, -14.0f, &lineA, 51.6f},
+                       {-6.0f, 14.0f, &lineA, 64.0f},
+                       {5.4f, -14.0f, &lineB, 52.5f},
+                       {5.4f, 14.0f, &lineB, 68.0f}};
+  for (const Tie &t : ties) {
+    const PoleSpec &mp = *nearestPole(*t.line, t.mz);
+    for (int k = 0; k < 5; k++) {
+      float h = 4.7f + 0.85f * (float)k;
+      Vec3 a{kRoadX + t.lz, h, kCrossZ - t.lx};
+      Vec3 b = PoleAxisAt(mp, h);
+      AddWire(a, b, 0.28f + 0.06f * (float)(k % 3), 0.013f, 12, kCableOld,
+              kMatCable);
+    }
+  }
+  // and a service drop off every cross pole that has a roof within reach
+  for (const std::vector<PoleSpec> *line : {&nearLine, &farLine}) {
+    for (const PoleSpec &p : *line) {
+      Vec3 from{kRoadX + p.z, 5.35f, kCrossZ - p.x};
+      int best = -1;
+      float bestD = 1e9f;
+      for (size_t k = 0; k < gDropAnchors.size(); k++) {
+        const Vec3 &q = gDropAnchors[k];
+        float d = std::sqrt((q.x - from.x) * (q.x - from.x) +
+                            (q.z - from.z) * (q.z - from.z));
+        if (d > 3.0f && d < bestD) { bestD = d; best = (int)k; }
+      }
+      if (best < 0 || bestD > 20.0f) continue;
+      AddCylinder({from.x, from.y - 0.07f, from.z},
+                  {from.x, from.y + 0.07f, from.z}, 0.026f, 0.026f, 6, kMetal,
+                  kMatMetal);
+      AddWire(from, gDropAnchors[best], 0.50f, 0.017f, 13, kCableOld,
+              kMatCable);
+    }
+  }
+}
+
+static void BuildSceneGeometry() {
+  gVerts.clear();
+  gIdx.clear();
+  gLineA.clear();
+  gLineB.clear();
+  gDropAnchors.clear();
+  {
+    unsigned int s = (unsigned int)gVerts.size();
+    Vec3 n{0, 1, 0};
+    PushVert({-430, kGroundY, -300}, n, kGravel, kMatGround);
+    PushVert({430, kGroundY, -300}, n, kGravel, kMatGround);
+    PushVert({430, kGroundY, 880}, n, kGravel, kMatGround);
+    PushVert({-430, kGroundY, 880}, n, kGravel, kMatGround);
+    gIdx.push_back(s); gIdx.push_back(s + 1); gIdx.push_back(s + 2);
+    gIdx.push_back(s); gIdx.push_back(s + 2); gIdx.push_back(s + 3);
+  }
+
+  std::vector<PoleSpec> lineA;
+  for (int i = 0; i < 15; i++)
+    lineA.push_back({-3.4f, 2.0f + 12.4f * i, 9.0f,
+                     (i % 4) != 3, i == 3 || i == 9,
+                     0.10f * ((i * 7) % 3 - 1), 0.08f * ((i * 5) % 3 - 1)});
+  for (const PoleSpec &p : lineA) AddPole(p, true);
+  gLineA = lineA;
+  for (int i = 0; i < (int)lineA.size(); i += 2) AddStreetLight(lineA[i], 1.0f);
+  for (int i = 0; i + 1 < (int)lineA.size(); i++) {
+    const PoleSpec &p = lineA[i];
+    const PoleSpec &q = lineA[i + 1];
+    // Conductors run level from pole to pole: same attachment height at both
+    // ends, no catenary dip between them.
+    for (float reach : kArmPins)
+      AddWire(ArmInsulatorTop(p, reach), ArmInsulatorTop(q, reach), 0.0f,
+              0.032f, 14, kCable, kMatCable);
+    AddWire(PoleTopInsulatorTop(p), PoleTopInsulatorTop(q), 0.0f, 0.037f, 14,
+            kCableOld, kMatCable);
+    for (float reach : kArm2Pins)
+      AddWire(Arm2InsulatorTop(p, reach), Arm2InsulatorTop(q, reach), 0.0f,
+              0.028f, 12, kCable, kMatCable);
+    for (float reach : kTopSpools)
+      AddWire(TopBracketInsulatorTop(p, reach), TopBracketInsulatorTop(q, reach),
+              0.0f, 0.024f, 12, kCable, kMatCable);
+  }
+
+  for (int i = 0; i + 1 < (int)lineA.size(); i++) {
+    const PoleSpec &p = lineA[i];
+    const PoleSpec &q = lineA[i + 1];
+    // The comms bundle: twenty-six thin cables at their own spacings, plus a
+    // lower row that peels off toward the far side of the street.
+    for (int k = 0; k < 26; k++) {
+      float fk = (float)k;
+      float u0 = fk * 0.37f;  u0 -= std::floor(u0);
+      float u1 = fk * 0.61f + 0.23f; u1 -= std::floor(u1);
+      float u3 = fk * 0.83f;  u3 -= std::floor(u3);
+      Vec3 a = TelecomBracketTop(p, 0.10f + 0.78f * u0);
+      Vec3 b = TelecomBracketTop(q, 0.10f + 0.78f * u1);
+      float r = 0.019f + 0.011f * u3;
+      AddWire(a, b, 0.0f, r, 10, (k % 5 == 0) ? kCable : kCableOld, kMatCable);
+    }
+    for (int k = 0; k < 5; k++) {
+      float fk = (float)k;
+      float u0 = fk * 0.53f + 0.11f; u0 -= std::floor(u0);
+      float u1 = fk * 0.71f + 0.37f; u1 -= std::floor(u1);
+      float u2 = fk * 0.43f; u2 -= std::floor(u2);
+      Vec3 a = TelecomBracketTop(p, 0.18f + 0.66f * u0);
+      Vec3 b = TelecomBracketTop(q, 0.18f + 0.66f * u1);
+      a.y -= 0.26f; b.y -= 0.26f;
+      AddWire(a, b, 0.0f, 0.013f + 0.008f * u2, 10, kCable, kMatCable);
+    }
+    // Loose spans strung pole to pole at no particular height: the
+    // half-abandoned cables that make the skyline above these streets messy.
+    // Each one stays level along its own run.
+    for (int k = 0; k < 7; k++) {
+      float fk = (float)k;
+      float u0 = fk * 0.41f + 0.07f; u0 -= std::floor(u0);
+      float u2 = fk * 0.23f + 0.51f; u2 -= std::floor(u2);
+      float u3 = fk * 0.89f + 0.31f; u3 -= std::floor(u3);
+      float h = 5.55f + 1.95f * u0;
+      const Vec3 pa = PoleAxisAt(p, h);
+      const Vec3 pb = PoleAxisAt(q, h);
+      AddWire(PoleSurfaceToward(p, h, pb), PoleSurfaceToward(q, h, pa), 0.0f,
+              0.008f + 0.008f * u3, 10, kCableOld, kMatCable);
+    }
+  }
+  AddPylon(48.0f, 140.0f, 26.0f);
+  AddPylon(-60.0f, 172.0f, 31.0f);
+  std::vector<PoleSpec> lineB;
+  for (int i = 0; i < 6; i++)
+    lineB.push_back({8.6f, 6.0f + 15.5f * i, 8.7f, i != 2 && i != 5, i == 1,
+                     0.09f * ((i * 11) % 3 - 1), 0.07f * ((i * 3) % 3 - 1)});
+  for (const PoleSpec &p : lineB) AddPole(p, true);
+  gLineB = lineB;
+  for (int i = 0; i + 1 < (int)lineB.size(); i++) {
+    const PoleSpec &p = lineB[i];
+    const PoleSpec &q = lineB[i + 1];
+    for (float reach : kArmPins)
+      AddWire(ArmInsulatorTop(p, reach), ArmInsulatorTop(q, reach), 0.0f,
+              0.030f, 12, kCableOld, kMatCable);
+    AddWire(PoleTopInsulatorTop(p), PoleTopInsulatorTop(q), 0.0f, 0.035f, 12,
+            kCableOld, kMatCable);
+    for (float reach : kArm2Pins)
+      AddWire(Arm2InsulatorTop(p, reach), Arm2InsulatorTop(q, reach), 0.0f,
+              0.028f, 12, kCableOld, kMatCable);
+    for (float reach : kTopSpools)
+      AddWire(TopBracketInsulatorTop(p, reach), TopBracketInsulatorTop(q, reach),
+              0.0f, 0.022f, 12, kCableOld, kMatCable);
+  }
+  for (int i = 0; i < 4; i++) {
+    const PoleSpec &p = lineB[i];
+    const PoleSpec &q = lineA[i + 1];
+    AddWire(ArmInsulatorTop(p, kArmPins[2]), ArmInsulatorTop(q, kArmPins[2]),
+            0.0f, 0.028f, 16, kCable, kMatCable);
+  }
+  // a few more level spans thrown across the street between the two lines
+  for (int i = 0; i < 5; i++) {
+    const PoleSpec &p = lineB[i];
+    const PoleSpec &q = lineA[(i * 3 + 2) % lineA.size()];
+    for (float reach : kArm2Pins)
+      AddWire(Arm2InsulatorTop(p, reach), Arm2InsulatorTop(q, reach), 0.0f,
+              0.017f, 16, kCableOld, kMatCable);
+  }
+
+  // ---- the horizontal web above the corridor. Spans strung straight across,
+  // bay after bay, at every height the two lines actually carry: the wires
+  // running away from the eye converge, and it is these cross runs that make
+  // the sky above a street read as wired rather than as two rows of masts.
+  {
+    auto nearestOnB = [&lineB](float z) {
+      const PoleSpec *best = &lineB[0];
+      for (const PoleSpec &p : lineB)
+        if (std::fabs(p.z - z) < std::fabs(best->z - z)) best = &p;
+      return best;
+    };
+    for (int i = 0; i + 1 < (int)lineA.size(); i++) {
+      const PoleSpec &a = lineA[i];
+      const PoleSpec &b = *nearestOnB(a.z);
+      const float topH = std::min(a.height, b.height) - 0.45f;
+      for (int k = 0; k < 9; k++) {
+        const float u = (float)k / 9.0f;
+        float h = 4.15f + 4.6f * u + 0.16f * std::sin((float)i * 1.9f + u * 6.0f);
+        h = std::min(h, topH);
+        const Vec3 pa = PoleAxisAt(a, h);
+        const Vec3 pb = PoleAxisAt(b, h);
+        Vec3 p = PoleSurfaceToward(a, h, pb);
+        Vec3 q = PoleSurfaceToward(b, h, pa);
+        // A little scatter keeps the runs off each other, but it has to stay
+        // well inside the shaft radius or the end pulls away from the pole.
+        p.z += 0.025f * (float)((k + i) % 5) - 0.05f;
+        q.z -= 0.025f * (float)((k * 2 + i) % 5) - 0.05f;
+        AddWire(p, q, 0.09f + 0.05f * (float)(k % 3),
+                0.008f + 0.006f * (float)((k + i) % 3), 12,
+                (k % 3 == 0) ? kCable : kCableOld, kMatCable);
+      }
+      // a fat static wire right across the tops, every other bay
+      if ((i % 2) == 0) {
+        AddWire(PoleTopInsulatorTop(a), PoleTopInsulatorTop(b), 0.06f, 0.026f, 16,
+                kCableOld, kMatCable);
+        AddWire(TopBracketInsulatorTop(a, kTopSpools[1]),
+                TopBracketInsulatorTop(b, kTopSpools[1]), 0.05f, 0.021f, 16,
+                kCable, kMatCable);
+      }
+    }
+  }
+
+  for (int i = 0; i < 8; i++) {
+    float z = -4.0f + 19.0f * i + 3.0f * ((i * 7) % 3);
+    float d = 5.2f + 1.2f * ((i * 5) % 3);
+    if (ClearOfCrossRoad(z, d))
+      AddHouse(-11.5f - 2.0f * (i % 3), z, 4.6f + 1.4f * ((i * 3) % 3),
+               d, 3.2f + 0.9f * ((i * 7) % 3), 1.0f);
+  }
+  for (int i = 0; i < 6; i++) {
+    float z = 8.0f + 21.0f * i + 2.5f * ((i * 5) % 3);
+    float d = 5.4f + 1.1f * ((i * 7) % 3);
+    if (ClearOfCrossRoad(z, d))
+      AddHouse(15.0f + 2.5f * (i % 3), z, 4.8f + 1.5f * ((i * 3) % 3),
+               d, 3.1f + 1.0f * ((i * 5) % 3), -1.0f);
+  }
+  // After the corridor's houses, so the crossing street knows which lots are
+  // already taken.
+  BuildCrossStreet(lineA, lineB);
+  // The corridor's property lines run straight through the second street's
+  // carriageway. Break each one only where the side road's asphalt crosses it,
+  // so the walls still line both streets but the junction runs open kerb to
+  // kerb instead of carrying a fence across the road.
+  const float crossMouth = kRoadHalf + 0.55f;
+  AddPropertyLine(-9.0f, -14.0f, kCrossZ - crossMouth, -1.0f);
+  AddPropertyLine(-9.0f, kCrossZ + crossMouth, 168.0f, -1.0f);
+  AddPropertyLine(13.0f, -8.0f, kCrossZ - crossMouth, 1.0f);
+  AddPropertyLine(13.0f, kCrossZ + crossMouth, 176.0f, 1.0f);
+  AddVendingMachine(-7.4f, 30.0f, 1.0f);
+  AddVendingMachine(11.6f, 96.0f, -1.0f);
+  AddTreeline();
+  for (int i = 0; i + 1 < (int)lineA.size(); i++) {
+    const PoleSpec &p = lineA[i];
+    const PoleSpec &q = lineA[i + 1];
+    AddTelecomBundle(TelecomBracketTop(p, 0.20f), TelecomBracketTop(q, 0.20f),
+                     i * 2 + 1, 0.027f, 12, kCable);
+    AddTelecomBundle(TelecomBracketTop(p, 0.85f), TelecomBracketTop(q, 0.85f),
+                     i * 2 + 2, 0.027f, 12, kCable);
+    if ((i % 2) == 0)
+      AddTelecomBundle(TelecomBracketTop(p, 0.50f), TelecomBracketTop(q, 0.50f),
+                       i * 2 + 13, 0.024f, 12, kCableOld);
+  }
+  for (int i = 0; i + 1 < (int)lineB.size(); i++) {
+    const PoleSpec &p = lineB[i];
+    const PoleSpec &q = lineB[i + 1];
+    AddTelecomBundle(TelecomBracketTop(p, 0.45f), TelecomBracketTop(q, 0.45f),
+                     i * 3 + 40, 0.024f, 10, kCableOld);
+    // the far line carries its own fat comms bundle
+    for (int k = 0; k < 12; k++) {
+      float fk = (float)k;
+      float u0 = fk * 0.37f + 0.13f; u0 -= std::floor(u0);
+      float u1 = fk * 0.61f + 0.29f; u1 -= std::floor(u1);
+      float u2 = fk * 0.31f; u2 -= std::floor(u2);
+      AddWire(TelecomBracketTop(p, 0.10f + 0.78f * u0),
+              TelecomBracketTop(q, 0.10f + 0.78f * u1), 0.0f,
+              0.018f + 0.008f * u2, 10, kCableOld, kMatCable);
+    }
+  }
+  for (int i = 0; i < 5; i++) {
+    const PoleSpec &p = lineB[i];
+    const PoleSpec &q = lineA[i + 1];
+    AddTelecomBundle(TelecomBracketTop(p, 0.20f), TelecomBracketTop(q, 0.20f),
+                     i * 5 + 77, 0.022f, 14, kCable);
+  }
+  for (int side = 0; side < 2; side++) {
+    const PoleSpec &p = lineA[side == 0 ? 3 : 9];
+    int best = -1;
+    float bestD = 1e9f;
+    for (size_t k = 0; k < gDropAnchors.size(); k++) {
+      const Vec3 &q = gDropAnchors[k];
+      float d = std::sqrt((q.x - p.x) * (q.x - p.x) + (q.z - p.z) * (q.z - p.z));
+      if (d < bestD && d > 3.0f) { bestD = d; best = (int)k; }
+    }
+    if (best >= 0) {
+      const Vec3 &a = gDropAnchors[best];
+      AddWire(PoleAxisAt(p, 5.4f), a, 0.55f, 0.024f, 12, kCableOld, kMatCable);
+      AddWire(ArmInsulatorTop(p, kArmPins[2]), a, 0.48f, 0.024f, 12,
+              kCableOld, kMatCable);
+    }
+    Vec3 ja = PoleAxisAt(p, 3.05f);
+    float jr = TrunkRadius(p, 3.05f);
+    AddBox({ja.x - jr - 0.06f, 3.10f, ja.z}, {0.16f, 0.10f, 0.12f}, kMetal,
+           kMatMetal);
+    Vec3 stubEnd{ja.x - jr - 0.10f, 2.45f, ja.z};
+    AddCylinder({ja.x - jr, 3.05f, ja.z}, stubEnd, 0.09f, 0.09f, 8, kMetal,
+                kMatMetal);
+    AddCylinder(stubEnd, {stubEnd.x - 0.04f, 2.30f, stubEnd.z}, 0.075f, 0.105f,
+                8, kMetal, kMatMetal); 
+    if (best >= 0) {
+      AddWire({stubEnd.x - 0.04f, 2.24f, stubEnd.z}, gDropAnchors[best], 0.42f,
+              0.019f, 8, kCableOld, kMatCable);
+    } else {
+      AddWire({stubEnd.x - 0.04f, 2.24f, stubEnd.z},
+              {ja.x - jr - 0.02f, 2.86f, ja.z}, 0.16f, 0.019f, 8, kCableOld,
+              kMatCable);
+    }
+  }
+  // Service drops from every pole that has a house within reach: one lead
+  // and its clevis, so the poles are tied into the roofs the way they are on
+  // a real street rather than only at the two hand-picked poles above.
+  for (const std::vector<PoleSpec> *line : {&lineA, &lineB}) {
+    for (const PoleSpec &p : *line) {
+      int best = -1;
+      float bestD = 1e9f;
+      for (size_t k = 0; k < gDropAnchors.size(); k++) {
+        const Vec3 &q = gDropAnchors[k];
+        float d = std::sqrt((q.x - p.x) * (q.x - p.x) +
+                            (q.z - p.z) * (q.z - p.z));
+        if (d > 4.0f && d < bestD) { bestD = d; best = (int)k; }
+      }
+      if (best < 0 || bestD > 20.0f) continue;
+      Vec3 from = PoleAxisAt(p, 5.35f);
+      from.x += PoleRoadSide(p) * 0.12f;
+      AddCylinder({from.x, from.y - 0.07f, from.z},
+                  {from.x, from.y + 0.07f, from.z}, 0.026f, 0.026f, 6, kMetal,
+                  kMatMetal);
+      AddWire(from, gDropAnchors[best], 0.52f, 0.017f, 14, kCableOld,
+              kMatCable);
+    }
+  }
+  {
+    Vec3 n{0, 1, 0};
+    const float z0 = -200.0f, z1 = 520.0f;
+    Vec3 road{0.022f, 0.022f, 0.025f};
+    Vec3 edge{0.150f, 0.150f, 0.148f};
+    Vec3 paint{0.880f, 0.884f, 0.860f};   // white thermoplastic, not bone
+    // Extend the deck 0.05 m into the verge on each side so it buries the
+    // hairline crack that adjacent meshes leave at their shared edge.
+    unsigned int s = (unsigned int)gVerts.size();
+    PushVert({kRoadX - kRoadHalf - 0.05f, kRoadY, z0}, n, road, kMatRoad);
+    PushVert({kRoadX + kRoadHalf + 0.05f, kRoadY, z0}, n, road, kMatRoad);
+    PushVert({kRoadX + kRoadHalf + 0.05f, kRoadY, z1}, n, road, kMatRoad);
+    PushVert({kRoadX - kRoadHalf - 0.05f, kRoadY, z1}, n, road, kMatRoad);
+    gIdx.push_back(s); gIdx.push_back(s + 1); gIdx.push_back(s + 2);
+    gIdx.push_back(s); gIdx.push_back(s + 2); gIdx.push_back(s + 3);
+    for (int e = 0; e < 2; e++) {
+      // The road deck reaches 0.05 m into the verge; the footway strip starts
+      // at that edge and breaks at the side street so the junction is all road.
+      float xs = e ? kRoadX + kRoadHalf + 0.05f : kRoadX - kRoadHalf - 0.05f;
+      float xe = e ? xs + 0.95f : xs - 0.95f;
+      for (int seg = 0; seg < 2; seg++) {
+        float a = seg ? kCrossZ + kRoadHalf : z0;
+        float b = seg ? z1 : kCrossZ - kRoadHalf;
+        unsigned int es = (unsigned int)gVerts.size();
+        PushVert({xs, kRoadY, a}, n, edge, kMatGround);
+        PushVert({xe, kRoadY, a}, n, edge, kMatGround);
+        PushVert({xe, kRoadY, b}, n, edge, kMatGround);
+        PushVert({xs, kRoadY, b}, n, edge, kMatGround);
+        gIdx.push_back(es); gIdx.push_back(es + 1); gIdx.push_back(es + 2);
+        gIdx.push_back(es); gIdx.push_back(es + 2); gIdx.push_back(es + 3);
+      }
+    }
+    // Kerbs stop at the cross street and pick up again on its far side, so
+    // the junction has an open mouth instead of a kerb running through it.
+    const float kGate = 5.6f;
+    for (int e = 0; e < 2; e++) {
+      float sgn = e ? 1.0f : -1.0f;
+      float xc = (e ? kRoadX + kRoadHalf : kRoadX - kRoadHalf) + sgn * 0.16f;
+      for (int seg = 0; seg < 2; seg++) {
+        float a = seg ? kCrossZ + kGate : z0;
+        float b = seg ? z1 : kCrossZ - kGate;
+        AddBox({xc, kKerbTopY * 0.5f, (a + b) * 0.5f},
+               {0.16f, kKerbTopY * 0.5f, (b - a) * 0.5f},
+               {0.200f, 0.202f, 0.204f}, kMatKerb);
+      }
+    }
+    // Cast-iron manhole covers down the crown of the road, set flush with the
+    // asphalt, each with a darker recessed centre so the rim catches the sun.
+    for (int i = 0; i < 11; i++) {
+      float mz = 14.0f + 34.0f * (float)i + 2.4f * (float)((i * 7) % 3);
+      float mx = kRoadX + 1.35f * (float)((i * 5) % 3 - 1) * 0.5f;
+      AddCylinder({mx, kRoadY + 0.001f, mz}, {mx, kRoadY + 0.004f, mz}, 0.345f,
+                  0.345f, 18, {0.105f, 0.100f, 0.096f}, kMatMetal);
+      AddCylinder({mx, kRoadY + 0.004f, mz}, {mx, kRoadY + 0.006f, mz}, 0.300f,
+                  0.300f, 18, {0.080f, 0.076f, 0.073f}, kMatMetal);
+      for (int b = 0; b < 6; b++) {
+        float ba = (float)b * 0.5236f;
+        AddBox({mx + std::cos(ba) * 0.18f, kRoadY + 0.008f,
+                mz + std::sin(ba) * 0.18f},
+               {0.075f, 0.004f, 0.012f}, {0.115f, 0.110f, 0.104f}, kMatMetal);
+      }
+    }
+    // Storm drains at the gutter, with a couple of bars proud of the frame.
+    for (int i = 0; i < 14; i++) {
+      float dz = 3.0f + 27.0f * (float)i + 1.7f * (float)((i * 5) % 3);
+      if (std::fabs(dz - kCrossZ) < kGate) continue;
+      for (int e = 0; e < 2; e++) {
+        float dx = e ? kRoadX + kRoadHalf - 0.34f : kRoadX - kRoadHalf + 0.34f;
+        AddBox({dx, kRoadY + 0.012f, dz}, {0.22f, 0.014f, 0.40f},
+               {0.120f, 0.116f, 0.110f}, kMatMetal);
+        for (int b = -2; b <= 2; b++)
+          AddBox({dx, kRoadY + 0.024f, dz + 0.15f * (float)b},
+                 {0.20f, 0.008f, 0.024f}, {0.075f, 0.072f, 0.068f}, kMatMetal);
+      }
+    }
+    // Weeds pushing up through the gutter line: the verge is never mown in
+    // these corridors, and a hard clean kerb reads as a render.
+    {
+      unsigned int seed = 2166136261u;
+      for (float wz = -12.0f; wz < 396.0f; wz += 3.2f) {
+        for (int e = 0; e < 2; e++) {
+          seed = seed * 1664525u + 1013904223u;
+          float r1 = (float)((seed >> 8) & 1023u) / 1023.0f;
+          float wx = (e ? kRoadX + kRoadHalf : kRoadX - kRoadHalf)
+                     + (e ? 1.0f : -1.0f) * (0.50f + 0.55f * r1);
+          if (r1 < 0.30f) continue;
+          if (std::fabs(wz - kCrossZ) < 6.2f) continue;
+          AddWeedTuft(wx, wz + 0.6f * (r1 - 0.5f), seed);
+        }
+      }
+    }
+    for (float z = -60.0f; z < 400.0f; z += 8.0f) {
+      if (z + 3.0f > kCrossZ - kRoadHalf - 0.2f && z < kCrossZ + kRoadHalf + 0.2f)
+        continue;
+      unsigned int ds = (unsigned int)gVerts.size();
+      PushVert({kRoadX - 0.09f, kPaintY, z}, n, paint, kMatLine);
+      PushVert({kRoadX + 0.09f, kPaintY, z}, n, paint, kMatLine);
+      PushVert({kRoadX + 0.09f, kPaintY, z + 3.0f}, n, paint, kMatLine);
+      PushVert({kRoadX - 0.09f, kPaintY, z + 3.0f}, n, paint, kMatLine);
+      gIdx.push_back(ds); gIdx.push_back(ds + 1); gIdx.push_back(ds + 2);
+      gIdx.push_back(ds); gIdx.push_back(ds + 2); gIdx.push_back(ds + 3);
+    }
+    for (int e = 0; e < 2; e++) {
+      float xl = e ? kRoadX + kRoadHalf - 0.40f : kRoadX - kRoadHalf + 0.26f;
+      for (int seg = 0; seg < 2; seg++) {
+        float a = seg ? kCrossZ + 5.6f : z0;
+        float b = seg ? z1 : kCrossZ - 5.6f;
+        unsigned int es = (unsigned int)gVerts.size();
+        PushVert({xl, kPaintY, a}, n, paint, kMatLine);
+        PushVert({xl + 0.14f, kPaintY, a}, n, paint, kMatLine);
+        PushVert({xl + 0.14f, kPaintY, b}, n, paint, kMatLine);
+        PushVert({xl, kPaintY, b}, n, paint, kMatLine);
+        gIdx.push_back(es); gIdx.push_back(es + 1); gIdx.push_back(es + 2);
+        gIdx.push_back(es); gIdx.push_back(es + 2); gIdx.push_back(es + 3);
+      }
+    }
+  }
+
+}
+
+static bool TriangleIsFine(const ObjVertex &a, const ObjVertex &b,
+                           const ObjVertex &c) {
+  const float dx = std::max(a.x, std::max(b.x, c.x)) - std::min(a.x, std::min(b.x, c.x));
+  const float dy = std::max(a.y, std::max(b.y, c.y)) - std::min(a.y, std::min(b.y, c.y));
+  const float dz = std::max(a.z, std::max(b.z, c.z)) - std::min(a.z, std::min(b.z, c.z));
+  return std::max(dx, std::max(dy, dz)) < 0.12f;
+}
+
+static void BuildDrawBands() {
+  const size_t tris = gIdx.size() / 3;
+  if (tris == 0) return;
+  std::vector<unsigned int> span;
+  std::vector<unsigned int> bands[kBandCount];
+  for (size_t t = 0; t < tris; t++) {
+    const unsigned int i0 = gIdx[t * 3 + 0], i1 = gIdx[t * 3 + 1], i2 = gIdx[t * 3 + 2];
+    const ObjVertex &a = gVerts[i0];
+    const ObjVertex &b = gVerts[i1];
+    const ObjVertex &c = gVerts[i2];
+    const float zmin = std::min(a.z, std::min(b.z, c.z));
+    const float zmax = std::max(a.z, std::max(b.z, c.z));
+    int which;
+    if (zmax - zmin > 22.0f) {
+      which = -1;                                  // the always-draw span
+    } else {
+      const float cz = (a.z + b.z + c.z) * (1.0f / 3.0f);
+      which = (int)std::floor((cz - kBandZ0) / kBandZSize);
+      if (which < 0 || which >= kBandCount) which = -1;
+    }
+    std::vector<unsigned int> &dst = (which < 0) ? span : bands[which];
+    dst.push_back(i0); dst.push_back(i1); dst.push_back(i2);
+  }
+  std::vector<unsigned int> ordered;
+  ordered.reserve(gIdx.size());
+  gSpanFirst = 0;
+  gSpanCount = (unsigned int)span.size();
+  ordered.insert(ordered.end(), span.begin(), span.end());
+  for (int b = 0; b < kBandCount; b++) {
+    std::vector<unsigned int> coarse, fine;
+    coarse.reserve(bands[b].size());
+    for (size_t k = 0; k < bands[b].size(); k += 3) {
+      const ObjVertex &a = gVerts[bands[b][k + 0]];
+      const ObjVertex &bb = gVerts[bands[b][k + 1]];
+      const ObjVertex &c = gVerts[bands[b][k + 2]];
+      std::vector<unsigned int> &dst = TriangleIsFine(a, bb, c) ? fine : coarse;
+      dst.push_back(bands[b][k + 0]);
+      dst.push_back(bands[b][k + 1]);
+      dst.push_back(bands[b][k + 2]);
+    }
+    gBands[b].first = (unsigned int)ordered.size();
+    gBands[b].essential = (unsigned int)coarse.size();
+    gBands[b].count = (unsigned int)(coarse.size() + fine.size());
+    ordered.insert(ordered.end(), coarse.begin(), coarse.end());
+    ordered.insert(ordered.end(), fine.begin(), fine.end());
+  }
+  gIdx.swap(ordered);
+  gBanded = true;
+}
+
+static void UploadSceneGeometry() {
+  BuildDrawBands();
+  glGenVertexArrays(1, &gObjVao);
+  glGenBuffers(1, &gObjVbo);
+  glGenBuffers(1, &gObjIbo);
+  glBindVertexArray(gObjVao);
+  glBindBuffer(GL_ARRAY_BUFFER, gObjVbo);
+  glBufferData(GL_ARRAY_BUFFER, gVerts.size() * sizeof(ObjVertex), gVerts.data(), GL_STATIC_DRAW);
+  glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, gObjIbo);
+  glBufferData(GL_ELEMENT_ARRAY_BUFFER, gIdx.size() * sizeof(unsigned int),
+               gIdx.data(), GL_STATIC_DRAW);
+  glEnableVertexAttribArray(0);
+  glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(ObjVertex), (void *)0);
+  glEnableVertexAttribArray(1);
+  glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, sizeof(ObjVertex), (void *)(3 * sizeof(float)));
+  glEnableVertexAttribArray(2);
+  glVertexAttribPointer(2, 3, GL_FLOAT, GL_FALSE, sizeof(ObjVertex), (void *)(6 * sizeof(float)));
+  glEnableVertexAttribArray(3);
+  glVertexAttribPointer(3, 1, GL_FLOAT, GL_FALSE, sizeof(ObjVertex), (void *)(9 * sizeof(float)));
+  glEnableVertexAttribArray(4);
+  glVertexAttribPointer(4, 1, GL_FLOAT, GL_FALSE, sizeof(ObjVertex), (void *)(10 * sizeof(float)));
+  glBindVertexArray(0);
+  gObjIndexCount = (int)gIdx.size();
+  SCENE2_LOG("scene2: %u vertices, %u triangles in the static batch",
+             (unsigned)gVerts.size(), (unsigned)gIdx.size() / 3u);
+
+  // Casters only: the ground, the road and the paint are flat plates, and at
+  // this sun elevation a plate is almost edge-on to the light, so the depth it
+  // stores along a ray is metres from where the surface really is and every
+  // receiver behind it turns black in one large blob.
+  gSunCasterIdx.clear();
+  gSunCasterIdx.reserve(gIdx.size());
+  for (size_t i = 0; i + 2 < gIdx.size(); i += 3) {
+    bool flatReceiver = true, tooThin = false;
+    for (int k = 0; k < 3; k++) {
+      const ObjVertex &v = gVerts[gIdx[i + (size_t)k]];
+      if (v.alpha < 0.5f) tooThin = true;
+      if (std::fabs(v.y) > 0.06f || std::fabs(v.ny) < 0.9f) {
+        flatReceiver = false;
+      }
+    }
+    if (flatReceiver || tooThin) continue;
+    gSunCasterIdx.push_back(gIdx[i]);
+    gSunCasterIdx.push_back(gIdx[i + 1]);
+    gSunCasterIdx.push_back(gIdx[i + 2]);
+  }
+  gSunShadowIndexCount = (int)gSunCasterIdx.size();
+
+  glGenVertexArrays(1, &gSunShadowVao);
+  glGenBuffers(1, &gSunShadowIbo);
+  glBindVertexArray(gSunShadowVao);
+  glBindBuffer(GL_ARRAY_BUFFER, gObjVbo);
+  glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, gSunShadowIbo);
+  glBufferData(GL_ELEMENT_ARRAY_BUFFER, gSunCasterIdx.size() * sizeof(unsigned int),
+               gSunCasterIdx.data(), GL_STATIC_DRAW);
+  glEnableVertexAttribArray(0);
+  glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(ObjVertex), (void *)0);
+  glBindVertexArray(0);
+}
+// ------------------------------------------------------ static sun shadow map
+// One map over the corridor, fitted to these world bounds and the sun, built
+// once from the static batch. The eye is deliberately not an input: a map that
+// is re-fitted to the camera every frame is what makes shadow edges creep along
+// the ground as the dolly moves. The sun is frozen for the same reason (see
+// SunDirFixed), so the stored depth and the lighting can never disagree.
+//
+// The bounds cover the stretch of corridor the camera actually travels and the
+// houses either side of it; the scene's backdrop runs out to 900 m, which would
+// push a single map to half a metre per texel.
+// The box is fitted to the casters, not to the backdrop: the poles are under
+// 9 m, the houses under 7 m, and nothing outside the corridor's own five-metre
+// setback casts into it. A tall box is expensive here because the sun sits
+// close to the horizon, so every metre of height folds back into the map's
+// footprint and coarsens every texel the ground is compared against.
+static const Vec3 kSunShadowMin{-26.0f, 0.0f, -6.0f};
+static const Vec3 kSunShadowMax{30.0f, 12.0f, 178.0f};
+#ifdef ELECTROBENCH_VITA
+// The Vita's GL textures and the map's depth surface both live in its 112 MB of
+// CDRAM, next to the HDR targets and the scene batch.
+static const int kSunShadowMaxSize = 1024;
+#else
+static const int kSunShadowMaxSize = 2048;
+#endif
+
+// Two cascades. The corridor is long and the sun is low, so in light space the
+// run's length folds into the map's lateral axis: a single map has to cover the
+// full 110 m extent and ends up at ~10 cm a texel. Splitting the light-space
+// footprint in half and giving each half its own map halves that texel. The two
+// maps share a light-space depth range, so the fragment shader picks the half
+// from the projected coordinate and the depth comparison is unchanged.
+static const int kSunCascades = 2;
+static GLuint gSunShadowFbo[kSunCascades] = {0, 0};
+static GLuint gSunShadowTex[kSunCascades] = {0, 0};
+static GLuint gSunShadowDepthRb[kSunCascades] = {0, 0};
+static Program gSunShadowProg;
+static int gSunShadowSize = 0;
+static bool gSunShadowReady = false, gSunShadowBuilt = false;
+// gSunLightVP fits the whole footprint: sampling uses it, so the split in the
+// shader is a plain 0.5 in projected space. gSunCascadeVP renders each half.
+static Mat4 gSunLightVP;
+static Mat4 gSunCascadeVP[kSunCascades];
+static float gSunShadowTexelWorld = 0.0f, gSunShadowBias = 0.0f, gSunShadowPush = 0.0f;
+static float gSunShadowSplit = 0.5f, gSunShadowRange = 1.0f;
+
+// Bounding box of the corridor's world corners in light space. z is flipped to
+// a positive depth because a look-at view looks down its own -z.
+static void SunLightBox(const Mat4 &lightView, float box[6]) {
+  float l = 1e30f, r = -1e30f, b = 1e30f, t = -1e30f, n = 1e30f, f = -1e30f;
+  for (int i = 0; i < 8; i++) {
+    const Vec3 c{(i & 1) ? kSunShadowMax.x : kSunShadowMin.x,
+                 (i & 2) ? kSunShadowMax.y : kSunShadowMin.y,
+                 (i & 4) ? kSunShadowMax.z : kSunShadowMin.z};
+    const float x = lightView[0] * c.x + lightView[4] * c.y + lightView[8] * c.z + lightView[12];
+    const float y = lightView[1] * c.x + lightView[5] * c.y + lightView[9] * c.z + lightView[13];
+    const float z = lightView[2] * c.x + lightView[6] * c.y + lightView[10] * c.z + lightView[14];
+    l = std::min(l, x); r = std::max(r, x);
+    b = std::min(b, y); t = std::max(t, y);
+    n = std::min(n, -z); f = std::max(f, -z);
+  }
+  box[0] = l; box[1] = r; box[2] = b; box[3] = t; box[4] = n; box[5] = f;
+}
+
+static Mat4 SunShadowLightView(const Vec3 &sunDir) {
+  const Vec3 center = Vec3Scale(Vec3Add(kSunShadowMin, kSunShadowMax), 0.5f);
+  const float radius = 0.5f * Vec3Len(Vec3Sub(kSunShadowMax, kSunShadowMin)) + 2.0f;
+  Mat4 view;
+  Mat4LookAt(view, Vec3Add(center, Vec3Scale(Vec3Norm(sunDir), radius)), center,
+             {0.0f, 1.0f, 0.0f});
+  return view;
+}
+
+static void UpdateSunLightMatrix(const Vec3 &sunDir) {
+  const Mat4 lightView = SunShadowLightView(sunDir);
+  float box[6];
+  SunLightBox(lightView, box);
+  // Whole-texel alignment in light space. The bounds and the sun are the only
+  // inputs, so this grid is fixed in the world and never accumulates.
+  const float side = std::max(box[1] - box[0], box[3] - box[2]);
+  const float fullTexel = side / (float)gSunShadowSize;
+  const float l0 = std::floor(box[0] / fullTexel) * fullTexel;
+  const float b0 = std::floor(box[2] / fullTexel) * fullTexel;
+  const float r0 = l0 + (float)gSunShadowSize * fullTexel;
+  const float t0 = b0 + (float)gSunShadowSize * fullTexel;
+  const float zn = box[4] - 2.0f, zf = box[5] + 2.0f;
+  // The full-footprint matrix is what the shader projects with, so its split at
+  // 0.5 lands exactly between the two halves.
+  Mat4 fullProj;
+  Mat4Ortho(fullProj, l0, r0, b0, t0, zn, zf);
+  Mat4Multiply(gSunLightVP, fullProj, lightView);
+
+  // Each cascade renders half the width at the same texture size: the stored
+  // texel is half the full map's. Both share the depth range, so the z the
+  // shader reads back is the depth either cascade wrote.
+  const float halfSpan = 0.5f * (r0 - l0);
+  for (int c = 0; c < kSunCascades; c++) {
+    const float lc = l0 + halfSpan * (float)c;
+    const float rc = lc + halfSpan;
+    Mat4 proj;
+    Mat4Ortho(proj, lc, rc, b0, t0, zn, zf);
+    Mat4Multiply(gSunCascadeVP[c], proj, lightView);
+  }
+  gSunShadowTexelWorld = halfSpan / (float)gSunShadowSize;
+  const float texel = gSunShadowTexelWorld;
+  const float range = std::max(zf - zn, 1.0f);
+  gSunShadowBias = texel / range;
+  gSunShadowPush = 2.0f * (1.5f * texel + 0.02f) / range;
+  gSunShadowSplit = 0.5f;
+  gSunShadowRange = range;
+}
+
+static void CreateSunShadowResources() {
+  gSunShadowProg = LinkProgram(resolveAssetPath("shaders/pole/shadow_vert.glsl").c_str(),
+                               resolveAssetPath("shaders/pole/shadow_frag.glsl").c_str());
+  if (!gSunShadowProg.handle) {
+    SCENE2_LOG("scene2: shadow program did not link - the poles keep their painted "
+               "ground strips");
+    return;
+  }
+
+  float box[6];
+  SunLightBox(SunShadowLightView(SunDir()), box);
+  const float side = std::max(box[1] - box[0], box[3] - box[2]);
+  GLint maxTex = 1024;
+  glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxTex);
+  int size = 512;
+  // Aim for three centimetres a texel: the ground here is seen from 1.5 m, so
+  // a coarser map is what turns a pole's cast into a row of blocks.
+  while (size < kSunShadowMaxSize && size * 2 <= maxTex &&
+         (float)size < side / 0.03f)
+    size *= 2;
+  gSunShadowSize = size;
+
+  gSunShadowReady = true;
+  for (int c = 0; c < kSunCascades; c++) {
+    glGenTextures(1, &gSunShadowTex[c]);
+    glBindTexture(GL_TEXTURE_2D, gSunShadowTex[c]);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, gSunShadowSize, gSunShadowSize, 0,
+                 GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
+    glGenRenderbuffers(1, &gSunShadowDepthRb[c]);
+    glBindRenderbuffer(GL_RENDERBUFFER, gSunShadowDepthRb[c]);
+    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, gSunShadowSize,
+                          gSunShadowSize);
+
+    glGenFramebuffers(1, &gSunShadowFbo[c]);
+    glBindFramebuffer(GL_FRAMEBUFFER, gSunShadowFbo[c]);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+                           gSunShadowTex[c], 0);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER,
+                              gSunShadowDepthRb[c]);
+    gSunShadowReady =
+        gSunShadowReady &&
+        glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  }
+  if (!gSunShadowReady)
+    SCENE2_LOG("scene2: shadow target is incomplete - the poles keep their painted "
+               "ground strips");
+}
+
+static void BuildSunShadowMap() {
+  if (!gSunShadowReady || !gSunShadowProg.handle || gSunShadowBuilt) return;
+  gSunShadowBuilt = true;
+  UpdateSunLightMatrix(SunDir());
+
+  glDisable(GL_BLEND);
+  // Two-sided casting: wires and signs are single-sided, and culling either
+  // face would punch holes that read as detached shadows.
+  glDisable(GL_CULL_FACE);
+  glEnable(GL_DEPTH_TEST);
+  glDepthMask(GL_TRUE);
+  glDepthFunc(GL_LEQUAL);
+  glUseProgram(gSunShadowProg.handle);
+  glUniform1f(gSunShadowProg.loc("uDepthPush"), gSunShadowPush);
+  glBindVertexArray(gSunShadowVao);
+  // Both halves see the whole caster list: each caster's shadow lands under
+  // its own light-space footprint, so the half's frustum drops the casters
+  // that cannot reach it and keeps the rest. Rendering runs once at load.
+  for (int c = 0; c < kSunCascades; c++) {
+    glBindFramebuffer(GL_FRAMEBUFFER, gSunShadowFbo[c]);
+    glViewport(0, 0, gSunShadowSize, gSunShadowSize);
+    // Far = the packed depth of 1.0: red and green both saturate, so a texel
+    // no caster covered reads as "nothing in the way".
+    glClearColor(1.0f, 1.0f, 0.0f, 1.0f);
+    glClearDepthf(1.0f);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    glUniformMatrix4fv(gSunShadowProg.loc("uLightVP"), 1, GL_FALSE,
+                       gSunCascadeVP[c].data());
+    glDrawElements(GL_TRIANGLES, gSunShadowIndexCount, GL_UNSIGNED_INT, nullptr);
+  }
+  glBindVertexArray(0);
+
+  glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  glViewport(0, 0, gWindowWidth, gWindowHeight);
+  glClearColor(0.60f, 0.30f, 0.10f, 1.0f);
+  glEnable(GL_CULL_FACE);
+  glCullFace(GL_BACK);
+  glDepthFunc(GL_LEQUAL);
+  SCENE2_LOG("scene2: sun shadow map %d cascades at %dx%d, %.1f cm per texel, "
+             "%d caster triangles each",
+             kSunCascades, gSunShadowSize, gSunShadowSize,
+             gSunShadowTexelWorld * 100.0f, gSunShadowIndexCount / 3);
+}
+// ------------------------------------------------------------------- sky mesh
+static const int kDomeRings = 24, kDomeSeg = 32, kDomeRadius = 400;
+static void BuildSkyMesh() {
+  std::vector<float> verts;
+  std::vector<unsigned int> idx;
+  for (int r = 0; r <= kDomeRings; r++) {
+    float phi = (float)r / kDomeRings * 3.14159265f;
+    float cy = std::cos(phi), cr = std::sin(phi);
+    for (int s = 0; s <= kDomeSeg; s++) {
+      float th = (float)s / kDomeSeg * 3.14159265f * 2.0f;
+      float x = cr * std::cos(th), y = cy, z = cr * std::sin(th);
+      verts.push_back(x); verts.push_back(y); verts.push_back(z);
+    }
+  }
+  for (int r = 0; r < kDomeRings; r++)
+    for (int s = 0; s < kDomeSeg; s++) {
+      unsigned int i0 = (unsigned int)(r * (kDomeSeg + 1) + s);
+      unsigned int i1 = i0 + (unsigned int)(kDomeSeg + 1);
+      idx.push_back(i0); idx.push_back(i0 + 1); idx.push_back(i1);
+      idx.push_back(i0 + 1); idx.push_back(i1 + 1); idx.push_back(i1);
+    }
+  gSkyIndexCount = (int)idx.size();
+  glGenVertexArrays(1, &gSkyVao);
+  glGenBuffers(1, &gSkyVbo);
+  glGenBuffers(1, &gSkyIbo);
+  glBindVertexArray(gSkyVao);
+  glBindBuffer(GL_ARRAY_BUFFER, gSkyVbo);
+  glBufferData(GL_ARRAY_BUFFER, verts.size() * sizeof(float), verts.data(), GL_STATIC_DRAW);
+  glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, gSkyIbo);
+  glBufferData(GL_ELEMENT_ARRAY_BUFFER, idx.size() * sizeof(unsigned int), idx.data(), GL_STATIC_DRAW);
+  glEnableVertexAttribArray(0);
+  glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 3 * sizeof(float), (void *)0);
+  glBindVertexArray(0);
+}
+
+static GLuint gHudVao = 0, gHudVbo = 0;
+static int gHudVertexFloats = 0;
+
+static void BuildFontAtlas() {
+  std::vector<unsigned char> px((size_t)kFontAtlasW * kFontAtlasH * 4);
+  FontAtlasFillRGBA(px.data(), px.size());
+  glGenTextures(1, &gFontTex);
+  glBindTexture(GL_TEXTURE_2D, gFontTex);
+  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, kFontAtlasW, kFontAtlasH, 0,
+               GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+}
+
+static void RenderText(float x, float y, const char *text, float scale = 2.0f) {
+  static std::vector<float> buf;
+  buf.clear();
+  float pen = x;
+  for (const char *p = text; *p; ++p) {
+    unsigned char c = (unsigned char)*p;
+    if (!FontAtlasHasGlyph(c)) {
+      pen += (float)kFontAtlasCell * scale * 0.75f;
+      continue;
+    }
+    float uv[4];
+    FontAtlasGlyphUV(c, uv);
+    const float u0 = uv[0], v0 = uv[1], u1 = uv[2], v1 = uv[3];
+    const float glyphSize = (float)kFontAtlasCell * scale;
+    float x0 = pen, y0 = y, x1 = pen + glyphSize, y1 = y + glyphSize;
+    auto push = [&](float px, float py, float u, float v) {
+      buf.push_back(px); buf.push_back(py); buf.push_back(u); buf.push_back(v);
+    };
+    push(x0, y0, u0, v0); push(x1, y0, u1, v0); push(x1, y1, u1, v1);
+    push(x0, y0, u0, v0); push(x1, y1, u1, v1); push(x0, y1, u0, v1);
+    pen += (float)kFontAtlasCell * scale;
+  }
+  gHudVertexFloats = (int)buf.size();
+  if (!gHudVertexFloats) return;
+  glBindBuffer(GL_ARRAY_BUFFER, gHudVbo);
+  glBufferData(GL_ARRAY_BUFFER, buf.size() * sizeof(float), buf.data(), GL_DYNAMIC_DRAW);
+  glUseProgram(gHudProg.handle);
+  glUniform2f(gHudProg.loc("uResolution"), (float)gWindowWidth, (float)gWindowHeight);
+  glActiveTexture(GL_TEXTURE0);
+  glBindTexture(GL_TEXTURE_2D, gFontTex);
+  glUniform1i(gHudProg.loc("uAtlas"), 0);
+  glEnable(GL_BLEND);
+  glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+  glDisable(GL_DEPTH_TEST);
+  glDisable(GL_CULL_FACE);
+  glBindVertexArray(gHudVao);
+  glDrawArrays(GL_TRIANGLES, 0, gHudVertexFloats / 4);
+  glBindVertexArray(0);
+  glEnable(GL_CULL_FACE);
+  glEnable(GL_DEPTH_TEST);
+  glDisable(GL_BLEND);
+}
+
+static void RenderHUD() {
+  char line1[128];
+  std::snprintf(line1, sizeof(line1), "FPS: %d   Scene 2   Release 1 v0.7", gFps);
+  RenderText(16.0f, 16.0f, line1);
+}
+
+static void RenderResults() {
+  glViewport(0, 0, gWindowWidth, gWindowHeight);
+  glClearColor(0.09f, 0.045f, 0.02f, 1.0f);
+  glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+  char big[96], timeLine[128], hint[96];
+  std::snprintf(big, sizeof(big), "SCORE : %.0f", gResultsScore);
+  std::snprintf(timeLine, sizeof(timeLine), "Time : %.1fs   Average FPS : %.1f",
+                gResultsElapsed, gResultsFps);
+  std::snprintf(hint, sizeof(hint), "Scene 2 score");
+
+  float cx = 0.5f * (float)gWindowWidth;
+  float cy = 0.5f * (float)gWindowHeight;
+  RenderText(cx - (float)std::strlen(big) * 8.0f * 2.0f, cy - 42.0f, big, 4.0f);
+  RenderText(cx - (float)std::strlen(timeLine) * 8.0f, cy + 30.0f, timeLine);
+  RenderText(cx - (float)std::strlen(hint) * 8.0f, cy + 64.0f, hint);
+}
+
+// -------------------------------------------------------------- render passes
+static Mat4 gProj;
+
+static void DrawSky(const Mat4 &view, const Vec3 &eye, double timeSec) {
+  Mat4 vp;
+  Mat4Multiply(vp, gProj, view);
+  glDepthMask(GL_FALSE);
+  glDisable(GL_CULL_FACE);
+  glUseProgram(gSkyProg.handle);
+  glBindVertexArray(gSkyVao);
+  glUniformMatrix4fv(gSkyProg.loc("uViewProj"), 1, GL_FALSE, vp.data());
+  Mat4 m;
+  Mat4Identity(m);
+  m[0] = kDomeRadius; m[5] = kDomeRadius; m[10] = kDomeRadius;
+  m[12] = eye.x; m[13] = eye.y; m[14] = eye.z;
+  glUniformMatrix4fv(gSkyProg.loc("uModel"), 1, GL_FALSE, m.data());
+  glUniform3f(gSkyProg.loc("uEyePos"), eye.x, eye.y, eye.z);
+  Vec3 sd = SunDir();
+  glUniform3f(gSkyProg.loc("uSunDir"), sd.x, sd.y, sd.z);
+  glUniform1f(gSkyProg.loc("uTime"), (float)timeSec);
+  glUniform1f(gSkyProg.loc("uHdrOut"), gPost.ready ? 1.0f : 0.0f);
+  glDrawElements(GL_TRIANGLES, gSkyIndexCount, GL_UNSIGNED_INT, nullptr);
+  glBindVertexArray(0);
+  glEnable(GL_CULL_FACE);
+  glDepthMask(GL_TRUE);
+  glEnable(GL_DEPTH_TEST);
+}
+
+static void DrawGrid(const Mat4 &view, const Vec3 &eye, double timeSec) {
+  (void)timeSec;
+  Mat4 vp;
+  Mat4Multiply(vp, gProj, view);
+  Mat4 model;
+  Mat4Identity(model);
+  glUseProgram(gObjProg.handle);
+  glBindVertexArray(gObjVao);
+  glDisable(GL_CULL_FACE);
+  glUniformMatrix4fv(gObjProg.loc("uViewProj"), 1, GL_FALSE, vp.data());
+  glUniformMatrix4fv(gObjProg.loc("uModel"), 1, GL_FALSE, model.data());
+  glUniform3f(gObjProg.loc("uEyePos"), eye.x, eye.y, eye.z);
+  Vec3 sd = SunDir();
+  glUniform3f(gObjProg.loc("uSunDir"), sd.x, sd.y, sd.z);
+  glUniform1f(gObjProg.loc("uTime"), (float)timeSec);
+  glUniform1f(gObjProg.loc("uRoadX"), kRoadX);
+  glUniform1f(gObjProg.loc("uHdrOut"), gPost.ready ? 1.0f : 0.0f);
+  // The map is the static one built at load: its light matrix and texel size
+  // never change, so these uniforms are the same every frame.
+  glUniform1f(gObjProg.loc("uEnvCube"), gSkyEnvReady ? 1.0f : 0.0f);
+  glUniform1f(gObjProg.loc("uEnvMaxLod"), gSkyEnvReady ? 8.0f : 0.0f);
+  glUniform1f(gObjProg.loc("uShadowEnabled"), gSunShadowReady ? 1.0f : 0.0f);
+  glUniform1f(gObjProg.loc("uShadowBias"), gSunShadowBias);
+  glUniform1f(gObjProg.loc("uShadowNoffset"), 0.02f);
+  glUniformMatrix4fv(gObjProg.loc("uLightVP"), 1, GL_FALSE, gSunLightVP.data());
+  // Two sampler types left on the default unit 0 is an INVALID_OPERATION at
+  // draw time (the program has both a samplerCube and a sampler2D), which makes
+  // the whole object pass silently draw nothing. Give each its own unit; the
+  // analytic path never samples the cube and a failed map leaves the shadow
+  // path disabled.
+  glActiveTexture(GL_TEXTURE2);
+  glBindTexture(GL_TEXTURE_2D, gSunShadowTex[0]);
+  glUniform1i(gObjProg.loc("uShadowMap"), 2);
+  glActiveTexture(GL_TEXTURE3);
+  glBindTexture(GL_TEXTURE_2D, gSunShadowTex[1]);
+  glUniform1i(gObjProg.loc("uShadowMapB"), 3);
+  glActiveTexture(GL_TEXTURE1);
+  glBindTexture(GL_TEXTURE_CUBE_MAP, gSkyCube);
+  glUniform1i(gObjProg.loc("uSkyEnvTex"), 1);
+  glActiveTexture(GL_TEXTURE0);
+  glUniform1f(gObjProg.loc("uShadowSplit"), gSunShadowSplit);
+  glUniform1f(gObjProg.loc("uShadowRange"), gSunShadowRange);
+  if (gSunShadowReady)
+    glUniform2f(gObjProg.loc("uShadowTexel"), 1.0f / (float)gSunShadowSize,
+                1.0f / (float)gSunShadowSize);
+  else
+    glUniform2f(gObjProg.loc("uShadowTexel"), 1.0f / 1024.0f, 1.0f / 1024.0f);
+  if (!gBanded) {
+    glDrawElements(GL_TRIANGLES, gObjIndexCount, GL_UNSIGNED_INT, nullptr);
+  } else {
+    // Keep the bands down to forty metres behind the eye. A short triangle can
+    // only reach eleven metres past its centroid, so anything lower than that
+    // is entirely behind the dolly and cannot be seen. When that is band 0 the
+    // whole buffer goes in one call, so the near end of the run costs exactly
+    // what it did before.
+    const float need = (eye.z - 40.0f - kBandZ0) / kBandZSize - 1.0f;
+    int first = (int)std::ceil(need);
+    if (first > kBandCount) first = kBandCount;
+    if (first <= 0) {
+      glDrawElements(GL_TRIANGLES, gObjIndexCount, GL_UNSIGNED_INT, nullptr);
+    } else {
+      if (gSpanCount)
+        glDrawElements(GL_TRIANGLES, (GLsizei)gSpanCount, GL_UNSIGNED_INT,
+                       (void *)(size_t)(gSpanFirst * sizeof(unsigned int)));
+      for (int b = first; b < kBandCount; b++) {
+        const float bandStart = kBandZ0 + (float)b * kBandZSize;
+        // Past eighty metres the sub-12 cm hardware is gone: draw the coarse
+        // front of the band and stop. Nearer bands draw every triangle.
+        const bool far = bandStart > eye.z + 80.0f;
+        const GLsizei count =
+            (GLsizei)(far ? gBands[b].essential : gBands[b].count);
+        if (!count) continue;
+        glDrawElements(GL_TRIANGLES, count, GL_UNSIGNED_INT,
+                       (void *)(size_t)(gBands[b].first * sizeof(unsigned int)));
+      }
+    }
+  }
+  glBindVertexArray(0);
+  glEnable(GL_CULL_FACE);
+}
+
+static void CreateSkyEnvResources() {
+  glGenTextures(1, &gSkyCube);
+  glBindTexture(GL_TEXTURE_CUBE_MAP, gSkyCube);
+  for (int i = 0; i < 6; i++)
+    glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + i, 0, GL_RGBA16F, kEnvSize,
+                 kEnvSize, 0, GL_RGBA, GL_FLOAT, nullptr);
+  glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+  glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+  glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+  glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
+
+  glGenRenderbuffers(1, &gSkyEnvDepth);
+  glBindRenderbuffer(GL_RENDERBUFFER, gSkyEnvDepth);
+  glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, kEnvSize, kEnvSize);
+  glGenFramebuffers(1, &gSkyEnvFbo);
+  glBindFramebuffer(GL_FRAMEBUFFER, gSkyEnvFbo);
+  glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER,
+                            gSkyEnvDepth);
+  gSkyEnvReady = true;
+  for (int i = 0; i < 6 && gSkyEnvReady; i++) {
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                           GL_TEXTURE_CUBE_MAP_POSITIVE_X + i, gSkyCube, 0);
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+      gSkyEnvReady = false;
+  }
+  glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  if (!gSkyEnvReady)
+    std::fprintf(stderr, "pole scene: sky cubemap unavailable, reflections fall back to sky\n");
+  else
+    std::printf("Reflections: %dx%d linear sky cubemap\n", kEnvSize, kEnvSize);
+}
+static void RenderSkyEnv(const Vec3 &eye, double timeSec) {
+  if (!gSkyEnvReady || !gSkyProg.handle) return;
+  static const GLenum faces[6] = {
+      GL_TEXTURE_CUBE_MAP_POSITIVE_X, GL_TEXTURE_CUBE_MAP_NEGATIVE_X,
+      GL_TEXTURE_CUBE_MAP_POSITIVE_Y, GL_TEXTURE_CUBE_MAP_NEGATIVE_Y,
+      GL_TEXTURE_CUBE_MAP_POSITIVE_Z, GL_TEXTURE_CUBE_MAP_NEGATIVE_Z};
+  static const Vec3 fwd[6] = {{1,0,0},{-1,0,0},{0,1,0},{0,-1,0},{0,0,1},{0,0,-1}};
+  static const Vec3 up[6] = {{0,-1,0},{0,-1,0},{0,0,1},{0,0,-1},{0,-1,0},{0,-1,0}};
+
+  Vec3 sd = SunDir();
+  Mat4 proj;
+  Mat4Perspective(proj, 90.0f, 1.0f, 0.1f, 2000.0f);
+
+  glBindFramebuffer(GL_FRAMEBUFFER, gSkyEnvFbo);
+  glViewport(0, 0, kEnvSize, kEnvSize);
+  glDisable(GL_DEPTH_TEST);
+  glDisable(GL_CULL_FACE);
+  glUseProgram(gSkyProg.handle);
+  glBindVertexArray(gSkyVao);
+  Mat4 model;
+  Mat4Identity(model);
+  model[0] = kDomeRadius; model[5] = kDomeRadius; model[10] = kDomeRadius;
+  model[12] = eye.x; model[13] = eye.y; model[14] = eye.z;
+  glUniformMatrix4fv(gSkyProg.loc("uModel"), 1, GL_FALSE, model.data());
+  glUniform3f(gSkyProg.loc("uEyePos"), eye.x, eye.y, eye.z);
+  glUniform3f(gSkyProg.loc("uSunDir"), sd.x, sd.y, sd.z);
+  glUniform1f(gSkyProg.loc("uTime"), (float)timeSec);
+  glUniform1f(gSkyProg.loc("uHdrOut"), 1.0f);
+
+  for (int i = 0; i < 6; i++) {
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, faces[i],
+                           gSkyCube, 0);
+    Mat4 view;
+    Mat4LookAt(view, eye, Vec3Add(eye, fwd[i]), up[i]);
+    Mat4 vp;
+    Mat4Multiply(vp, proj, view);
+    glUniformMatrix4fv(gSkyProg.loc("uViewProj"), 1, GL_FALSE, vp.data());
+    glDrawElements(GL_TRIANGLES, gSkyIndexCount, GL_UNSIGNED_INT, nullptr);
+  }
+  glBindTexture(GL_TEXTURE_CUBE_MAP, gSkyCube);
+  glGenerateMipmap(GL_TEXTURE_CUBE_MAP);
+  glBindVertexArray(0);
+  glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  glViewport(0, 0, gWindowWidth, gWindowHeight);
+  glEnable(GL_CULL_FACE);
+  glEnable(GL_DEPTH_TEST);
+}
+static void WriteScreenshotPPM(const char *path);
+
+static void RenderScene() {
+  double now = NowSeconds();
+
+  if (gResultsShown) {
+    RenderResults();
+    SDL_GL_SwapWindow(gWindow);
+    if (now - gResultsShownAt >= kResultsScreenSeconds) {
+      if (gStandaloneScene) {
+        SDL_Quit();
+        std::exit(0);
+      }
+      gFusedDone = true;
+    }
+    return;
+  }
+
+  static double lastFrame = -1.0;
+  if (lastFrame < 0.0) lastFrame = now;
+  double dt = now - lastFrame;
+  lastFrame = now;
+  if (dt > 0.1) dt = 0.1; // clamp hitches
+  gStats.Add(dt);
+  gSimTime += dt;
+
+  float t = (float)gSimTime;
+  if (gAutoCam) UpdateAutoCamera(t);
+  Vec3 eye = gAutoCam ? gCamPos : OrbitCamPos();
+
+  Mat4 view;
+  {
+    const Vec3 corridorLook{-0.45f, 5.5f, gCamPos.z + 26.0f};
+    // At the cross street the shot looks down each arm of the junction before
+    // the dolly picks the corridor up again.
+    const Vec3 look =
+        gAutoCam ? CrossLookPoint(t, eye, corridorLook) : corridorLook;
+    Mat4LookAt(view, eye, look, {0, 1, 0});
+  }
+  float aspect = (float)gWindowWidth / (float)gWindowHeight;
+  Mat4Perspective(gProj, 52.0f, aspect, 0.1f, 900.0f);
+  gGpu.Init();
+  gGpu.Begin();
+  RenderSkyEnv(eye, gSimTime);
+  const bool hdr = postproc::Begin(gPost, gWindowWidth, gWindowHeight);
+  glViewport(0, 0, gWindowWidth, gWindowHeight);
+  glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+  DrawGrid(view, eye, gSimTime);
+  DrawSky(view, eye, gSimTime);
+  if (hdr) postproc::End(gPost, gPostSettings, t);
+  RenderHUD();
+  gGpu.End();
+  gGpu.Collect();
+
+  if (gScreenshotPath && gNextShot < gShotTimes.size() &&
+      gSimTime >= (double)gShotTimes[gNextShot]) {
+#ifdef ELECTROBENCH_VITA
+    {
+      void PortShotTrace(const char *fmt, ...);
+      PortShotTrace("shot trigger: sim=%.2f target=%.2f path=%s",
+                    gSimTime, (double)gShotTimes[gNextShot],
+                    gScreenshotPath ? gScreenshotPath : "(null)");
+    }
+#endif
+    WriteScreenshotPPM(gScreenshotPath);
+    gNextShot++;
+    if (gNextShot >= gShotTimes.size()) {
+      SDL_Quit();
+      std::exit(0);
+    }
+  }
+
+  SDL_GL_SwapWindow(gWindow);
+
+  gFrame++;
+  gFrameAccum++;
+  if (now - gFpsTimer >= 1.0) {
+    double inst = gFrameAccum / (now - gFpsTimer);
+    gFps = (int)std::lround(inst);
+    gFrameAccum = 0;
+    gFpsTimer = now;
+    char title[256];
+    std::snprintf(title, sizeof(title), "%s - FPS : %d", gName, gFps);
+    SDL_SetWindowTitle(gWindow, title);
+    char stats[256];
+    gStats.Format(stats, sizeof(stats), "scene 2");
+    SCENE2_LOG("scene2: t=%.1f %s", gSimTime, stats);
+    if (gGpu.Samples() > 0)
+      SCENE2_LOG("scene2: gpu %.2f ms last, %.2f ms mean over %lld frames",
+                 gGpu.LastMs(), gGpu.AverageMs(), gGpu.Samples());
+  }
+  if (gShotTimes.empty() && (now - gStartTime) * 1000.0 >= 45000.0) {
+    double elapsed = now - gStartTime;
+    double fps = (double)gFrame / elapsed;
+    double score = fps * fps * 2.0;
+    std::printf("Benchmark Results - Time : %.1fs, Average FPS : %.1f, Score : %.2f\n",
+                elapsed, fps, score);
+    std::fflush(stdout);
+    gStats.Print("scene 2");
+    {
+      char stats[256];
+      gStats.Format(stats, sizeof stats, "scene 2");
+      SCENE2_LOG("%s", stats);
+      if (gGpu.Samples() > 0)
+        SCENE2_LOG("scene2: gpu %.2f ms mean over %lld frames",
+                   gGpu.AverageMs(), gGpu.Samples());
+      else
+        SCENE2_LOG("scene2: gpu timing unavailable on this driver");
+    }
+    gFusedPoleScore = score;
+    gResultsElapsed = elapsed;
+    gResultsFps = fps;
+    gResultsScore = score;
+    gResultsShownAt = now;
+    gResultsShown = true;
+  }
+}
+
+static void ProcessKeys(const SDL_Event &event) {
+  if (event.key.keysym.sym == SDLK_ESCAPE) {
+    gQuit = true;
+  }
+}
+
+static void ChangeSize(int w, int h) {
+  if (h == 0) h = 1;
+  gWindowWidth = w;
+  gWindowHeight = h;
+  glViewport(0, 0, w, h);
+}
+
+static bool ParseShotTimes(const char *arg) {
+  gShotTimes.clear();
+  const char *p = arg;
+  while (*p) {
+    char *end = nullptr;
+    double v = std::strtod(p, &end);
+    if (end == p) return false;
+    gShotTimes.push_back((float)v);
+    p = end;
+    if (*p == ',') p++;
+  }
+  return !gShotTimes.empty();
+}
+
+int PoleSceneParseArgs(int argc, char **argv) {
+  for (int i = 1; i < argc; i++) {
+    if (!std::strcmp(argv[i], "--shot-times") && i + 1 < argc) {
+      if (!ParseShotTimes(argv[++i])) {
+        std::fprintf(stderr, "Bad --shot-times list: %s\n", argv[i]);
+        return EXIT_FAILURE;
+      }
+    } else if (!std::strcmp(argv[i], "--width") && i + 1 < argc) {
+      gWindowWidthOverride = std::atoi(argv[++i]);
+    }
+  }
+  return EXIT_SUCCESS;
+}
+
+void PoleSceneSetScreenshot(const char *path) { gScreenshotPath = path; }
+void PoleSceneSetShotTime(float t) {
+  if (gShotTimes.empty()) gShotTimes.push_back(t);
+}
+void PoleSceneSetStandalone(bool standalone) { gStandaloneScene = standalone; }
+
+static void WriteScreenshotPPM(const char *path) {
+  const int w = gWindowWidth, h = gWindowHeight;
+  std::vector<unsigned char> rgba((size_t)w * h * 4);
+  std::vector<unsigned char> rgb((size_t)w * h * 3);
+  glFinish();
+  glPixelStorei(GL_PACK_ALIGNMENT, 1);
+  glReadBuffer(GL_FRONT);
+  glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
+  glReadBuffer(GL_BACK);
+  size_t lit = 0;
+  for (size_t i = 0; i < (size_t)w * h; i++) {
+    rgb[i * 3 + 0] = rgba[i * 4 + 0];
+    rgb[i * 3 + 1] = rgba[i * 4 + 1];
+    rgb[i * 3 + 2] = rgba[i * 4 + 2];
+    if (rgba[i * 4 + 0] + rgba[i * 4 + 1] + rgba[i * 4 + 2] > 24) lit++;
+  }
+  FILE *f = std::fopen(path, "wb");
+  if (!f) {
+    std::fprintf(stderr, "Cannot write screenshot %s\n", path);
+    return;
+  }
+  std::fprintf(f, "P6\n%d %d\n255\n", w, h);
+  for (int y = h - 1; y >= 0; y--)
+    std::fwrite(&rgb[(size_t)y * w * 3], 1, (size_t)w * 3, f);
+  std::fclose(f);
+  std::printf("Screenshot written: %s  lit=%zu/%d sample0=%d sample_mid=%d sample_last=%d\n",
+             path, lit, w * h, (int)rgb[0], (int)rgb[((size_t)w * h / 2) * 3],
+             (int)rgb[((size_t)w * h - 1) * 3]);
+  std::fflush(stdout);
+}
+
+// ------------------------------------------------------------------- setup
+// Where the scene stopped, with the GPU pools' headroom, so a spinlog from a
+// black screen says which call killed it.
+static void LogStep(const char *step) {
+#ifdef ELECTROBENCH_VITA
+  static const double started = NowSeconds();
+  SCENE2_LOG("scene2: %s [+%d ms, vitaGL free ram %u KB, vram %u KB]", step,
+             (int)((NowSeconds() - started) * 1000.0),
+             (unsigned)(vglMemFree(VGL_MEM_RAM) >> 10),
+             (unsigned)(vglMemFree(VGL_MEM_VRAM) >> 10));
+#else
+  (void)step;
+#endif
+}
+
+static bool Setup() {
+  LogStep("setup start");
+  // Compile the three scene programs before any geometry or upload exists. On
+  // the Vita SceShaccCg compiles from the general process heap, and building
+  // the corridor and crossing street on a worker thread while it ran grew the
+  // ten megabytes of vertex/index staging out from under it.
+  gSkyProg = LinkProgram(resolveAssetPath("shaders/pole/sky_vert.glsl").c_str(),
+                         resolveAssetPath("shaders/pole/sky_frag.glsl").c_str());
+  LogStep("sky program");
+  gObjProg = LinkProgram(resolveAssetPath("shaders/pole/object_vert.glsl").c_str(),
+                         resolveAssetPath("shaders/pole/object_frag.glsl").c_str());
+  LogStep("object program");
+  gHudProg = LinkProgram(resolveAssetPath("shaders/ps14/hud_vert.glsl").c_str(),
+                         resolveAssetPath("shaders/pole/hud_frag.glsl").c_str());
+  LogStep("hud program");
+  if (!gSkyProg.handle || !gObjProg.handle || !gHudProg.handle) {
+    SCENE2_LOG("scene2: a scene program failed to link (sky=%d obj=%d hud=%d) - skipping the scene",
+               (int)gSkyProg.handle, (int)gObjProg.handle, (int)gHudProg.handle);
+    return false;
+  }
+
+  BuildSkyMesh();
+  LogStep("sky mesh");
+  BuildFontAtlas();
+  LogStep("font atlas");
+
+  glGenVertexArrays(1, &gHudVao);
+  glGenBuffers(1, &gHudVbo);
+  glBindVertexArray(gHudVao);
+  glBindBuffer(GL_ARRAY_BUFFER, gHudVbo);
+  glEnableVertexAttribArray(0);
+  glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), (void *)0);
+  glEnableVertexAttribArray(1);
+  glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), (void *)(2 * sizeof(float)));
+  glBindVertexArray(0);
+  LogStep("hud vao");
+
+  BuildSceneGeometry();
+  LogStep("scene geometry built");
+  UploadSceneGeometry();
+  LogStep("scene geometry uploaded");
+  // Hand the staging vectors back to the heap before the post pipeline compiles
+  // its three programs and allocates its render targets.
+  std::vector<ObjVertex>().swap(gVerts);
+  std::vector<unsigned int>().swap(gIdx);
+  LogStep("staging freed");
+
+  // One map over the whole corridor, rendered now and never again: nothing it
+  // depends on - the batch, the sun, the bounds - can change after this point.
+  CreateSunShadowResources();
+  BuildSunShadowMap();
+  CreateSkyEnvResources();
+  LogStep("sun shadow map and sky cubemap");
+
+  glEnable(GL_DEPTH_TEST);
+  glDepthFunc(GL_LEQUAL);
+  glEnable(GL_CULL_FACE);
+  glCullFace(GL_BACK);
+  glClearColor(0.60f, 0.30f, 0.10f, 1.0f);
+  gPostSettings.exposure = 1.05f;
+  gPostSettings.bloom = 0.024f;
+  gPostSettings.threshold = 1.60f;
+  gPostSettings.knee = 0.60f;
+  gPostSettings.aberration = 0.0f;
+  gPostSettings.vignette = 0.22f;
+  gPostSettings.grain = 0.018f;
+  gPostSettings.flare = 0.42f;
+  if (postproc::Init(gPost, gWindowWidth, gWindowHeight)) {
+    SCENE2_LOG("scene2: camera HDR RGBA16F, %d-level bloom, ACES composite",
+               postproc::kLevels);
+  } else {
+    SCENE2_LOG("scene2: HDR target unavailable - in-shader response curve");
+  }
+  LogStep("setup done");
+  return true;
+}
+
+int RunPoleScene(bool *gaveUpOut) {
+  if (gaveUpOut) *gaveUpOut = false;
+
+  if (SDL_Init(SDL_INIT_VIDEO) < 0) {
+    std::fprintf(stderr, "SDL could not initialize! SDL_Error: %s\n", SDL_GetError());
+    return EXIT_FAILURE;
+  }
+
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+  SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+  SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
+
+  int winW = WIDTH, winH = HEIGHT;
+  if (gWindowWidthOverride > 0) {
+    winW = gWindowWidthOverride;
+    winH = (gWindowWidthOverride * HEIGHT + WIDTH / 2) / WIDTH;
+  }
+  gWindowWidth = winW;
+  gWindowHeight = winH;
+  bool msaa = true;
+  for (int attempt = 0; attempt < 2; attempt++) {
+    SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, msaa ? 1 : 0);
+    SDL_GL_SetAttribute(SDL_GL_SAMPLES, msaa ? 4 : 0);
+    gWindow = SDL_CreateWindow(gName, SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED,
+                               winW, winH,
+                               SDL_WINDOW_OPENGL | SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE
+                               | (gWindowedMode ? 0u : SDL_WINDOW_FULLSCREEN_DESKTOP));
+    if (!gWindow) {
+      std::fprintf(stderr, "Window could not be created! SDL_Error: %s\n", SDL_GetError());
+      return EXIT_FAILURE;
+    }
+    gContext = SDL_GL_CreateContext(gWindow);
+    if (gContext) break;
+    SDL_DestroyWindow(gWindow);
+    gWindow = nullptr;
+    msaa = false;
+  }
+  if (!gContext) {
+    std::printf("Power lines scene: OpenGL 3.3 core context unavailable — skipping this scene\n");
+    std::fflush(stdout);
+    SDL_Quit();
+    if (gaveUpOut) *gaveUpOut = true;
+    return 1;
+  }
+  if (!gWindowedMode) {
+    int dw = gWindowWidth, dh = gWindowHeight;
+    SDL_GetWindowSize(gWindow, &dw, &dh);
+    if (dw > 0 && dh > 0) {
+      gWindowWidth = dw;
+      gWindowHeight = dh;
+    }
+  }
+  glViewport(0, 0, gWindowWidth, gWindowHeight);
+  int samples = 0;
+  SDL_GL_GetAttribute(SDL_GL_SAMPLES, &samples);
+  std::printf("Antialiasing: %dx MSAA%s\n", samples, samples > 1 ? "" : " (unavailable)");
+  std::printf("Display: %s %dx%d | capture with Win+PrtScr, or --screenshot FILE\n",
+              gWindowedMode ? "windowed" : "borderless fullscreen",
+              gWindowWidth, gWindowHeight);
+  std::fflush(stdout);
+  SDL_GL_SetSwapInterval(0);
+
+  if (glewInit() != GLEW_OK) {
+    std::fprintf(stderr, "glewInit failed\n");
+    return EXIT_FAILURE;
+  }
+
+  std::printf("Renderer: %s | %s\n", glGetString(GL_RENDERER), glGetString(GL_VERSION));
+  std::fflush(stdout);
+#if defined(ELECTROBENCH_VITA)
+  // Compile every program up front with a progress bar, but do not cache any
+  // of them: each launch builds from source.
+  prewarm::Run(gWindow);
+#endif
+  std::printf("scene 2: setup start (geometry, font atlas, three programs)\n");
+  std::fflush(stdout);
+  if (!Setup()) {
+    SCENE2_LOG("scene2: setup incomplete - scene skipped");
+    SDL_GL_DeleteContext(gContext);
+    SDL_DestroyWindow(gWindow);
+    SDL_Quit();
+    if (gaveUpOut) *gaveUpOut = true;
+    return 1;
+  }
+  std::printf("scene 2: setup done (%d scene indices)\n", gObjIndexCount);
+  std::fflush(stdout);
+
+  gStartTime = NowSeconds();
+  gFpsTimer = gStartTime;
+  gSimTime = 0.0;
+
+  SDL_Event event;
+  while (!gQuit && !gFusedDone) {
+    while (SDL_PollEvent(&event) != 0) {
+      if (event.type == SDL_QUIT) {
+        gQuit = true;
+      } else if (event.type == SDL_KEYDOWN) {
+        ProcessKeys(event);
+      } else if (event.type == SDL_WINDOWEVENT) {
+        if (event.window.event == SDL_WINDOWEVENT_RESIZED) {
+          ChangeSize(event.window.data1, event.window.data2);
+        }
+      }
+    }
+    RenderScene();
+  }
+
+  SDL_GL_DeleteContext(gContext);
+  SDL_DestroyWindow(gWindow);
+  SDL_Quit();
+  if (gQuit) return 2;
+  return 0;
+}

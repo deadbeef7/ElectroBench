@@ -37,6 +37,15 @@ void PoleSceneSetShotTime(float t);
 // how the harness gets a 1366x768 frame out of scene 2's 1280x720 default.
 bool gWindowedMode = false;
 
+#ifdef ELECTROBENCH_ANDROID
+void PortLog(const char *fmt, ...) {
+  va_list ap;
+  va_start(ap, fmt);
+  std::vfprintf(stderr, fmt, ap);
+  va_end(ap);
+  std::fputc('\n', stderr);
+}
+#endif
 #ifdef ELECTROBENCH_VITA
 // Building these same translation units with -DELECTROBENCH_VITA (make
 // host-render) makes them call the Vita port's two hooks. On the console they
@@ -90,12 +99,14 @@ const ShaderPair kPrograms[] = {
     {"scene 2 sky", "shaders/pole/sky_vert.glsl", "shaders/pole/sky_frag.glsl"},
     {"scene 2 object", "shaders/pole/object_vert.glsl", "shaders/pole/object_frag.glsl"},
     {"scene 2 hud", "shaders/ps14/hud_vert.glsl", "shaders/pole/hud_frag.glsl"},
+#ifndef ELECTROBENCH_ANDROID
     // The Vita's last-resort pair (src/scene1.cxx swaps these in if the device
     // compiler rejects the full program). They run on the same vertex stages,
     // so a precision mismatch here would leave the Vita fallback just as dead
     // as the shader it replaces - link them here too.
     {"scene 1 sea fallback", "shaders/ps14/sea_vert.glsl", "shaders/ps14/fallback_sea_frag.glsl"},
     {"scene 1 sky fallback", "shaders/ps14/sky_vert.glsl", "shaders/ps14/fallback_sky_frag.glsl"},
+#endif
 };
 
 // One line per driver-log line: a 4 KB info log through a printf-style buffer is

@@ -21,6 +21,7 @@
 // ---------------------------------------------------------------- GLEW bits
 #define GLEW_OK 0
 #define GLEW_ERROR_NO_GL_VERSION 1
+#define GLEW_ERROR_NO_GLX_DISPLAY 4
 // The scenes only use this for a "we have the version we asked for" branch.
 #define GLEW_VERSION_3_3 1
 
