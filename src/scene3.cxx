@@ -327,16 +327,16 @@ static Vec3 CrossLookPoint(float t, const Vec3 &eye, const Vec3 &corridorLook) {
   const float kSpeed = 2.6f;
   const float tJ = (kCrossZ - 4.0f) / kSpeed;   // eye level with the junction
   const float u = t - tJ;                       // seconds either side of that
-  if (u <= -1.2f || u >= 4.8f) return corridorLook;
+  if (u <= -2.0f || u >= 7.0f) return corridorLook;
   auto seg = [u](float a, float b) {
     float f = (u - a) / (b - a);
     f = std::min(std::max(f, 0.0f), 1.0f);
     return f * f * (3.0f - 2.0f * f);
   };
   float w;
-  if (u < 0.0f) w = seg(-1.2f, -0.45f);
-  else if (u < 0.85f) w = 1.0f - 2.0f * seg(0.0f, 0.85f);
-  else w = -(1.0f - seg(2.4f, 4.8f));
+  if (u < 0.0f) w = seg(-2.0f, -0.7f);
+  else if (u < 1.5f) w = 1.0f - 2.0f * seg(0.0f, 1.5f);
+  else w = -(1.0f - seg(3.8f, 7.0f));
   if (w == 0.0f) return corridorLook;
   const float armX = w > 0.0f ? kRoadX + 24.0f : kRoadX - 24.0f;
   const float a = std::fabs(w);
