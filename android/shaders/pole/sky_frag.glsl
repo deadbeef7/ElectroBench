@@ -1,6 +1,7 @@
-// Ported from master shaders/pole/sky_frag.glsl for the port GLES 1.00 loader.
-#version 100
+#version 300 es
+// Android GLES 3.00 port of master shaders/pole/sky_frag.glsl.
 precision highp float;
+precision highp int;
 
 // Sky for the power-line corridor at amber dusk.
 //
@@ -12,9 +13,9 @@ precision highp float;
 // transmittance the sky uses. The material shader duplicates the coefficient
 // block so objects, haze and reflections stay consistent with this sky.
 
-varying highp vec3 vDir;
+in highp vec3 vDir;
 
-
+out vec4 fragColor;
 
 uniform highp vec3  uEyePos;
 uniform highp vec3  uSunDir;
@@ -22,6 +23,12 @@ uniform highp float uTime;
 uniform float uHdrOut;
 
 const float PI = 3.14159265359;
+
+vec3 finite3(vec3 v) {
+    bvec3 bad = bvec3(isnan(v.x) || isinf(v.x), isnan(v.y) || isinf(v.y),
+                      isnan(v.z) || isinf(v.z));
+    return mix(v, vec3(0.0), bad);
+}
 
 // ---------------------------------------------------------------- atmosphere
 const float kRg = 6360000.0;
@@ -284,12 +291,13 @@ void main() {
     sunDisc += vec3(1.0, 0.72, 0.44) * viewT * aureole * (1.0 - cover2);
     sky += sunDisc;
 
+    vec3 hdr = finite3(max(sky, vec3(0.0)));
     if (uHdrOut > 0.5) {
-        gl_FragColor = vec4(max(sky, vec3(0.0)), 1.0);
+        fragColor = vec4(min(hdr, vec3(64.0)), 1.0);
         return;
     }
 
     float dith = vhash(dir.xy * 1913.7 + fract(uTime) * 17.0);
-    sky += (dith - 0.5) * (1.5 / 255.0);
-    gl_FragColor = vec4(encodeSky(sky), 1.0);
+    hdr += (dith - 0.5) * (1.5 / 255.0);
+    fragColor = vec4(encodeSky(hdr), 1.0);
 }

@@ -1,7 +1,7 @@
-// Hand-ported from ElectroBench v0.6 shaders/pole/object_frag.glsl for vitaGL /
-// SceShaccCg (GLSL ES 1.00, shared by the Vita and Android GLES builds).
+#version 300 es
+// Android GLES 3.00 port of master shaders/pole/object_frag.glsl.
 //
-// v0.6 shading model, unchanged:
+// The shading model is unchanged:
 //   * GGX direct sun with Smith-Schlick visibility (k = alpha/2) and a Schlick
 //     Fresnel whose F0 is the material's;
 //   * ambient from the scene's own sky, so a galvanised pole reflects the
@@ -11,27 +11,20 @@
 //   * wet asphalt with a water Fresnel and roughness-driven sky reflection, and
 //     aerial perspective into the sky colour at that azimuth.
 //
-// ES 1.00 rewrites, and only these:
-//   * in/flat -> varying, out fragColor -> gl_FragColor, textures spelled
-//     texture2D/textureCube, version 100 + precision;
-//   * screen-space derivatives are not available without an extension, so the pixel footprint
-//     used to gate the octave detail is derived from view distance (same
-//     octaveRes() cutoffs);
-//   * textureLod() does not exist in the fragmented stage, so the sky lookup is
-//     a bias-carrying cubemap sample where a cube exists (Android/host) and an
-//     analytic dusk sky of the same palette where it does not (Vita). uEnvCube
-//     selects; the C++ uploads it.
-//   * the shadow map is a plain RGBA8 target with depth packed into two
-//     channels instead of a sampled depth attachment, which vitaGL cannot
-//     provide. Scene 2 renders it once and samples it for every frame.
-#version 100
+// ES 3.00 keeps the Android path on the same shader language as scene 1. The
+// pixel footprint used to gate the octave detail is derived from view distance
+// (same octaveRes() cutoffs), textureLod() gives the cube lookup its mip level,
+// and the shadow map stores depth packed into RGBA8 (see shadow_frag.glsl).
 precision highp float;
+precision highp int;
 
-varying vec3 vWorld;
-varying vec3 vNormal;
-varying vec3 vColor;
-varying float vMat;
-varying float vAlpha;
+in highp vec3 vWorld;
+in highp vec3 vNormal;
+in highp vec3 vColor;
+in highp float vMat;
+in highp float vAlpha;
+
+out vec4 fragColor;
 
 uniform highp vec3  uEyePos;
 uniform highp vec3  uSunDir;
@@ -39,7 +32,7 @@ uniform highp float uTime;
 uniform float uRoadX;
 uniform float uHdrOut;
 
-uniform mediump samplerCube uSkyEnvTex;
+uniform highp samplerCube uSkyEnvTex;
 uniform float uEnvMaxLod;
 uniform float uEnvCube;      // 1 = sample the cube, 0 = analytic dusk sky
 
@@ -72,6 +65,12 @@ const float kMatKerb      = 15.0;
 const float kMatConcrete  = 16.0;
 
 const float PI = 3.14159265359;
+
+vec3 finite3(vec3 v) {
+    bvec3 bad = bvec3(isnan(v.x) || isinf(v.x), isnan(v.y) || isinf(v.y),
+                      isnan(v.z) || isinf(v.z));
+    return mix(v, vec3(0.0), bad);
+}
 
 // --------------------------------------------------------------------- noise
 float hash21(vec2 p) {
@@ -123,7 +122,7 @@ vec3 analyticDuskSky(vec3 d, float lod) {
 }
 
 vec3 skyAt(vec3 d, float lod) {
-    if (uEnvCube > 0.5) return textureCube(uSkyEnvTex, d, lod).rgb;
+    if (uEnvCube > 0.5) return textureLod(uSkyEnvTex, d, lod).rgb;
     return analyticDuskSky(d, lod);
 }
 
@@ -173,7 +172,7 @@ float shadowFactor(vec3 P, vec3 N, float NoL, float dist) {
             float rb = sqrt(fi / float(kBlockTaps)) * 10.0;
             float theta = fi * 2.39996323;
             vec2 o = rot * vec2(cos(theta), sin(theta)) * rb;
-            float d = unpackShadowDepth(texture2D(uShadowMap, uv + o * uShadowTexel));
+            float d = unpackShadowDepth(texture(uShadowMap, uv + o * uShadowTexel));
             if (d < sc.z - bias) { blockSum += d; blockCount += 1.0; }
         }
         if (blockCount <= 0.0) {
@@ -188,7 +187,7 @@ float shadowFactor(vec3 P, vec3 N, float NoL, float dist) {
                 float theta = fi * 2.39996323;
                 vec2 o = rot * vec2(cos(theta), sin(theta)) * r;
                 sum += step(sc.z - bias,
-                            unpackShadowDepth(texture2D(uShadowMap, uv + o * uShadowTexel)));
+                            unpackShadowDepth(texture(uShadowMap, uv + o * uShadowTexel)));
             }
             sumA = sum / float(kTaps);
         }
@@ -201,7 +200,7 @@ float shadowFactor(vec3 P, vec3 N, float NoL, float dist) {
             float rb = sqrt(fi / float(kBlockTaps)) * 10.0;
             float theta = fi * 2.39996323;
             vec2 o = rot * vec2(cos(theta), sin(theta)) * rb;
-            float d = unpackShadowDepth(texture2D(uShadowMapB, uv + o * uShadowTexel));
+            float d = unpackShadowDepth(texture(uShadowMapB, uv + o * uShadowTexel));
             if (d < sc.z - bias) { blockSum += d; blockCount += 1.0; }
         }
         if (blockCount <= 0.0) {
@@ -216,7 +215,7 @@ float shadowFactor(vec3 P, vec3 N, float NoL, float dist) {
                 float theta = fi * 2.39996323;
                 vec2 o = rot * vec2(cos(theta), sin(theta)) * r;
                 sum += step(sc.z - bias,
-                            unpackShadowDepth(texture2D(uShadowMapB, uv + o * uShadowTexel)));
+                            unpackShadowDepth(texture(uShadowMapB, uv + o * uShadowTexel)));
             }
             sumB = sum / float(kTaps);
         }
@@ -413,11 +412,12 @@ void main() {
     float m = vMat;
 
     if (m == kMatShadow) {
-        gl_FragColor = vec4(0.0, 0.0, 0.0, vAlpha);
+        fragColor = vec4(0.0, 0.0, 0.0, clamp(vAlpha, 0.0, 1.0));
         return;
     }
 
-    vec3 N = normalize(vNormal);
+    float nLen = length(vNormal);
+    vec3 N = nLen > 1e-5 ? vNormal / nLen : vec3(0.0, 1.0, 0.0);
     vec3 toEye = uEyePos - vWorld;
     float dist = length(toEye);
     vec3 V = toEye / max(dist, 1e-4);
@@ -447,7 +447,9 @@ void main() {
     vec3 sunIrr = sunT * 7.2;                // brighter direct pools
 
     // ---- GGX specular ----
-    vec3 H = normalize(L + V);
+    vec3 Hv = L + V;
+    float hLen = length(Hv);
+    vec3 H = hLen > 1e-5 ? Hv / hLen : L;
     float NoH = max(dot(N, H), 0.0);
     float VoH = max(dot(V, H), 0.0);
     float alpha = rough * rough;
@@ -542,14 +544,14 @@ void main() {
     float silh = clamp(1.0 - dot(albedo, vec3(0.333)) * 2.6, 0.0, 1.0);
     col = mix(col, vec3(0.30, 0.16, 0.075), silh * 0.10);
 
-    col = min(col, vec3(4.0));
+    col = clamp(finite3(col), 0.0, 4.0);
+    float outAlpha = clamp(vAlpha, 0.0, 1.0);
     if (uHdrOut > 0.5) {
-        gl_FragColor = vec4(max(col, vec3(0.0)), 1.0 * vAlpha);
+        fragColor = vec4(col, outAlpha);
         return;
     }
 
-    col = clamp(col, 0.0, 4.0);
     col = col / (col * 0.35 + vec3(0.72));
     col = pow(max(col, vec3(0.0)), vec3(1.0 / 2.2));
-    gl_FragColor = vec4(col, vAlpha);
+    fragColor = vec4(col, outAlpha);
 }

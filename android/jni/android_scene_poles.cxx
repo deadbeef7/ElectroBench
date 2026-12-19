@@ -137,6 +137,7 @@ static GLuint CompileShader(GLenum type, const char *src, const char *name) {
     char log[2048];
     glGetShaderInfoLog(sh, sizeof(log), nullptr, log);
     std::fprintf(stderr, "pole scene: shader %s failed:\n%s\n", name, log);
+    SCENE2_LOG("scene2: shader %s failed: %s", name, log);
   }
   return sh;
 }
@@ -174,6 +175,9 @@ static Program LinkProgram(const char *vsPath, const char *fsPath) {
     char log[2048];
     glGetProgramInfoLog(p.handle, sizeof(log), nullptr, log);
     std::fprintf(stderr, "pole scene: link %s+%s failed:\n%s\n", vsPath, fsPath, log);
+    SCENE2_LOG("scene2: link %s+%s failed: %s", vsPath, fsPath, log);
+    glDeleteProgram(p.handle);
+    p.handle = 0;
   }
   glDeleteShader(v);
   glDeleteShader(fr);
@@ -2622,10 +2626,13 @@ static void CreateSkyEnvResources() {
       gSkyEnvReady = false;
   }
   glBindFramebuffer(GL_FRAMEBUFFER, 0);
-  if (!gSkyEnvReady)
+  if (!gSkyEnvReady) {
     std::fprintf(stderr, "pole scene: sky cubemap unavailable, reflections fall back to sky\n");
-  else
+    SCENE2_LOG("scene2: sky cubemap unavailable - reflections fall back to analytic sky");
+  } else {
     std::printf("Reflections: %dx%d linear sky cubemap\n", kEnvSize, kEnvSize);
+    SCENE2_LOG("scene2: sky cubemap %dx%d linear with mip chain", kEnvSize, kEnvSize);
+  }
 }
 static void RenderSkyEnv(const Vec3 &eye, double timeSec) {
   if (!gSkyEnvReady || !gSkyProg.handle) return;
