@@ -256,7 +256,8 @@ Surface makeSurface(float m, vec3 P, float foot) {
                        smoothstep(0.48, 0.95, n1) * 0.55);
         s.albedo *= vec3(0.66, 0.60, 0.53);
 
-        float nearRoad = exp(-pow((abs(P.x - uRoadX) - 3.6) / 1.5, 2.0));
+        float nr = (abs(P.x - uRoadX) - 3.6) / 1.5;
+        float nearRoad = exp(-nr * nr);
         s.albedo = mix(s.albedo, s.albedo * 1.22 + vec3(0.020, 0.016, 0.010),
                        nearRoad * 0.55);
         s.rough = 0.96;
@@ -270,11 +271,14 @@ Surface makeSurface(float m, vec3 P, float foot) {
                           ? vnoise(vec2(P.x * 2.6, P.z * 0.16 + 5.0)) : 0.5;
         s.albedo *= mix(1.0, 0.70 + 0.60 * nLong, gLong);
 
-        float joint = 1.0 - 0.16 * exp(-pow(fract(P.z * 0.238) / 0.06, 2.0));
+        float jf = fract(P.z * 0.238) / 0.06;
+        float joint = 1.0 - 0.16 * exp(-jf * jf);
         s.albedo *= joint;
 
-        float wp = exp(-pow((abs(rx) - 1.05) / 0.44, 2.0));
-        float wpHalo = exp(-pow((abs(rx) - 1.05) / 0.95, 2.0));
+        float wr = (abs(rx) - 1.05) / 0.44;
+        float wh = (abs(rx) - 1.05) / 0.95;
+        float wp = exp(-wr * wr);
+        float wpHalo = exp(-wh * wh);
         s.albedo = mix(s.albedo, s.albedo * 1.42 + vec3(0.010), wp * 0.62);
         s.albedo = mix(s.albedo, s.albedo * 1.12, wpHalo * 0.20);
 
@@ -282,13 +286,15 @@ Surface makeSurface(float m, vec3 P, float foot) {
         if (gRoad > 0.02)
             s.albedo += (vnoise(P.xz * 11.0) - 0.5) * 0.20 * gRoad;
 
-        s.albedo *= 1.0 - 0.18 * exp(-pow(rx / 0.55, 2.0));
+        float rxc = rx / 0.55;
+        s.albedo *= 1.0 - 0.18 * exp(-rxc * rxc);
 
         // Damp patches and standing water. Water darkens the substrate and
         // drops the roughness; it is not a separate additive sheen.
         float damp = smoothstep(0.52, 0.86, vnoise(P.xz * 0.30 + 11.0));
         damp = clamp(damp * 0.62 + wpHalo * 0.44, 0.0, 1.0);
-        damp = clamp(damp + 0.55 * exp(-pow((abs(rx) - 2.45) / 0.38, 2.0)), 0.0, 1.0);
+        float dr = (abs(rx) - 2.45) / 0.38;
+        damp = clamp(damp + 0.55 * exp(-dr * dr), 0.0, 1.0);
         s.albedo *= mix(1.0, 0.46, damp);
         s.rough = mix(0.92, 0.055, damp);
         s.f0 = mix(vec3(0.04), vec3(0.020), damp);   // wet = water interface
@@ -450,7 +456,8 @@ void main() {
     float D = a2 / (PI * dd * dd);
     float k = alpha * 0.5;                   // Smith-Schlick, correct k
     float G = 0.25 / ((NoV * (1.0 - k) + k) * (NoL * (1.0 - k) + k));
-    vec3 F = f0 + (1.0 - f0) * pow(1.0 - VoH, 5.0);
+    float omVoH = clamp(1.0 - VoH, 0.0, 1.0);
+    vec3 F = f0 + (1.0 - f0) * pow(omVoH, 5.0);
     vec3 specSun = D * G * F / (4.0 * NoV) * NoL * sunIrr * shadow;
 
     // ---- diffuse ----
@@ -493,10 +500,11 @@ void main() {
     float maxLod = max(uEnvMaxLod, 1.0);
     vec3 reflCol = skyAt(R, clamp(rough * maxLod, 0.0, 12.0));
     reflCol = min(reflCol, vec3(2.1));
-    vec3 envF = f0 + max(vec3(pow(1.0 - rough, 3.0)) - f0, vec3(0.0))
-                        * pow(1.0 - NoV, 5.0);
+    float omNoV = clamp(1.0 - NoV, 0.0, 1.0);
+    vec3 envF = f0 + max(vec3(pow(clamp(1.0 - rough, 0.0, 1.0), 3.0)) - f0, vec3(0.0))
+                        * pow(omNoV, 5.0);
     if (wet > 0.01)
-        envF = mix(envF, vec3(0.020 + 0.98 * pow(1.0 - NoV, 5.0)), wet);
+        envF = mix(envF, vec3(0.020 + 0.98 * pow(omNoV, 5.0)), wet);
     vec3 specEnv = reflCol * envF * mix(1.0, 0.62, wet);
     if (m == kMatRoad) {
         specEnv *= 0.18;

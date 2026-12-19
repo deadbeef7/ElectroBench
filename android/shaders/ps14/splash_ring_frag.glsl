@@ -25,7 +25,8 @@ void main() {
 
     if (uStyle == 0) {
         // Bright waterline where the crown meets the surface.
-        float band = exp(-pow((r - 0.88) / 0.075, 2.0));
+        float rd = (r - 0.88) / 0.075;
+        float band = exp(-rd * rd);
         float a = uAlpha * band * smoothstep(0.12, 0.44, lace);
         vec3 col = mix(vec3(0.45, 0.55, 0.62), vec3(0.72, 0.76, 0.78), lace);
         fragColor = vec4(col, a);
