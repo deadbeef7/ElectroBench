@@ -37,7 +37,7 @@ void VitaLog(const char *fmt, ...);
 // TEMP DEBUG (scene 2 black screen): log the GL call that raises an error.
 #if defined(__ANDROID__) || defined(ELECTROBENCH_ANDROID)
 void PortLog(const char *fmt, ...);
-#define POST_CHECK(...) do { GLenum postErr = glGetError(); if (postErr != GL_NO_ERROR) ::PortLog(__VA_ARGS__, (unsigned)postErr); } while (0)
+#define POST_CHECK(...) do { GLenum postErr; while ((postErr = glGetError()) != GL_NO_ERROR) ::PortLog(__VA_ARGS__, (unsigned)postErr); } while (0)
 #else
 #define POST_CHECK(...) ((void)0)
 #endif
@@ -499,65 +499,76 @@ inline bool Begin(Pipeline &p, int w, int h) {
 inline void End(Pipeline &p, const Settings &s, float timeSeconds) {
   if (!p.ready) return;
 
+#if defined(__ANDROID__) || defined(ELECTROBENCH_ANDROID)
+  {
+    GLenum e0 = glGetError();
+    ::PortLog("post: Enter ready=%d handles down=%u up=%u final=%u vao=%u fbo=%u color=%u bloom0=%u out=%dx%d pending=0x%04x\n",
+              (int)p.ready, (unsigned)p.progDown, (unsigned)p.progUp,
+              (unsigned)p.progFinal, (unsigned)p.vao, (unsigned)p.fbo,
+              (unsigned)p.colorTex, (unsigned)p.bloomTex[0], p.outW, p.outH,
+              (unsigned)e0);
+  }
+#endif
+
   glBindFramebuffer(GL_FRAMEBUFFER, 0);
   glDisable(GL_DEPTH_TEST);
   glDisable(GL_BLEND);
   glDisable(GL_CULL_FACE);
   glDepthMask(GL_FALSE);
-  POST_CHECK("post: after End setup: 0x%04x\n", 0);
+  POST_CHECK("post: after End setup: 0x%04x 0x%04x\n", 0);
   glBindVertexArray(p.vao);
-  POST_CHECK("post: after bind vao: 0x%04x\n", 0);
+  POST_CHECK("post: after bind vao: 0x%04x 0x%04x\n", 0);
 
   // ---- bloom: thresholded downsample chain ----
   glUseProgram(p.progDown);
-  POST_CHECK("post: after use progDown: 0x%04x\n", 0);
+  POST_CHECK("post: after use progDown: 0x%04x 0x%04x\n", 0);
   glActiveTexture(GL_TEXTURE0);
   glUniform1i(p.downSrc, 0);
   glUniform1f(p.downThreshold, s.threshold);
   glUniform1f(p.downKnee, s.knee);
-  POST_CHECK("post: after down uniforms: 0x%04x\n", 0);
+  POST_CHECK("post: after down uniforms: 0x%04x 0x%04x\n", 0);
   for (int i = 0; i < kLevels; i++) {
     glBindFramebuffer(GL_FRAMEBUFFER, p.bloomFbo[i]);
-    POST_CHECK("post: after down fbo %d: 0x%04x\n", i);
+    POST_CHECK("post: after down fbo %d: 0x%04x 0x%04x\n", i);
     glViewport(0, 0, p.bloomW[i], p.bloomH[i]);
-    POST_CHECK("post: after down viewport %d: 0x%04x\n", i);
+    POST_CHECK("post: after down viewport %d: 0x%04x 0x%04x\n", i);
     glBindTexture(GL_TEXTURE_2D, i == 0 ? p.colorTex : p.bloomTex[i - 1]);
-    POST_CHECK("post: after down tex %d: 0x%04x\n", i);
+    POST_CHECK("post: after down tex %d: 0x%04x 0x%04x\n", i);
     const int srcW = i == 0 ? p.width : p.bloomW[i - 1];
     const int srcH = i == 0 ? p.height : p.bloomH[i - 1];
     glUniform2f(p.downTexel, 1.0f / (float)srcW, 1.0f / (float)srcH);
     glUniform1f(p.downPrefilter, i == 0 ? 1.0f : 0.0f);
-    POST_CHECK("post: after down uniform %d: 0x%04x\n", i);
+    POST_CHECK("post: after down uniform %d: 0x%04x 0x%04x\n", i);
     glDrawArrays(GL_TRIANGLES, 0, 3);
-    POST_CHECK("post: after down draw %d: 0x%04x\n", i);
+    POST_CHECK("post: after down draw %d: 0x%04x 0x%04x\n", i);
   }
 
   // ---- bloom: tent upsample, accumulated additively ----
   glUseProgram(p.progUp);
-  POST_CHECK("post: after use progUp: 0x%04x\n", 0);
+  POST_CHECK("post: after use progUp: 0x%04x 0x%04x\n", 0);
   glUniform1i(p.upSrc, 0);
   glEnable(GL_BLEND);
   glBlendFunc(GL_ONE, GL_ONE);
-  POST_CHECK("post: after up setup: 0x%04x\n", 0);
+  POST_CHECK("post: after up setup: 0x%04x 0x%04x\n", 0);
   for (int i = kLevels - 1; i > 0; i--) {
     glBindFramebuffer(GL_FRAMEBUFFER, p.bloomFbo[i - 1]);
     glViewport(0, 0, p.bloomW[i - 1], p.bloomH[i - 1]);
     glBindTexture(GL_TEXTURE_2D, p.bloomTex[i]);
     glUniform2f(p.upTexel, 1.0f / (float)p.bloomW[i],
                 1.0f / (float)p.bloomH[i]);
-    POST_CHECK("post: after up setup %d: 0x%04x\n", i);
+    POST_CHECK("post: after up setup %d: 0x%04x 0x%04x\n", i);
     glDrawArrays(GL_TRIANGLES, 0, 3);
-    POST_CHECK("post: after up draw %d: 0x%04x\n", i);
+    POST_CHECK("post: after up draw %d: 0x%04x 0x%04x\n", i);
   }
   glDisable(GL_BLEND);
 
   // ---- composite ----
   glBindFramebuffer(GL_FRAMEBUFFER, 0);
-  POST_CHECK("post: after composite fbo: 0x%04x\n", 0);
+  POST_CHECK("post: after composite fbo: 0x%04x 0x%04x\n", 0);
   glViewport(0, 0, p.outW, p.outH);
-  POST_CHECK("post: after composite viewport: 0x%04x\n", 0);
+  POST_CHECK("post: after composite viewport: 0x%04x 0x%04x\n", 0);
   glUseProgram(p.progFinal);
-  POST_CHECK("post: after use progFinal: 0x%04x\n", 0);
+  POST_CHECK("post: after use progFinal: 0x%04x 0x%04x\n", 0);
   glActiveTexture(GL_TEXTURE0);
   glBindTexture(GL_TEXTURE_2D, p.colorTex);
   glUniform1i(p.finHdr, 0);
@@ -565,7 +576,7 @@ inline void End(Pipeline &p, const Settings &s, float timeSeconds) {
   glBindTexture(GL_TEXTURE_2D, p.bloomTex[0]);
   glUniform1i(p.finBloom, 1);
   glActiveTexture(GL_TEXTURE0);
-  POST_CHECK("post: after composite tex: 0x%04x\n", 0);
+  POST_CHECK("post: after composite tex: 0x%04x 0x%04x\n", 0);
   glUniform1f(p.finExposure, s.exposure);
   glUniform1f(p.finBloomStrength, s.bloom);
   glUniform1f(p.finTime, timeSeconds);
@@ -573,11 +584,11 @@ inline void End(Pipeline &p, const Settings &s, float timeSeconds) {
   glUniform1f(p.finVignette, s.vignette);
   glUniform1f(p.finGrain, s.grain);
   glUniform1f(p.finFlare, s.flare);
-  POST_CHECK("post: after composite uniforms: 0x%04x\n", 0);
+  POST_CHECK("post: after composite uniforms: 0x%04x 0x%04x\n", 0);
   glDrawArrays(GL_TRIANGLES, 0, 3);
-  POST_CHECK("post: after composite draw: 0x%04x\n", 0);
+  POST_CHECK("post: after composite draw: 0x%04x 0x%04x\n", 0);
   glBindVertexArray(0);
-  POST_CHECK("post: after End tail: 0x%04x\n", 0);
+  POST_CHECK("post: after End tail: 0x%04x 0x%04x\n", 0);
 
   glDepthMask(GL_TRUE);
   glEnable(GL_DEPTH_TEST);
