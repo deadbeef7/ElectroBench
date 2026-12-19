@@ -91,7 +91,8 @@ PORT_HEADERS := $(ROOT)/android/jni/android_port.hxx \
                 $(ROOT)/vita/include/SDL2/SDL.h \
                 $(ROOT)/vita/src/font_atlas.hxx \
                 $(ROOT)/vita/src/frame_stats.hxx \
-                $(ROOT)/vita/src/jobs.hxx
+                $(ROOT)/vita/src/jobs.hxx \
+                $(ROOT)/vita/src/post.hxx
 SOURCES := $(PORT_CPP) $(PORT_HEADERS)
 
 SHADERS := $(wildcard $(ROOT)/vita/shaders/*/*.glsl) $(wildcard $(ROOT)/android/shaders/*/*.glsl)
@@ -149,7 +150,7 @@ HOST_SHOT_SECONDS_S1 ?= 26.0
 HOST_SHOT_SECONDS_S2 ?= 0.0
 HOST_SHOT_ENV := LIBGL_ALWAYS_SOFTWARE=1 ELECTROBENCH_HOST_SIZE=1366x768
 
-$(HOST_BIN): $(HOST_SRCS) $(SHADERS)
+$(HOST_BIN): $(HOST_SRCS) $(SHADERS) $(ROOT)/vita/src/post.hxx
 	@mkdir -p $(dir $@) $(HOST_ASSETS)
 	@rm -rf $(HOST_ASSETS)/shaders
 	@cp -R $(ROOT)/vita/shaders $(HOST_ASSETS)/shaders
