@@ -318,5 +318,8 @@ inline GLuint MemLoadProgram(const char *vs, const char *fs) {
 inline void MemSaveProgram(const char *vs, const char *fs, GLuint prog) {
   if (prog) MemPrograms()[MemKey(vs, fs)] = prog;
 }
+// Android destroys the EGL context between scenes, which invalidates every
+// program handle kept here. Call this when the context goes away.
+inline void MemClear() { MemPrograms().clear(); }
 
 }  // namespace shadercache

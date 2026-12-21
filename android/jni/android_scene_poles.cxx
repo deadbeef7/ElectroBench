@@ -2685,38 +2685,6 @@ static void RenderSkyEnv(const Vec3 &eye, double timeSec) {
 }
 static void WriteScreenshotPPM(const char *path);
 
-static void DrainSceneGlErrors(const char *stage) {
-  for (int i = 0; i < 8; i++) {
-    const GLenum err = glGetError();
-    if (err == GL_NO_ERROR) return;
-    SCENE2_LOG("scene2: GL error 0x%04x after %s", (unsigned)err, stage);
-  }
-}
-
-static void ProbeScenePixel(const char *stage, int x, int y) {
-  GLint fb = 0;
-  glGetIntegerv(GL_FRAMEBUFFER_BINDING, &fb);
-  if ((GLuint)fb == gPost.fbo) {
-    float f[4] = {-9.0f, -9.0f, -9.0f, -9.0f};
-    unsigned char b[4] = {0, 0, 0, 0};
-    glReadPixels(x, y, 1, 1, GL_RGBA, GL_FLOAT, f);
-    const GLenum e1 = glGetError();
-    glReadPixels(x, y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, b);
-    const GLenum e2 = glGetError();
-    SCENE2_LOG("scene2: probe %s fbo=%d hdr=[%.3f %.3f %.3f %.3f] e1=0x%04x byte=[%u %u %u %u] e2=0x%04x",
-               stage, (int)fb, f[0], f[1], f[2], f[3], (unsigned)e1,
-               (unsigned)b[0], (unsigned)b[1], (unsigned)b[2], (unsigned)b[3],
-               (unsigned)e2);
-  } else {
-    unsigned char b[4] = {0, 0, 0, 0};
-    glReadPixels(x, y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, b);
-    const GLenum e = glGetError();
-    SCENE2_LOG("scene2: probe %s fbo=%d byte=[%u %u %u %u] e=0x%04x",
-               stage, (int)fb, (unsigned)b[0], (unsigned)b[1], (unsigned)b[2],
-               (unsigned)b[3], (unsigned)e);
-  }
-}
-
 static void RenderScene() {
   double now = NowSeconds();
 
@@ -2758,45 +2726,15 @@ static void RenderScene() {
   Mat4Perspective(gProj, 52.0f, aspect, 0.1f, 900.0f);
   gGpu.Init();
   gGpu.Begin();
-  const bool probe = (gFrame == 2);
   RenderSkyEnv(eye, gSimTime);
-  DrainSceneGlErrors("sky env");
-  if (probe) ProbeScenePixel("default after env", gWindowWidth / 2, gWindowHeight / 2);
   const bool hdr = postproc::Begin(gPost, gWindowWidth, gWindowHeight);
-  if (probe) {
-    GLint fb = 0, vp[4] = {0, 0, 0, 0}, depthTest = 0, blend = 0, cull = 0;
-    GLboolean depthMask = GL_FALSE;
-    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &fb);
-    glGetIntegerv(GL_VIEWPORT, vp);
-    glGetIntegerv(GL_DEPTH_TEST, &depthTest);
-    glGetBooleanv(GL_DEPTH_WRITEMASK, &depthMask);
-    glGetIntegerv(GL_BLEND, &blend);
-    glGetIntegerv(GL_CULL_FACE, &cull);
-    SCENE2_LOG("scene2: probe begin hdr=%d fb=%d status=0x%04x vp=%d,%d,%d,%d depthTest=%d depthMask=%d blend=%d cull=%d",
-               hdr ? 1 : 0, (int)fb,
-               (unsigned)glCheckFramebufferStatus(GL_FRAMEBUFFER), vp[0], vp[1], vp[2], vp[3],
-               depthTest, (int)depthMask, blend, cull);
-  }
   glViewport(0, 0, gWindowWidth, gWindowHeight);
   glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-  DrainSceneGlErrors("hdr clear");
-  if (probe) ProbeScenePixel("hdr after clear", gWindowWidth / 2, gWindowHeight / 2);
 
   DrawGrid(view, eye, gSimTime);
-  DrainSceneGlErrors("grid draw");
-  if (probe) ProbeScenePixel("hdr after grid", gWindowWidth / 2, gWindowHeight / 5);
   DrawSky(view, eye, gSimTime);
-  DrainSceneGlErrors("sky draw");
-  if (probe) ProbeScenePixel("hdr after sky", gWindowWidth / 2, gWindowHeight / 2);
   if (hdr) postproc::End(gPost, gPostSettings, t);
-  DrainSceneGlErrors("post end");
-  if (probe) {
-    ProbeScenePixel("final center", gWindowWidth / 2, gWindowHeight / 2);
-    ProbeScenePixel("final corner", 8, 8);
-  }
   RenderHUD();
-  DrainSceneGlErrors("hud draw");
-  if (probe) ProbeScenePixel("after hud corner", 8, 8);
   gGpu.End();
   gGpu.Collect();
 

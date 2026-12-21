@@ -24,6 +24,7 @@
 
 #include "android_port.hxx"
 #include "lodepng.h"
+#include "shader_cache.hxx"
 extern struct android_app *gApp;
 #ifndef EGL_OPENGL_ES3_BIT
 #ifdef EGL_OPENGL_ES3_BIT_KHR
@@ -157,6 +158,7 @@ void DestroyGL() {
     eglDestroyContext(gDisplay, gContext);
   }
   gContext = EGL_NO_CONTEXT;
+  shadercache::MemClear();
   gConfig = nullptr;
   gActualSamples = 0;
   gCaptureFbo = 0;
