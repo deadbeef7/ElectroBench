@@ -39,17 +39,21 @@ Looking down the rings:
 
 ![Scene 1 from above](docs/screenshots/mp5_range_top.png)
 
-The dusk ocean scene:
+The ocean scene with the falling chrome balls:
 
-![ElectroBench scene 2](docs/screenshots/ps14_dusk_t30.png)
+![ElectroBench scene 2](docs/screenshots/ps14_dusk_t20.png)
 
-The lain scene:
+Scene 3 in the afternoon: blue sky, yellow sun and clouds over the corridor:
 
-![ElectroBench scene 3](docs/screenshots/lain_lines.png)
+![ElectroBench scene 3, afternoon](docs/screenshots/lain_lines.png)
 
-At the junction, the eye turning down the side street's own line of poles:
+At the junction, the eye turning down the side street's own line of poles at sunset:
 
-![ElectroBench scene 3, looking down the side street at the junction](docs/screenshots/lain_lines_junction.png)
+![ElectroBench scene 3, looking down the side street at the junction at sunset](docs/screenshots/lain_lines_junction.png)
+
+After the sun has set, the orange afterglow over the corridor:
+
+![ElectroBench scene 3, orange afterglow](docs/screenshots/lain_lines_afterglow.png)
 
 # Scores
 
