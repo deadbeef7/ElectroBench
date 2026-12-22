@@ -24,8 +24,8 @@ uniform vec3  uTint;
 uniform samplerCube uSkyEnvTex;
 uniform int   uSphereCount;
 uniform int   uSelf;
-uniform vec4  uSpheres[16]; // xyz = centre, w = radius (0 = hidden)
-uniform vec3  uSphereTint[16];
+uniform vec4  uSpheres[24]; // xyz = centre, w = radius (0 = hidden)
+uniform vec3  uSphereTint[24];
 
 #define WAVE_COUNT 16
 uniform vec2  uWaveDir[WAVE_COUNT];
@@ -105,7 +105,7 @@ bool traceSpheres(vec3 ro, vec3 rd, int skipA, int skipB,
     bestT = 1e9;
     bestN = vec3(0.0, 1.0, 0.0);
     bestIdx = -1;
-    for (int i = 0; i < 16; i++) {
+    for (int i = 0; i < 24; i++) {
         if (i >= uSphereCount || i == skipA || i == skipB) continue;
         vec4 s = uSpheres[i];
         if (s.w <= 0.0) continue;

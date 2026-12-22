@@ -603,25 +603,28 @@ static Vec3 OrbitCamPos() {
 
 // ------------------------------------------------------- polished metal balls
 // Twelve chrome spheres in two rows drop into the sea ahead of the camera and
-// sink. Six more, larger and further out, fill the horizon behind them. The
+// sink. Twelve more, larger and further out, fill the horizon behind them. The
 // fall and every splash are evaluated analytically from the scene clock, so a
 // screenshot at a fixed time always shows the same frame.
 static const int kMetalNearCount = 12;    // the two close rows
-static const int kMetalCount = 18;        // plus the far row on the horizon
-static const int kMetalDrawMax = 16;      // size of uSpheres[] in metal_frag.glsl
-static const float kMetalCycle = 9.6f;    // seconds per drop, respawn included
+static const int kMetalFarCount = 12;     // two far rows spread across the horizon
+static const int kMetalCount = kMetalNearCount + kMetalFarCount;
+static const int kMetalDrawMax = 24;      // size of uSpheres[] in metal_frag.glsl
+static const float kMetalCycle = 8.4f;    // seconds per drop, respawn included
 static const float kMetalGravity = 9.81f;
-static const int kMetalSplashMax = 40;    // 2 drop cycles for every ball
+static const int kMetalSplashMax = 64;    // 2 drop cycles for every ball, with headroom
 static const float kMetalRadius[kMetalCount] = {
     2.30f, 1.75f, 3.10f, 2.00f, 2.80f, 1.95f, 2.55f, 1.90f, 2.95f, 2.20f, 2.40f, 1.80f,
-    6.40f, 5.10f, 7.60f, 5.60f, 6.90f, 5.30f};
+    6.60f, 5.40f, 8.00f, 6.00f, 7.40f, 5.80f, 6.20f, 5.00f, 9.00f, 6.80f, 7.80f, 5.60f};
 static const float kMetalTint[kMetalCount][3] = {
     {0.96f, 0.98f, 1.00f}, {0.99f, 0.95f, 0.89f}, {0.89f, 0.93f, 0.98f},
     {0.99f, 0.97f, 0.94f}, {0.91f, 0.95f, 1.00f}, {0.98f, 0.96f, 0.90f},
     {0.97f, 0.99f, 1.00f}, {1.00f, 0.94f, 0.88f}, {0.90f, 0.94f, 1.00f},
     {0.99f, 0.98f, 0.95f}, {0.92f, 0.96f, 1.00f}, {0.99f, 0.95f, 0.89f},
     {0.98f, 0.99f, 1.00f}, {1.00f, 0.95f, 0.90f}, {0.91f, 0.95f, 1.00f},
-    {0.99f, 0.97f, 0.93f}, {0.97f, 0.99f, 1.00f}, {0.99f, 0.95f, 0.89f}};
+    {0.99f, 0.97f, 0.93f}, {0.97f, 0.99f, 1.00f}, {0.99f, 0.95f, 0.89f},
+    {0.95f, 0.98f, 1.00f}, {0.99f, 0.94f, 0.87f}, {0.90f, 0.94f, 1.00f},
+    {0.99f, 0.97f, 0.93f}, {0.97f, 0.99f, 1.00f}, {1.00f, 0.95f, 0.89f}};
 
 struct MetalBody {
   Vec3 center;
@@ -807,12 +810,15 @@ static void MetalSpawn(int i, long long cycle, MetalSpawnInfo &s) {
       dist = 28.0f + 13.0f * (float)row
            + 8.0f * Hash01(i, 7, 13) + 1.5f * (float)(cycle % 3);
     } else {
-      // The far row: bigger bodies spread wide across the horizon.
+      // The far rows: bigger bodies spread wide across the horizon. Six lanes
+      // per side, each pair further out and wider than the last, so the back
+      // of the scene stays full of falling spheres.
       const int fc = i - kMetalNearCount;
       side = (fc & 1) ? 1.0f : -1.0f;
-      lane = side * (12.0f + 18.0f * (float)(fc / 2));
-      jitter = (Hash01(i, (int)(cycle & 0xffff), 77) - 0.5f) * 6.0f;
-      dist = 100.0f + 18.0f * (float)(fc / 2) + 10.0f * Hash01(i, 9, 31);
+      const int rank = fc / 2;
+      lane = side * (8.0f + 11.0f * (float)rank);
+      jitter = (Hash01(i, (int)(cycle & 0xffff), 77) - 0.5f) * 4.0f;
+      dist = 88.0f + 8.0f * (float)rank + 10.0f * Hash01(i, 9, 31);
     }
 
     s.anchor = Vec3Add(eye, Vec3Add(Vec3Scale(fwd, dist), Vec3Scale(right, lane + jitter)));

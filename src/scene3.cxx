@@ -178,13 +178,31 @@ static Program LinkProgram(const char *vsPath, const char *fsPath) {
 static const char *const gName = "ElectroBench - Scene 3 (Lain)";
 static const int WIDTH = 1280, HEIGHT = 720;
 static const float kGroundY = 0.0f;
-// Fixed sun. It used to creep down with simulated time, so the shadows (and the
-// sun disk in the sky) drifted on their own while the camera dollied. The
-// corridor is graded and lit for one late-afternoon angle, so it stays put.
-static Vec3 SunDir() {
-  const Vec3 s{0.30f, 0.20f, 0.93f};
-  return Vec3Norm(s);
+static double gSimTime;
+// The sun's path across the 45 s run. It starts as an afternoon sun high on
+// the right of the corridor (blue sky, yellow sun), swings down and left to a
+// low sunset position (the azimuth keeps turning, so every shadow rotates
+// around its caster instead of stretching in one fixed direction), and then
+// dips below the horizon a little so the sky settles into orange afterglow.
+static Vec3 SunDirAt(float t) {
+  auto seg = [](float a, float b, float x) {
+    float f = (x - a) / (b - a);
+    f = std::min(std::max(f, 0.0f), 1.0f);
+    return f * f * (3.0f - 2.0f * f);
+  };
+  // Azimuth is measured from +Z toward +X: 20 deg (upper right of the
+  // corridor view) -> -26 deg (just left of the corridor axis) while the sun
+  // goes down, so the shadows swing around their casters as it sets.
+  const float azDeg = 20.0f + (-26.0f - 20.0f) * seg(3.0f, 31.0f, t);
+  // Elevation: 31 deg afternoon until t = 4 s -> 1.5 deg at sunset
+  // (t = 27 s) -> -3.6 deg below the horizon by t = 36 s.
+  float elevDeg = 31.0f + (1.5f - 31.0f) * seg(4.0f, 27.0f, t);
+  elevDeg += (-3.6f - 1.5f) * seg(27.0f, 36.0f, t);
+  const float az = azDeg * 3.14159265f / 180.0f;
+  const float el = elevDeg * 3.14159265f / 180.0f;
+  return Vec3Norm({std::sin(az) * std::cos(el), std::sin(el), std::cos(az) * std::cos(el)});
 }
+static Vec3 SunDir() { return SunDirAt((float)gSimTime); }
 // The cross street's centreline, measured along the corridor. It sits in the
 // gap between the 6th and 7th poles of both main lines, so no pole ends up
 // standing in the junction itself.
@@ -214,7 +232,6 @@ static bool gShadowReady = false;
 static Mat4 gLightVP;
 static float gShadowTexelWorld = kShadowTexelTarget, gShadowBias = 0.0f;
 static float gShadowNear = 0.0f, gShadowFar = 1.0f; // light-space depth range
-static bool gShadowBuilt = false;
 static std::vector<unsigned int> gCasterIdx;
 
 static const int kEnvSize = 256;
@@ -229,7 +246,6 @@ static int gWindowWidth = WIDTH, gWindowHeight = HEIGHT;
 static int gFrame = 0, gFps = 0, gFrameAccum = 0;
 static double gFpsTimer = 0.0;
 static double gStartTime = 0.0;
-static double gSimTime = 0.0;      
 static bool gQuit = false;
 static bool gFusedDone = false;
 static bool gStandaloneScene = false;
@@ -295,6 +311,7 @@ static const float kMatGlow = 13.0f;
 static const float kMatSteel = 14.0f;
 static const float kMatKerb = 15.0f;
 static const float kMatConcrete = 16.0f;
+static const float kMatPaving = 17.0f;   // concrete slab footways
 static const Vec3 kConcreteGrey{0.270f, 0.274f, 0.280f};
 
 static const Vec3 kWoodDark{0.165f, 0.115f, 0.085f};  
@@ -1153,6 +1170,15 @@ static void AddQuad(const Vec3 &p0, const Vec3 &p1, const Vec3 &p2,
   gIdx.push_back(s); gIdx.push_back(s + 1); gIdx.push_back(s + 2);
   gIdx.push_back(s); gIdx.push_back(s + 2); gIdx.push_back(s + 3);
 }
+static void AddTri(const Vec3 &p0, const Vec3 &p1, const Vec3 &p2,
+                   const Vec3 &color, float mat) {
+  Vec3 n = Vec3Norm(Vec3Cross(Vec3Sub(p1, p0), Vec3Sub(p2, p0)));
+  unsigned int s = (unsigned int)gVerts.size();
+  PushVert(p0, n, color, mat);
+  PushVert(p1, n, color, mat);
+  PushVert(p2, n, color, mat);
+  gIdx.push_back(s); gIdx.push_back(s + 1); gIdx.push_back(s + 2);
+}
 // A tuft of grass blades rather than a box: five to eight tapered quads
 // leaning out of the gutter. Real verge weeds read by silhouette, and a
 // boxed silhouette is the one thing that instantly says "primitive".
@@ -1183,14 +1209,14 @@ static void AddWeedTuft(float x, float z, unsigned int seed) {
   }
 }
 
-// Blue-hour palette: mortar rendered in cool grey-green and pale plaster,
-// slate and oxide roofs. Nothing here is orange any more - the warm light
-// comes from the sun and the sodium lamps, not from the paint.
+// Wall and roof palette. The corridor is graded in daylight now, so these are
+// real paint and tile colours: cream, warm plaster, pale grey and blue-grey
+// render, under slate, terracotta and dark grey tiled roofs.
 static const Vec3 kWallTints[5] = {
-    {0.240f, 0.246f, 0.242f}, {0.282f, 0.272f, 0.252f}, {0.188f, 0.200f, 0.208f},
-    {0.296f, 0.288f, 0.266f}, {0.160f, 0.176f, 0.188f}};
+    {0.560f, 0.535f, 0.470f}, {0.640f, 0.600f, 0.520f}, {0.470f, 0.500f, 0.520f},
+    {0.680f, 0.640f, 0.560f}, {0.430f, 0.480f, 0.520f}};
 static const Vec3 kRoofTints[3] = {
-    {0.084f, 0.100f, 0.132f}, {0.168f, 0.096f, 0.082f}, {0.112f, 0.126f, 0.150f}};
+    {0.125f, 0.140f, 0.170f}, {0.290f, 0.130f, 0.095f}, {0.165f, 0.165f, 0.160f}};
 
 // Footprints of everything placed so far, in world space, so a second street
 // running through the corridor's back gardens can leave a lot empty instead of
@@ -1222,16 +1248,22 @@ static void AddHouse(float x, float z, float w, float d, float h, float face) {
                             5.0f);
   const Vec3 &wall = kWallTints[pick];
   const Vec3 &roof = kRoofTints[pick % 3];
-  float streetX = face * w * 0.5f;         
+  float streetX = face * w * 0.5f;
+  const Vec3 trim{0.600f, 0.580f, 0.535f};      // painted timber trim
+  const Vec3 fascia{0.300f, 0.290f, 0.270f};    // dark stained bargeboard
+  const Vec3 glass{0.040f, 0.052f, 0.068f};
+  const Vec3 litCol{0.960f, 0.700f, 0.390f};
 
-  AddBox({x, 0.09f, z}, {w * 0.5f + 0.07f, 0.09f, d * 0.5f + 0.07f},
-         {0.150f, 0.142f, 0.132f}, kMatPaint);
-  AddBox({x, 0.10f + h * 0.5f, z}, {w * 0.5f, h * 0.5f, d * 0.5f}, wall,
+  // Concrete plinth, then the rendered wall above it.
+  const float plinthH = 0.32f;
+  AddBox({x, plinthH * 0.5f, z}, {w * 0.5f + 0.06f, plinthH * 0.5f, d * 0.5f + 0.06f},
+         {0.380f, 0.368f, 0.350f}, kMatConcrete);
+  AddBox({x, plinthH + h * 0.5f, z}, {w * 0.5f, h * 0.5f, d * 0.5f}, wall,
          kMatWall);
 
-  const float ov = 0.42f;                    
-  const float rh = 0.55f + 0.06f * (float)(pick % 3);
-  float yEave = 0.10f + h;
+  const float ov = 0.46f;
+  const float rh = 0.70f + 0.08f * (float)(pick % 3);
+  float yEave = plinthH + h;
   float yRidge = yEave + rh;
   float x0 = x - w * 0.5f - ov, x1 = x + w * 0.5f + ov;
   float zA = z - d * 0.5f - ov, zB = z + d * 0.5f + ov;
@@ -1241,90 +1273,204 @@ static void AddHouse(float x, float z, float w, float d, float h, float face) {
   AddQuad(r0, r1, eB, eA, roof, kMatRoof);
   AddQuad(r1, r0, eD, eC, roof, kMatRoof);
   AddQuad(eA, eB, eC, eD, Vec3Add(roof, Vec3{0, 0.10f, 0}), kMatRoof);
-  AddCylinder({x0, yRidge + 0.02f, z}, {x1, yRidge + 0.02f, z}, 0.055f, 0.055f,
-              5, Vec3Add(roof, Vec3{0.05f, 0.03f, 0.02f}), kMatRoof);
-  // Gutters along both eaves and a downpipe at the street corner: the thin
-  // painted line under every Japanese roofline, and the one thing that makes
-  // the overhang read as a real roof rather than a floating slab.
+  // Close the gable ends: triangular walls from the wall top up to the ridge,
+  // so the attic is not an open gap under the roof.
   {
-    const Vec3 gutter{0.205f, 0.200f, 0.192f};
+    const float xgL = x - w * 0.5f, xgR = x + w * 0.5f;
+    const float zgA = z - d * 0.5f, zgB = z + d * 0.5f;
+    AddTri({xgR, yEave, zgA}, {xgR, yRidge, z}, {xgR, yEave, zgB}, wall, kMatWall);
+    AddTri({xgL, yEave, zgB}, {xgL, yRidge, z}, {xgL, yEave, zgA}, wall, kMatWall);
+  }
+  AddCylinder({x0, yRidge + 0.02f, z}, {x1, yRidge + 0.02f, z}, 0.062f, 0.062f,
+              6, Vec3Add(roof, Vec3{0.05f, 0.03f, 0.02f}), kMatRoof);
+  // Soffits, eave fascia and bargeboards give the roof an edge with thickness.
+  for (int e = 0; e < 2; e++) {
+    const float ze = e ? zB : zA;
+    const float sgn = e ? -1.0f : 1.0f;
+    AddBox({x, yEave - 0.022f, ze - sgn * 0.23f},
+           {w * 0.5f + ov - 0.01f, 0.022f, 0.23f}, {0.520f, 0.500f, 0.460f},
+           kMatPaint);
+    AddBox({x, yEave - 0.065f, ze}, {w * 0.5f + ov, 0.070f, 0.030f}, fascia,
+           kMatPaint);
+  }
+  for (int e = 0; e < 2; e++) {
+    const float xe = e ? x1 + 0.005f : x0 - 0.005f;
+    for (int s2 = 0; s2 < 2; s2++) {
+      const float ze = s2 ? zB : zA;
+      Vec3 p0, p1, p2, p3;
+      if (e) {   // +X gable: outward normal +X
+        if (!s2) { // zA slope
+          p0 = {xe, yEave - 0.11f, ze}; p1 = {xe, yEave, ze};
+          p2 = {xe, yRidge, z};        p3 = {xe, yRidge - 0.11f, z};
+        } else {
+          p0 = {xe, yRidge - 0.11f, z}; p1 = {xe, yRidge, z};
+          p2 = {xe, yEave, ze};        p3 = {xe, yEave - 0.11f, ze};
+        }
+        AddQuad(p0, p1, p2, p3, fascia, kMatPaint);
+      } else {   // -X gable: outward normal -X
+        if (!s2) {
+          p0 = {xe, yEave - 0.11f, ze}; p1 = {xe, yRidge - 0.11f, z};
+          p2 = {xe, yRidge, z};        p3 = {xe, yEave, ze};
+        } else {
+          p0 = {xe, yRidge - 0.11f, z}; p1 = {xe, yEave - 0.11f, ze};
+          p2 = {xe, yEave, ze};        p3 = {xe, yRidge, z};
+        }
+        AddQuad(p0, p1, p2, p3, fascia, kMatPaint);
+      }
+    }
+  }
+  // Gutters along both eaves and a downpipe at the street corner.
+  {
+    const Vec3 gutter{0.300f, 0.295f, 0.285f};
     for (float gz2 : {zA + 0.055f, zB - 0.055f}) {
-      AddBox({x, yEave - 0.030f, gz2}, {w * 0.5f + ov - 0.02f, 0.048f, 0.048f},
+      AddBox({x, yEave - 0.100f, gz2}, {w * 0.5f + ov - 0.02f, 0.048f, 0.048f},
              gutter, kMatMetal);
       for (float gx : {x0 + 0.10f, x1 - 0.10f})
-        AddCylinder({gx, yEave - 0.075f, gz2}, {gx, yEave - 0.005f, gz2},
+        AddCylinder({gx, yEave - 0.145f, gz2}, {gx, yEave - 0.075f, gz2},
                     0.030f, 0.030f, 6, gutter, kMatMetal);
     }
     float dx = x0 + 0.09f;
-    AddCylinder({dx, 0.14f, zA + 0.055f}, {dx, yEave - 0.06f, zA + 0.055f},
+    AddCylinder({dx, 0.20f, zA + 0.055f}, {dx, yEave - 0.11f, zA + 0.055f},
                 0.043f, 0.043f, 8, gutter, kMatMetal);
-    AddCylinder({dx, yEave - 0.10f, zA + 0.055f},
-                {dx, yEave - 0.02f, zA + 0.16f}, 0.043f, 0.043f, 6, gutter,
+    AddCylinder({dx, yEave - 0.16f, zA + 0.055f},
+                {dx, yEave - 0.07f, zA + 0.16f}, 0.043f, 0.043f, 6, gutter,
                 kMatMetal);
-    for (float sy : {0.95f, 2.15f})
+    for (float sy : {1.05f, 2.25f})
       AddBox({dx, sy, zA + 0.055f}, {0.058f, 0.022f, 0.058f}, gutter, kMatMetal);
   }
+  // Roof water tank on a steel stand.
   if (pick % 3 != 1) {
     float tx = x - w * 0.22f, tz = z + d * 0.10f;
-    const Vec3 tank{0.055f, 0.058f, 0.062f};
+    const Vec3 tank{0.090f, 0.094f, 0.100f};
     for (int l = 0; l < 4; l++) {
       float lx = tx + (l & 1 ? 0.26f : -0.26f);
       float lz = tz + (l & 2 ? 0.22f : -0.22f);
       AddCylinder({lx, yRidge - 0.45f, lz}, {lx, yRidge + 0.52f, lz}, 0.045f,
-                  0.045f, 4, {0.090f, 0.086f, 0.082f}, kMatMetal);
+                  0.045f, 4, {0.120f, 0.116f, 0.110f}, kMatMetal);
     }
     AddCylinder({tx, yRidge + 0.52f, tz}, {tx, yRidge + 1.02f, tz}, 0.34f, 0.31f,
-                8, tank, kMatMetal);
+                10, tank, kMatMetal);
   }
-  {   
+  // TV aerial.
+  {
     float ax = x + w * 0.28f, az = z - d * 0.06f;
     AddCylinder({ax, yRidge - 0.45f, az}, {ax, yRidge + 0.95f, az}, 0.028f,
-                0.020f, 4, {0.120f, 0.118f, 0.115f}, kMatMetal);
+                0.020f, 4, {0.150f, 0.148f, 0.145f}, kMatMetal);
     for (int k = 0; k < 2; k++)
       AddBox({ax, yRidge + 0.62f + 0.24f * k, az}, {0.30f, 0.016f, 0.016f},
-             {0.120f, 0.118f, 0.115f}, kMatMetal);
+             {0.150f, 0.148f, 0.145f}, kMatMetal);
   }
-  if (pick % 2 == 0) { 
-    float cx2 = x + streetX + face * 0.15f;
-    AddBox({cx2, 1.85f, z + d * 0.12f}, {0.20f, 0.17f, 0.28f},
-           {0.165f, 0.160f, 0.155f}, kMatMetal);
+  // Brick chimney on every third house.
+  if (pick % 3 == 2) {
+    const float cz2 = z + d * 0.20f, cx2 = x - w * 0.20f;
+    AddBox({cx2, yRidge + 0.16f, cz2}, {0.26f, 0.55f, 0.26f},
+           {0.330f, 0.160f, 0.110f}, kMatConcrete);
+    AddBox({cx2, yRidge + 0.74f, cz2}, {0.32f, 0.05f, 0.32f},
+           {0.360f, 0.350f, 0.335f}, kMatConcrete);
+    for (float py : {yRidge + 0.40f, yRidge + 0.58f})
+      AddBox({cx2, py, cz2}, {0.27f, 0.014f, 0.27f}, {0.230f, 0.220f, 0.205f},
+             kMatConcrete);
   }
+  // Window helper: frame, glass, cross mullions, projecting sill.
+  auto addWindowX = [&](float wallX, float out, float wz, float wy, float hw,
+                        float hh, bool lit) {
+    AddBox({wallX + out * 0.035f, wy, wz}, {0.050f, hh + 0.085f, hw + 0.085f},
+           trim, kMatPaint);
+    AddBox({wallX + out * 0.070f, wy, wz}, {0.022f, hh, hw},
+           lit ? litCol : glass, lit ? kMatGlow : kMatGlass);
+    AddBox({wallX + out * 0.094f, wy, wz}, {0.012f, hh, 0.026f}, trim, kMatPaint);
+    AddBox({wallX + out * 0.094f, wy, wz}, {0.012f, 0.024f, hw}, trim, kMatPaint);
+    AddBox({wallX + out * 0.085f, wy - hh - 0.100f, wz},
+           {0.080f, 0.032f, hw + 0.13f}, trim, kMatPaint);
+  };
+  auto addWindowZ = [&](float wallZ, float out, float wx, float wy, float hw,
+                        float hh, bool lit) {
+    AddBox({wx, wy, wallZ + out * 0.035f}, {hw + 0.085f, hh + 0.085f, 0.050f},
+           trim, kMatPaint);
+    AddBox({wx, wy, wallZ + out * 0.070f}, {hw, hh, 0.022f},
+           lit ? litCol : glass, lit ? kMatGlow : kMatGlass);
+    AddBox({wx, wy, wallZ + out * 0.094f}, {0.026f, hh, 0.012f}, trim, kMatPaint);
+    AddBox({wx, wy, wallZ + out * 0.094f}, {hw, 0.024f, 0.012f}, trim, kMatPaint);
+    AddBox({wx, wy - hh - 0.100f, wallZ + out * 0.085f},
+           {hw + 0.13f, 0.032f, 0.080f}, trim, kMatPaint);
+  };
 
-  const Vec3 frame{0.320f, 0.300f, 0.270f};
-  const Vec3 glass{0.060f, 0.075f, 0.095f};
-  for (int i = 0; i < 3; i++) {
-    float wx = x + streetX + face * 0.03f;
-    float wz = z + (float)(i - 1) * (d * 0.30f);
-    float wy = 0.10f + h * 0.60f;
-    AddBox({wx + face * 0.02f, wy, wz}, {0.05f, 0.26f, 0.34f}, frame, kMatPaint);
-    bool lit = ((i + pick) % 3) == 0;
-    AddBox({wx + face * 0.06f, wy, wz}, {0.02f, 0.21f, 0.29f},
-           lit ? Vec3{0.96f, 0.71f, 0.40f} : glass, lit ? kMatGlow : kMatGlass);
-    if (lit) { 
-      AddBox({wx + face * 0.082f, wy, wz}, {0.012f, 0.21f, 0.020f}, frame,
-             kMatPaint);
-      AddBox({wx + face * 0.082f, wy, wz}, {0.012f, 0.020f, 0.29f}, frame,
-             kMatPaint);
+  const float wyG = plinthH + 1.02f;             // ground-floor window centre
+  const float wyU = yEave - 0.78f;               // first-floor window centre
+  const float streetWallX = x + streetX;
+  // Street facade: two windows either side of the front door, plus two
+  // smaller bedroom windows above.
+  for (int i = 0; i < 2; i++) {
+    const float sgn = i ? 1.0f : -1.0f;
+    const float wzG = z + sgn * d * 0.30f;
+    addWindowX(streetWallX, face, wzG, wyG, 0.34f, 0.50f, ((pick + i) % 4) == 0);
+    const float wzU = z + sgn * d * 0.26f;
+    addWindowX(streetWallX, face, wzU, wyU, 0.30f, 0.38f, ((pick + i) % 5) == 2);
+  }
+  // Front door with a recessed frame, panels, handle, step and a small canopy.
+  {
+    const float dz = z;
+    const float doorH = 2.00f, doorHW = 0.46f;
+    const float doorY = plinthH + doorH * 0.5f;
+    const Vec3 doorCol = (pick % 2) ? Vec3{0.225f, 0.120f, 0.065f}
+                                    : Vec3{0.095f, 0.150f, 0.165f};
+    AddBox({streetWallX + face * 0.040f, doorY, dz},
+           {0.055f, doorH * 0.5f + 0.075f, doorHW + 0.095f}, trim, kMatPaint);
+    AddBox({streetWallX + face * 0.090f, doorY, dz},
+           {0.025f, doorH * 0.5f - 0.01f, doorHW}, doorCol, kMatWood);
+    for (float py : {doorY - 0.47f, doorY + 0.42f})
+      AddBox({streetWallX + face * 0.118f, py, dz},
+             {0.008f, 0.33f, doorHW - 0.14f}, Vec3Scale(doorCol, 0.78f),
+             kMatWood);
+    AddBox({streetWallX + face * 0.135f, doorY - 0.06f, dz + 0.34f},
+           {0.022f, 0.045f, 0.035f}, {0.560f, 0.480f, 0.280f}, kMatMetal);
+    AddBox({streetWallX + face * 0.24f, 0.11f, dz},
+           {0.26f, 0.11f, doorHW + 0.20f}, {0.380f, 0.368f, 0.350f},
+           kMatConcrete);
+    AddBox({streetWallX + face * 0.26f, plinthH + doorH + 0.17f, dz},
+           {0.30f, 0.045f, doorHW + 0.24f}, roof, kMatRoof);
+  }
+  // Gable and back walls: a pair of windows on each floor.
+  for (int e = 0; e < 2; e++) {
+    const float zg = e ? z + d * 0.5f : z - d * 0.5f;
+    const float out = e ? 1.0f : -1.0f;
+    for (int i = 0; i < 2; i++) {
+      const float sgn = i ? 1.0f : -1.0f;
+      const float wx = x + sgn * w * 0.23f;
+      addWindowZ(zg, out, wx, wyG, 0.32f, 0.48f, ((pick + i + e) % 5) == 4);
+      addWindowZ(zg, out, wx * 0.96f + x * 0.04f, wyU, 0.29f, 0.36f,
+                 ((pick + i + e) % 6) == 3);
     }
-    AddBox({wx + face * 0.09f, wy - 0.28f, wz}, {0.07f, 0.035f, 0.40f}, frame,
-           kMatPaint);
   }
-  AddBox({x - w * 0.5f + 0.03f * face, 0.10f + h * 0.55f, z + d * 0.22f},
-         {0.03f, 0.20f, 0.28f}, frame, kMatPaint);
-  AddBox({x - w * 0.5f + 0.06f * face, 0.10f + h * 0.55f, z + d * 0.22f},
-         {0.02f, 0.16f, 0.24f}, glass, kMatGlass);
-
+  // Wall-mounted outdoor AC unit near the front corner of the street facade.
   if (pick % 2 == 0) {
-    Vec3 deck{0.290f, 0.270f, 0.240f};
-    AddBox({x + streetX + face * 0.55f, 2.32f, z - d * 0.18f},
-           {0.55f, 0.05f, 0.62f}, deck, kMatRoof);
-    AddCylinder({x + streetX + face * 1.02f, 0.0f, z - d * 0.18f},
-                {x + streetX + face * 1.02f, 2.30f, z - d * 0.18f}, 0.055f,
-                0.045f, 6, deck, kMatPaint);
-    AddBox({x + streetX + face * 0.02f, 1.20f, z - d * 0.18f},
-           {0.04f, 0.55f, 0.34f}, frame, kMatPaint);
+    const float cx2 = streetWallX + face * 0.18f;
+    AddBox({cx2, 0.66f, z + d * 0.45f}, {0.17f, 0.22f, 0.28f},
+           {0.230f, 0.225f, 0.215f}, kMatMetal);
+    for (int g = -1; g <= 1; g++)
+      AddBox({cx2 + face * 0.175f, 0.66f + 0.11f * g, z + d * 0.45f},
+             {0.012f, 0.014f, 0.25f}, {0.150f, 0.147f, 0.140f}, kMatMetal);
   }
-  Vec3 anchor{x + streetX + face * 0.16f, 0.10f + h * 0.78f, z + d * 0.30f};
+  // Small projecting entrance canopy on alternate houses.
+  if (pick % 2 == 1) {
+    Vec3 deck{0.330f, 0.310f, 0.280f};
+    AddBox({x + streetX + face * 0.50f, 2.42f, z - d * 0.18f},
+           {0.50f, 0.05f, 0.60f}, deck, kMatRoof);
+    AddCylinder({x + streetX + face * 0.95f, 0.0f, z - d * 0.18f},
+                {x + streetX + face * 0.95f, 2.40f, z - d * 0.18f}, 0.055f,
+                0.045f, 6, deck, kMatPaint);
+    AddCylinder({x + streetX + face * 0.95f, 0.0f, z + d * 0.38f},
+                {x + streetX + face * 0.95f, 2.40f, z + d * 0.38f}, 0.055f,
+                0.045f, 6, deck, kMatPaint);
+    for (int b = 0; b < 4; b += 2) {
+      const float bz = z - d * 0.18f + (b ? 0.55f : -0.55f);
+      AddBox({x + streetX + face * 0.52f, 2.80f, bz}, {0.035f, 0.36f, 0.035f},
+             deck, kMatPaint);
+    }
+    AddBox({x + streetX + face * 0.52f, 3.14f, z - d * 0.18f},
+           {0.045f, 0.035f, 0.62f}, deck, kMatPaint);
+  }
+  Vec3 anchor{x + streetX + face * 0.16f, plinthH + h * 0.80f, z + d * 0.30f};
   AddBox({anchor.x - face * 0.04f, anchor.y, anchor.z}, {0.07f, 0.045f, 0.045f},
          kMetal, kMatMetal);
   AddCylinder({anchor.x, anchor.y + 0.04f, anchor.z},
@@ -1352,10 +1498,11 @@ static void AddPropertyLine(float x, float z0, float z1, float mirror) {
       AddBox({x, 1.05f, z}, {0.17f, 1.05f, 0.17f}, cap, kMatPaint);
       AddBox({x, 2.14f, z}, {0.22f, 0.05f, 0.22f}, cap, kMatRoof);
     }
-    if ((i % 2) == 0) {                     
+    if ((i % 2) == 0) {
+      // Clipped hedge: a low rounded run instead of a green crate.
       float hx = x + mirror * (0.95f + 0.55f * (float)((i * 3) % 3) / 3.0f);
-      AddBox({hx, 0.58f, cz}, {0.46f, 0.58f, seg * 0.40f},
-             {0.046f, 0.080f, 0.056f}, kMatLeaf);
+      AddCylinder({hx, 0.52f, z + 0.35f}, {hx, 0.52f, z + seg},
+                  0.52f, 0.50f, 7, {0.060f, 0.098f, 0.062f}, kMatLeaf);
     }
     z += seg + 0.35f;
     i++;
@@ -1392,11 +1539,21 @@ static void AddTreeline() {
     float wd = 2.6f + 1.8f * (float)((i * 5) % 4) / 4.0f;
     float g = 0.55f + 0.45f * (float)((i * 11) % 5) / 5.0f;
     Vec3 leaf{0.088f * g + 0.045f, 0.130f * g + 0.050f, 0.070f * g + 0.035f};
-    AddBox({cx, th * 0.5f, cz}, {wd, th * 0.5f, wd * 0.9f}, leaf, kMatLeaf);
-    AddBox({cx + wd * 0.5f, th * 0.34f, cz - wd * 0.4f},
-           {wd * 0.8f, th * 0.34f, wd * 0.7f}, leaf, kMatLeaf);
+    // Crown built from overlapping tapered drums: a rounded, irregular tree
+    // mass instead of one big block.
+    const float cb = th * 0.28f, cm = th * 0.58f, ct = th * 0.94f;
+    AddCylinder({cx, cb, cz}, {cx, cm, cz}, wd * 1.15f, wd * 1.05f, 9, leaf,
+                kMatLeaf);
+    AddCylinder({cx, cm, cz}, {cx, ct, cz}, wd * 1.02f, wd * 0.34f, 9,
+                Vec3Scale(leaf, 1.08f), kMatLeaf);
+    AddCylinder({cx + wd * 0.55f, cb + 0.5f, cz - wd * 0.45f},
+                {cx + wd * 0.45f, cm + th * 0.10f, cz - wd * 0.38f},
+                wd * 0.72f, wd * 0.30f, 8, Vec3Scale(leaf, 0.92f), kMatLeaf);
+    AddCylinder({cx - wd * 0.50f, cb + 0.8f, cz + wd * 0.35f},
+                {cx - wd * 0.40f, cm + th * 0.04f, cz + wd * 0.28f},
+                wd * 0.66f, wd * 0.26f, 8, Vec3Scale(leaf, 1.02f), kMatLeaf);
     // trunk
-    AddCylinder({cx, 0.0f, cz}, {cx, th * 0.30f, cz}, 0.24f, 0.18f, 5,
+    AddCylinder({cx, 0.0f, cz}, {cx, th * 0.34f, cz}, 0.26f, 0.17f, 5,
                 {0.100f, 0.082f, 0.070f}, kMatWood);
   }
   // a low ridge of hills behind the trees, so the skyline is not a hard line
@@ -1429,7 +1586,7 @@ static void BuildCrossStreet(const std::vector<PoleSpec> &lineA,
     const Vec3 n{0.0f, 1.0f, 0.0f};
     // Same colour as the corridor deck so the two overlapping surfaces at the
     // junction read as one continuous road instead of a patchwork seam.
-    const Vec3 road{0.022f, 0.022f, 0.025f};
+    const Vec3 road{0.085f, 0.086f, 0.092f};
     // The side street's carriageway runs up to each edge of the corridor's
     // deck and stops there. The corridor road itself covers the junction
     // square, so no part of the junction is drawn twice on the same plane.
@@ -1444,6 +1601,26 @@ static void BuildCrossStreet(const std::vector<PoleSpec> &lineA,
       gIdx.push_back(s); gIdx.push_back(s + 1); gIdx.push_back(s + 2);
       gIdx.push_back(s); gIdx.push_back(s + 2); gIdx.push_back(s + 3);
     }
+    // Concrete slab footways up both sides of the side street, broken at the
+    // mouth of the junction like the corridor's own footways.
+    {
+      const Vec3 walk{0.420f, 0.410f, 0.390f};
+      for (int e = 0; e < 2; e++) {
+        const float xs = e ? kRoadHalf + 0.05f : -kRoadHalf - 0.05f;
+        const float xe = e ? xs + 1.0f : xs - 1.0f;
+        for (int seg = 0; seg < 2; seg++) {
+          const float a = seg ? 5.4f : z0;
+          const float b = seg ? z1 : -5.4f;
+          unsigned int fs = (unsigned int)gVerts.size();
+          PushVert({xs, kRoadY, a}, n, walk, kMatPaving);
+          PushVert({xe, kRoadY, a}, n, walk, kMatPaving);
+          PushVert({xe, kRoadY, b}, n, walk, kMatPaving);
+          PushVert({xs, kRoadY, b}, n, walk, kMatPaving);
+          gIdx.push_back(fs); gIdx.push_back(fs + 1); gIdx.push_back(fs + 2);
+          gIdx.push_back(fs); gIdx.push_back(fs + 2); gIdx.push_back(fs + 3);
+        }
+      }
+    }
     // Kerbs run up to the mouth of the junction and stop, the way the
     // corridor's own kerbs now stop on either side of it.
     for (int e = 0; e < 2; e++) {
@@ -1453,10 +1630,10 @@ static void BuildCrossStreet(const std::vector<PoleSpec> &lineA,
         float b = seg ? z1 : -5.0f;
         AddBox({xc, kKerbTopY * 0.5f, (a + b) * 0.5f},
                {0.16f, kKerbTopY * 0.5f, (b - a) * 0.5f},
-               {0.200f, 0.202f, 0.204f}, kMatKerb);
+               {0.400f, 0.392f, 0.375f}, kMatKerb);
       }
     }
-    const Vec3 paint{0.880f, 0.884f, 0.860f};
+    const Vec3 paint{0.800f, 0.804f, 0.780f};
     for (float z = z0; z < z1; z += 7.0f) {
       // Keep the 3 m dash out of the corridor carriageway.
       if (z + 3.0f > -kCrossDeckCut && z < kCrossDeckCut) continue;
@@ -1908,9 +2085,9 @@ static void BuildSceneGeometry() {
   {
     Vec3 n{0, 1, 0};
     const float z0 = -200.0f, z1 = 520.0f;
-    Vec3 road{0.022f, 0.022f, 0.025f};
-    Vec3 edge{0.150f, 0.150f, 0.148f};
-    Vec3 paint{0.880f, 0.884f, 0.860f};   // white thermoplastic, not bone
+    Vec3 road{0.085f, 0.086f, 0.092f};
+    Vec3 edge{0.420f, 0.410f, 0.390f};
+    Vec3 paint{0.800f, 0.804f, 0.780f};   // white thermoplastic, not bone
     // Extend the deck 0.05 m into the verge on each side so it buries the
     // hairline crack that adjacent meshes leave at their shared edge.
     unsigned int s = (unsigned int)gVerts.size();
@@ -1929,10 +2106,10 @@ static void BuildSceneGeometry() {
         float a = seg ? kCrossZ + kRoadHalf : z0;
         float b = seg ? z1 : kCrossZ - kRoadHalf;
         unsigned int es = (unsigned int)gVerts.size();
-        PushVert({xs, kRoadY, a}, n, edge, kMatGround);
-        PushVert({xe, kRoadY, a}, n, edge, kMatGround);
-        PushVert({xe, kRoadY, b}, n, edge, kMatGround);
-        PushVert({xs, kRoadY, b}, n, edge, kMatGround);
+        PushVert({xs, kRoadY, a}, n, edge, kMatPaving);
+        PushVert({xe, kRoadY, a}, n, edge, kMatPaving);
+        PushVert({xe, kRoadY, b}, n, edge, kMatPaving);
+        PushVert({xs, kRoadY, b}, n, edge, kMatPaving);
         gIdx.push_back(es); gIdx.push_back(es + 1); gIdx.push_back(es + 2);
         gIdx.push_back(es); gIdx.push_back(es + 2); gIdx.push_back(es + 3);
       }
@@ -1948,7 +2125,7 @@ static void BuildSceneGeometry() {
         float b = seg ? z1 : kCrossZ - kGate;
         AddBox({xc, kKerbTopY * 0.5f, (a + b) * 0.5f},
                {0.16f, kKerbTopY * 0.5f, (b - a) * 0.5f},
-               {0.200f, 0.202f, 0.204f}, kMatKerb);
+               {0.400f, 0.392f, 0.375f}, kMatKerb);
       }
     }
     // Cast-iron manhole covers down the crown of the road, set flush with the
@@ -2361,6 +2538,11 @@ static void UpdateLightMatrix(const Vec3 &sunDir) {
   const Mat4 lightView = ShadowLightView(sunDir);
   float box[6];
   LightBox(lightView, box);
+  // As the sun drops the light-space footprint of the fixed world box grows.
+  // Fit the texel to the current footprint so the map always covers the
+  // corridor instead of clipping its far end at sunset.
+  const float side = std::max(box[1] - box[0], box[3] - box[2]);
+  gShadowTexelWorld = std::max(side / (float)gShadowTexSize, 0.005f);
   const float texel = gShadowTexelWorld;
   const float l = std::floor(box[0] / texel) * texel;
   const float b = std::floor(box[2] / texel) * texel;
@@ -2416,10 +2598,13 @@ static void CreateShadowResources(const Vec3 &sunDir) {
                 gShadowIndexCount / 3);
 }
 
-static void RenderShadowMap() {
-  if (!gShadowReady || !gShadowProg || gShadowBuilt) return;
-  gShadowBuilt = true;
-  UpdateLightMatrix(SunDir());
+// The map is re-rendered every frame the sun moves: the light direction is
+// live now, so the shadows have to follow it as the sun goes down.
+static void RenderShadowMap(const Vec3 &sunDir) {
+  if (!gShadowReady || !gShadowProg) return;
+  // Once the disc is below the horizon there is no direct sun to shadow.
+  if (sunDir.y < -0.022f) return;
+  UpdateLightMatrix(sunDir);
 
   // The post pipeline leaves the window's scissor rectangle enabled. The
   // shadow map is not the window, so clear and draw it with scissor off, then
@@ -2585,6 +2770,14 @@ static void RenderScene() {
   if (dt > 0.1) dt = 0.1; // clamp hitches
   gSimTime += dt;
 
+  // A screenshot run can name an absolute scene time; jump the clock forward
+  // to it, so a capture at e.g. 30 s does not depend on how many frames the
+  // host managed to draw before it.
+  if (!gShotTimes.empty() && gNextShot < gShotTimes.size() &&
+      gSimTime < (double)gShotTimes[gNextShot]) {
+    gSimTime = (double)gShotTimes[gNextShot];
+  }
+
   float t = (float)gSimTime;
   if (gAutoCam) UpdateAutoCamera(t);
   Vec3 eye = gAutoCam ? gCamPos : OrbitCamPos();
@@ -2604,7 +2797,7 @@ static void RenderScene() {
   // Sun shadows and the material-reflection environment are rendered before
   // the camera target is bound. Neither takes the eye as an input.
   gGpu.Begin();
-  RenderShadowMap();
+  RenderShadowMap(SunDir());
   DumpShadowMap();
   RenderSkyEnv(eye, gSimTime);
 
@@ -2774,14 +2967,14 @@ static void Setup() {
   glClearColor(0.60f, 0.30f, 0.10f, 1.0f);
 
   gPostSettings.exposure = 1.05f;
-  gPostSettings.bloom = 0.024f;
+  gPostSettings.bloom = 0.022f;
   gPostSettings.threshold = 1.60f;
   gPostSettings.knee = 0.60f;
   gPostSettings.aberration = 0.0f;
   gPostSettings.vignette = 0.22f;
   gPostSettings.grain = 0.018f;
   // The flare ghosts were reading as pale sheets of glass over the sky.
-  gPostSettings.flare = 0.42f;
+  gPostSettings.flare = 0.30f;
   int hdrSamples = 4;
   if (const char *s = std::getenv("ELECTROBENCH_MSAA")) hdrSamples = std::atoi(s);
   if (postproc::Init(gPost, gWindowWidth, gWindowHeight, hdrSamples)) {
