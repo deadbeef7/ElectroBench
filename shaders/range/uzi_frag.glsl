@@ -1,17 +1,18 @@
 #version 330 core
 
-// Scene 1 -- the UZI material.
+// Scene 1 -- the MP5 material for the Armory of the Abyss.
 //
-// The whole point of this scene is that the guns are the only assets in it:
-// all six maps of the model are used for what they are -- base colour,
-// tangent-space normal, metallic, height (parallax), ambient occlusion and
-// roughness -- under a moving three-light rig, so the surface detail is what
-// the frame is actually showing.
+// The five mesh parts keep their six PBR maps (base colour, tangent-space
+// normal, metallic, height/parallax, AO, roughness). The lighting is the
+// shaft's: a cold top key light (shadow-mapped), the tall central volumetric
+// beam acting as an analytic line light, and one point light per scanner ring,
+// so a weapon flares cyan-white as it separates inside a gate.
 
 in vec3 vWorldPos;
 in vec3 vNormal;
 in vec4 vTangent;
 in vec2 vUV;
+in float vExplode;
 
 out vec4 fragColor;
 
@@ -28,10 +29,9 @@ uniform vec2 uShadowTexel;
 uniform vec3 uEye;
 uniform vec3 uKeyDir;       // unit vector from surface towards the key light
 uniform vec3 uKeyColor;
-uniform vec3 uRimPos;
-uniform vec3 uRimColor;
-uniform vec3 uFillPos;
-uniform vec3 uFillColor;
+uniform vec3 uBeamColor;    // central light column (cold blue-white)
+uniform vec3 uRingColor;    // scanner rings
+uniform float uRingY[5];
 uniform vec3 uSkyAmb;
 uniform vec3 uGroundAmb;
 uniform vec3 uGlowAmb;
@@ -40,6 +40,7 @@ uniform float uTime;
 uniform int uReflect;
 
 const float kPi = 3.14159265;
+const int kRings = 5;
 
 // ------------------------------------------------------------------- BxDF
 float D_GGX(float NoH, float a) {
@@ -59,8 +60,8 @@ vec3 F_Schlick(vec3 f0, float u) {
     return f0 + (1.0 - f0) * pow(1.0 - u, 5.0);
 }
 
-// Cook-Torrance direct lighting for one light. `rad` already carries the
-// light's colour and its distance falloff.
+// Cook-Torrance direct lighting for one light. `rad` carries the light colour
+// and its distance falloff.
 vec3 BxDF(vec3 N, vec3 V, vec3 L, vec3 rad, vec3 diff, float rough, vec3 f0) {
     float NoL = max(dot(N, L), 0.0);
     if (NoL <= 0.0) return vec3(0.0);
@@ -81,21 +82,8 @@ vec3 PointLight(vec3 N, vec3 V, vec3 pos, vec3 colour, vec3 diff, float rough, v
     vec3 d = pos - vWorldPos;
     float dist = length(d);
     vec3 L = d / max(dist, 1e-4);
-    float atten = 1.0 / (1.0 + 0.30 * dist + 0.24 * dist * dist);
+    float atten = 1.0 / (1.0 + 0.16 * dist + 0.085 * dist * dist);
     return BxDF(N, V, L, colour * atten, diff, rough, f0);
-}
-
-// Fake studio environment for the ambient specular: a dark hall with one
-// bright strip overhead and a warm wash off the lit floor. Cheap, but it keeps
-// the polished steel from going flat black between the direct highlights.
-vec3 StudioEnv(vec3 R, float rough) {
-    float up = clamp(R.y * 0.5 + 0.5, 0.0, 1.0);
-    vec3 col = mix(uGroundAmb * 0.75, uSkyAmb, smoothstep(0.34, 0.96, up));
-    float sharp = mix(7.0, 2.0, rough);
-    float strip = exp(-pow((R.y - 0.74) * sharp, 2.0)) * 0.35;
-    float horizon = exp(-pow((R.y - 0.02) * sharp * 1.4, 2.0)) * 0.20;
-    return col * 0.45 + uKeyColor * (strip + horizon) * 0.04 +
-           uGlowAmb * horizon * 0.25;
 }
 
 float ShadowFactor(vec3 N) {
@@ -103,11 +91,11 @@ float ShadowFactor(vec3 N) {
     vec3 p = lp.xyz / lp.w * 0.5 + 0.5;
     if (p.x < 0.0 || p.x > 1.0 || p.y < 0.0 || p.y > 1.0 || p.z > 1.0) return 1.0;
     float ndl = clamp(dot(N, uKeyDir), 0.0, 1.0);
-    float bias = max(0.0020 * (1.0 - ndl), 0.0006);
+    float bias = max(0.0022 * (1.0 - ndl), 0.0007);
     float sum = 0.0;
     for (int y = -1; y <= 1; y++) {
         for (int x = -1; x <= 1; x++) {
-            float d = texture(uShadowMap, p.xy + vec2(x, y) * uShadowTexel * 1.15).r;
+            float d = texture(uShadowMap, p.xy + vec2(x, y) * uShadowTexel * 1.20).r;
             sum += (p.z - bias > d) ? 0.0 : 1.0;
         }
     }
@@ -121,9 +109,8 @@ void main() {
     vec3 V = normalize(uEye - vWorldPos);
     float NoV = max(dot(N, V), 1e-4);
 
-    // ---- parallax: the height map displaces the UVs along the view ray, so
-    // the stamped receiver's slots and the magazine ridges have real depth
-    // instead of reading as a flat print.
+    // ---- parallax: the height map displaces uv along the view ray, so the
+    // receiver's stamped slots and the magazine ridges have real depth -------
     vec2 uv = vUV;
     if (uReflect == 0) {
         vec3 Vt = vec3(dot(V, T), dot(V, B), dot(V, N));
@@ -131,21 +118,15 @@ void main() {
         uv -= Vt.xy * (h * uParallax) / max(abs(Vt.z) + 0.7, 0.7);
     }
 
-    // The base colour is a very dark parkerised steel (mean ≈ 0.02 linear);
-    // lift it so the shape and the normal/roughness detail are readable in a
-    // night scene instead of collapsing to a silhouette.
-    vec3 albedo = texture(uBaseColor, uv).rgb * 2.1 + vec3(0.014);
-    float metal = clamp(texture(uMetallicMap, uv).r * 0.85, 0.0, 1.0);
-    float rough = clamp(texture(uRoughnessMap, uv).r * 0.80 + 0.24, 0.30, 0.95);
-    // widen the lobe with distance so far rings do not sparkle
+    // Very dark parkerised steel: lift the base so the surface detail reads.
+    vec3 albedo = texture(uBaseColor, uv).rgb * 1.38 + vec3(0.007);
+    float metal = clamp(texture(uMetallicMap, uv).r * 1.0, 0.0, 1.0);
+    float rough = clamp(texture(uRoughnessMap, uv).r * 0.72 + 0.22, 0.28, 0.95);
     float camDist = length(uEye - vWorldPos);
     rough = mix(rough, 0.58, smoothstep(2.5, 9.0, camDist));
     float ao = clamp(texture(uAOMap, uv).r, 0.0, 1.0);
 
-    // Blender exports OpenGL-style tangents (+Y up); green is used as-is.
     vec3 nTex = texture(uNormalMap, uv).rgb * 2.0 - 1.0;
-    // keep the stamped detail, but a full-strength 2K normal map at close range
-    // breaks the receiver up into hard shards of light
     nTex.xy *= mix(0.28, 0.70, NoV);
     N = normalize(T * nTex.x + B * nTex.y + N * nTex.z);
     NoV = max(dot(N, V), 1e-4);
@@ -155,30 +136,59 @@ void main() {
 
     vec3 col = vec3(0.0);
     float shadow = ShadowFactor(N);
+
+    // Cold top key light (shadow-mapped).
     col += BxDF(N, V, uKeyDir, uKeyColor * shadow, diff, rough, f0);
-    col += PointLight(N, V, uRimPos, uRimColor, diff, rough, f0);
-    col += PointLight(N, V, uFillPos, uFillColor, diff, rough, f0);
 
-    // Ambient: hangar sky from above, warm slab bounce from below, plus the
-    // amber glow that the wall washers throw onto everything.
-    // The shadowed side of a gun sees less of the room, matching the floor's
-    // umbra instead of glowing out of it.
+    // Central volumetric beam as a vertical line light: closest point on the
+    // shaft axis, radial attenuation only.
+    vec3 toBeam = vec3(-vWorldPos.x, 0.0, -vWorldPos.z);
+    float beamD = length(toBeam);
+    vec3 Lb = beamD > 1e-4 ? toBeam / beamD : vec3(0.0, 1.0, 0.0);
+    float beamAtten = 1.0 / (1.0 + 0.30 * beamD + 0.075 * beamD * beamD);
+    vec3 beamRad = uBeamColor * beamAtten * 2.2;
+    col += BxDF(N, V, Lb, beamRad, diff, rough, f0);
+
+    // One point light per horizontal scanner ring: weapons inside a gate are
+    // bathed in cyan-white light.
+    for (int i = 0; i < kRings; i++) {
+        vec3 d = vec3(0.0, uRingY[i], 0.0) - vWorldPos;
+        float dist = length(d);
+        float atten = 1.0 / (1.0 + 0.12 * dist + 0.16 * dist * dist);
+        vec3 rad = uRingColor * atten * 0.9;
+        col += BxDF(N, V, d / max(dist, 1e-4), rad, diff, rough, f0);
+    }
+
+    // Warm sodium bounce from the gallery reveals and the basin film: a low
+    // fill that rims the underside of separated parts and the magazine.
+    vec3 Lw = normalize(vec3(0.05, -0.86, 0.16));
+    col += BxDF(N, V, Lw, vec3(1.0, 0.46, 0.18) * 0.42, diff, rough, f0);
+
+    // Ambient: cold shaft fill from above, darker floor bounce, plus a soft
+    // wrap of the beam glow. Shadowed sides see less of the room.
     vec3 amb = mix(uGroundAmb, uSkyAmb, 0.5 + 0.5 * N.y) * ao
-             * mix(0.45, 1.0, shadow);
-    col += diff * amb * 1.2;
-    // metals keep their body colour under the room's ambient instead of going
-    // black between the direct highlights
-    col += albedo * amb * metal * 1.4;
-    vec3 R = reflect(-V, N);
-    col += StudioEnv(R, rough) * F_Schlick(f0, NoV) * ao * 0.55;
+             * mix(0.50, 1.0, shadow);
+    amb += uBeamColor * ao * 0.045 / (1.0 + 0.06 * beamD);
+    col += diff * amb * 1.05;
+    col += albedo * amb * metal * 1.3;
 
-    // A touch of grazing sheen keeps the parkerised edges from disappearing at
-    // the silhouettes when the key is behind the gun.
-    col += uGlowAmb * pow(1.0 - NoV, 4.0) * 0.10 * (1.0 - rough);
+    // Cheap studio environment for the ambient specular: dark shaft with the
+    // cold column at the horizon and a strip of ring light overhead.
+    vec3 R = reflect(-V, N);
+    float horizon = exp(-pow((R.y - 0.04) * 2.4, 2.0));
+    float strip = exp(-pow((R.y - 0.74) * 4.5, 2.0));
+    vec3 env = uSkyAmb * (0.35 + 0.65 * strip) + uBeamColor * horizon * 0.42
+             + uGlowAmb * horizon * 0.16;
+    col += env * F_Schlick(f0, NoV) * ao * 0.45;
+
+    // A touch of grazing sheen keeps the parkerised edges readable against the
+    // dark shaft.
+    col += (uBeamColor * 0.55 + uGlowAmb * 0.45) * pow(1.0 - NoV, 4.0) * 0.08
+         * (1.0 - rough);
 
     if (uReflect == 1) {
-        // The planar pass writes straight into a colour target that the slab
-        // then reads back; keep it a little darker than the direct view.
+        // The planar pass writes straight into a colour target that the basin
+        // reads back; keep it a little darker than the direct view.
         col *= 0.62;
     }
     fragColor = vec4(max(col, vec3(0.0)), 1.0);

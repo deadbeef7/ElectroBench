@@ -14,7 +14,7 @@ headless capture pipeline can still pin the framebuffer exactly.
 
 | Scene | Renderer | Contents |
 |---|---|---|
-| **Scene 1 — Electro Range** | OpenGL 3.3 core, GLSL 3.30 | **110 MP5s** standing in five rings on a polished, wet concrete carousel in a dark hangar, drawn with **instanced draws** (one per model part): full PBR from each part's **six maps** (base colour, normal, metallic, height, AO, roughness), shadow-mapped key light, three moving colour-gelled light bars, real **planar reflections** in the slab, HDR bloom and a camera |
+| **Scene 1 — Armory of the Abyss** | OpenGL 3.3 core, GLSL 3.30 | **264 MP5s** suspended in a double-helix **helical conveyor core** inside a towering brutalist concrete shaft, the two strands counter-rotating around a **central volumetric light beam**; five horizontal **laser-scanner rings** act as dynamic exploded-assembly gates where every weapon smoothly separates into its **five mesh parts** (Parts 1–4 + Mag) and snaps back together, exposing the hidden internal faces, all 264 guns drawn with **instanced draws** (five per-part batches) and full PBR from each part's **six maps** (base colour, normal, metallic, height/parallax, AO, roughness), shadow-mapped key light, a **flooded mirror basin** of rippling, rain-speckled water over wet black concrete with a real half-resolution **planar reflection** of the entire ascending spiral, amber gallery reveal strips, HDR bloom and a three-phase camera (reflection sweep, helix ascent, macro inspection & drop) |
 | **Scene 2** | OpenGL 3.3 core, pixel-shader workloads | An ocean at dusk (3DMark2001 SE "Pixel Shader" benchmark recreation): a **Phillips-spectrum wave set** with deep-water dispersion, ray-marched **screen-space sea reflections**, advected whitecap trails and a cloud deck with second-order light transport |
 | **Scene 3** | OpenGL 3.3 core, analytic shaders | A utility corridor that runs from a **blue afternoon sky with a yellow sun and wind-blown cumulus** down to a **low sun on the horizon** (it sinks along a turning arc but never sets, so the shadows swing round their casters) while the sky turns **orange** and the clouds drift, all under a **physically-based atmosphere** (Rayleigh + Mie, limb-darkened sun disc, billowy cumulus): fat **spun-concrete** pole shafts with band clamps, long double-sided crossarms, full-width telecom racks, **pole-mounted transformer banks**, cutout banks, switch cans, cable junction boxes, yellow-black striped base and guy-wire guards, PVC riser ducts and number plates, wrapped in a **dense web of 26 thin slack telecom cables per bay** plus **cross spans strung straight over the street**, loose half-abandoned spans, **service drops to every house in reach** and **hanging slack coils and fibre closures**, a **second street crossing the corridor** with its own kerbs, concrete poles, houses and conductors tied back into the main lines, two lattice cell masts for scale, a **damp asphalt road with cast concrete kerbs that mirrors the sunset**, gabled houses with closed gables, tiled roofs with soffits, fascia and bargeboards, mullioned windows, panelled front doors, chimneys and concrete plinths, slab footways, gutters and downpipes on every house, broadleaf garden and skyline trees with forked trunks, lumpy leaf crowns and mulch mounds, clipped hedges rooted in soil strips, wheelie bins and vending cabinets on concrete pads, wheel tracks, cracks, tar patches and standing water in the asphalt, manholes, storm drains and weeds along the gutter, **per-pixel procedural relief** on the concrete, asphalt, timber and roofing, houses with lit windows, an auto-dolly that **pans down each arm of the junction** before carrying on, and everything has 4x MSAA, or custom 2x SSAA when no MSAA is available, plus a bilinear 2x2 PCF contact-hardening shadow filter that stays smooth even with MSAA off |
 
@@ -31,13 +31,21 @@ OS : Any.
 
 # Screenshots
 
-Scene 1, the electro range: 110 MP5s standing in five rings on a wet, polished carousel in a dark hangar.
+Scene 1, the Armory of the Abyss: the low reflection sweep skims just above the flooded basin, looking up into the ascending double helix of MP5s.
 
-![Scene 1](docs/screenshots/mp5_range.png)
+![Scene 1 — reflection sweep](docs/screenshots/abyss_sweep.png)
 
-Looking down the rings:
+Helix ascent: spiralling up through the rotating weapons as they separate inside the exploded-assembly laser gates.
 
-![Scene 1 from above](docs/screenshots/mp5_range_top.png)
+![Scene 1 — helix ascent](docs/screenshots/abyss_ascent.png)
+
+Macro inspection: tracking a single disassembled receiver through the scanner ring (Parts 1–4 and the magazine drifting apart).
+
+![Scene 1 — macro inspection](docs/screenshots/abyss_macro.png)
+
+The end of the drop: back at the flooded mirror basin, with the whole spiral and the amber galleries reflected in the rain-speckled water.
+
+![Scene 1 — flooded mirror basin](docs/screenshots/abyss_basin.png)
 
 The ocean scene with the falling chrome balls:
 
@@ -106,22 +114,42 @@ static build also defines `GLEW_STATIC` and uses the static GLEW archive, so its
 `pkg-config --static` dependency flags) — no DLLs are needed next to the exe. The static build keeps
 its objects under `build/static/`, separate from the normal DLL-linked objects.
 
-# Scene 1 — the Electro Range (110 MP5s)
+# Scene 1 — Armory of the Abyss (264 MP5s)
 
-Renders **110 MP5s** standing in five concentric rings on a polished concrete carousel inside a dark
-hangar, on **OpenGL 3.3 core**. The guns are the only assets in the scene and the only textures it
-uses: the model's five parts (Part 1-4 and Mag) each use their own six maps for what they are, base
-colour (sRGB), tangent-space normal, metallic, height (parallax), ambient occlusion and roughness.
-The MP5 A2 model is CC BY 4.0 by Gintoki1234; see `assets/MP5_CREDITS.txt` for the attribution and
-the changes made for this project.
+Renders **264 MP5s** (two strands of 132) suspended in a massive double helix that ascends a 64 m
+dark **brutalist concrete shaft** around a central volumetric light beam, on **OpenGL 3.3 core**.
+The guns are the only model assets in the scene: the MP5's five parts (Part 1-4 and Mag) each use
+their own six maps for what they are, base colour (sRGB), tangent-space normal, metallic, height
+(parallax), ambient occlusion and roughness. The MP5 A2 model is CC BY 4.0 by Gintoki1234; see
+`assets/MP5_CREDITS.txt` for the attribution and the changes made for this project.
 
-The carousel turns slowly under three colour-gelled light bars, with a shadow-mapped key light that
-rides with the camera (about 130 degrees off the view direction, raking in at 41 degrees, so the
-guns throw long shadows across the slab instead of hiding them behind themselves), ambient light
-occluded in the same umbra, wet patches on the slab that mirror the wall's amber slots and the guns
-through a real half-resolution **planar reflection pass**, thin glowing inlay rings running between
-the gun rings, HDR bloom and the shared ACES composite. Every frame is lit, shadowed, reflected and graded
-by hand-written GLSL 3.30;
+- **The Helical Conveyor Core** — 264 weapons rise at 0.42 m/s on two counter-rotating helical
+  strands (5 windings, opposite rotation direction and handedness) while the whole core turns
+  around the central beam. The shaft wall is real geometry: twelve deep pilasters and a gallery
+  ledge every eight metres, board-formed concrete with pours, tie holes, water streaks, damp lower
+  courses and warm amber reveal strips tucked under each gallery in the recessed panels.
+- **Dynamic Exploded-Assembly Zones** — five horizontal laser-scanner rings (10, 22, 33.75, 46
+  and 56 m) are the gates. A weapon approaching a ring eases open (full separation within 0.45 m,
+  snapping back over the next 0.90 m), each of its five parts sliding apart — stock back, barrel
+  group forward, fore-end up, magazine down — with a slight twist, then closing again. All 264
+  guns are still five instanced draws: the per-part shift/yaw is a uniform on each part batch and
+  the explosion factor is a per-instance attribute that the shadow pass shares, so the separated
+  parts cast separated shadows.
+- **The Flooded Mirror Basin** — the floor at the foot of the shaft is a shallow film of
+  rain-pocked water over wet black concrete, with slab joints, puddles, concentric rain-impact
+  rings on a jittered grid, wind chop and glints. A half-resolution **planar reflection pass**
+  (mirrored about the water plane, drawn with the exploded guns, beam core and scanner rings)
+  is sampled through the rippled normal with a Fresnel mix, so grazing views go near-perfect mirror
+  and the whole ascending spiral, the beam and the amber galleries appear upside down in the basin.
+- **The 60 s script** — 0:00–0:15 *Reflection Sweep*: eye 14 cm above the water, skimming the
+  basin at 78° FOV while turning 103° and looking up at the low helix. 0:15–0:40 *Helix Ascent*:
+  spirals upward through the core and the weapon rings as they explode in the gates. 0:40–0:52
+  *Macro Inspection*: pulls into a close tracking shot of one disassembled receiver inside the
+  middle gate. 0:52–1:00 *Drop*: pulls out, tips down and plunges back to the basin, ending low
+  over the water again.
+
+Every frame is lit, shadowed, reflected and graded by hand-written GLSL 3.30 with HDR bloom, ACES
+tone mapping and 4x MSAA (or custom 2x SSAA when MSAA is not available).
 
 Controls : `ESC` quits. 
 
@@ -196,7 +224,7 @@ Benchmark Results - Time : 45.0s, Average FPS : 12.4, Score : 308
 
 # One executable, three scenes
 
-Scene selection flags: `--og-only` runs just the Electro Range,
+Scene selection flags: `--og-only` runs just the Armory of the Abyss,
 `--scene-only` runs just the ocean scene,
 `--pole-only` runs just the power-line scene.
 

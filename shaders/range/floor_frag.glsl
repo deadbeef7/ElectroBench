@@ -1,12 +1,11 @@
 #version 330 core
 
-// Scene 1 -- the carousel slab.
-//
-// A single dark polished-concrete disc: radial control joints, fine aggregate,
-// wet patches that mirror the guns and the light bars, thin amber inlay rings
-// between the gun rings, and the key light's contact shadows. The mirror is a
-// real planar reflection pass (half resolution), sampled projectively through
-// the reflected camera and blurred by the local roughness.
+// Scene 1 -- the flooded mirror basin: a shallow film of rain-pocked water over
+// wet black concrete at the foot of the shaft. The planar reflection target is
+// sampled through a rippled normal, so the entire ascending spiral and the
+// central beam appear upside down in the basin. Rain impacts are expanding
+// ring waves on a jittered grid; grazing angles go near-perfect mirror while
+// steep views show the dark concrete and slab joints beneath the water.
 
 in vec3 vWorldPos;
 in vec3 vNormal;
@@ -17,24 +16,23 @@ out vec4 fragColor;
 uniform sampler2D uReflectTex;
 uniform sampler2D uShadowMap;
 uniform mat4 uReflectVP;
+uniform vec2 uReflectTexel;
 uniform mat4 uLightVP;
 uniform vec2 uShadowTexel;
 
 uniform vec3 uEye;
 uniform vec3 uKeyDir;
 uniform vec3 uKeyColor;
-uniform vec3 uRimPos;
-uniform vec3 uRimColor;
-uniform vec3 uFillPos;
-uniform vec3 uFillColor;
+uniform vec3 uBeamColor;
+uniform vec3 uRingColor;
+uniform float uRingY[5];
 uniform vec3 uSkyAmb;
 uniform vec3 uGroundAmb;
 uniform vec3 uGlowAmb;
-uniform vec3 uBarPos[3];
-uniform vec3 uBarColor[3];
 uniform float uTime;
+uniform float uWaterLevel;
 
-const float kPi = 3.14159265;
+const int kRings = 5;
 
 float Hash(vec2 p) {
     vec3 q = fract(vec3(p.xyx) * 0.1031);
@@ -54,50 +52,48 @@ float Fbm(vec2 p) {
     float s = 0.0, a = 0.5;
     for (int i = 0; i < 4; i++) {
         s += a * Noise(p);
-        p = p * 2.03 + vec2(11.3, 7.7);
+        p = p * 2.03 + vec2(7.1, 3.7);
         a *= 0.5;
     }
     return s;
 }
 
-float D_GGX(float NoH, float a) {
-    float a2 = a * a;
-    float d = NoH * NoH * (a2 - 1.0) + 1.0;
-    return a2 / (kPi * d * d + 1e-7);
+// Expanding rain rings. Each jittered cell holds a drop whose ring grows,
+// fades and tilts the surface normal outward. Returns the xz normal tilt.
+vec2 RainRipple(vec2 p, float t, float density, float strength, float seed) {
+    vec2 q = p * density + seed;
+    vec2 cell = floor(q);
+    vec2 tilt = vec2(0.0);
+    for (int j = -1; j <= 1; j++) {
+        for (int i = -1; i <= 1; i++) {
+            vec2 c = cell + vec2(float(i), float(j));
+            float h1 = Hash(c + seed * 3.1);
+            float h2 = Hash(c + vec2(17.0, 3.0) + seed);
+            float h3 = Hash(c + vec2(5.0, 29.0) + seed);
+            vec2 centre = c + vec2(h1, h2);
+            float period = 0.9 + 0.7 * h3;
+            float phase = fract(t / period + h1 * 5.0);
+            float radius = phase * 1.20;
+            vec2 d = q - centre;
+            float dist = length(d);
+            float ring = dist - radius;
+            float env = exp(-ring * ring * 90.0) * (1.0 - phase) * (1.0 - phase);
+            float wave = sin(ring * 34.0 - phase * 14.0);
+            tilt += (d / max(dist, 1e-4)) * wave * env;
+        }
+    }
+    return tilt * strength;
 }
 
-float VisSmith(float NoV, float NoL, float a) {
-    float a2 = a * a;
-    float gv = NoL * sqrt(NoV * NoV * (1.0 - a2) + a2);
-    float gl = NoV * sqrt(NoL * NoL * (1.0 - a2) + a2);
-    return 0.5 / max(gv + gl, 1e-6);
-}
-
-vec3 F_Schlick(vec3 f0, float u) {
-    return f0 + (1.0 - f0) * pow(1.0 - u, 5.0);
-}
-
-vec3 Spec(vec3 N, vec3 V, vec3 L, vec3 rad, float rough, vec3 f0) {
-    float NoL = max(dot(N, L), 0.0);
-    if (NoL <= 0.0) return vec3(0.0);
-    vec3 H = normalize(V + L);
-    float NoV = max(dot(N, V), 1e-4);
-    float a = max(rough * rough, 0.002);
-    vec3 F = F_Schlick(f0, max(dot(V, H), 0.0));
-    return vec3(D_GGX(max(dot(N, H), 0.0), a) * VisSmith(NoV, NoL, a)) * F * rad * NoL;
-}
-
-float ShadowFactor(vec3 N) {
-    vec4 lp = uLightVP * vec4(vWorldPos, 1.0);
-    vec3 p = lp.xyz / lp.w * 0.5 + 0.5;
-    if (p.x < 0.0 || p.x > 1.0 || p.y < 0.0 || p.y > 1.0 || p.z > 1.0) return 1.0;
-    float ndl = clamp(dot(N, uKeyDir), 0.0, 1.0);
-    float bias = max(0.0022 * (1.0 - ndl), 0.0007);
+float ShadowFactor(vec3 p) {
+    vec4 lp = uLightVP * vec4(p, 1.0);
+    vec3 q = lp.xyz / lp.w * 0.5 + 0.5;
+    if (q.x < 0.0 || q.x > 1.0 || q.y < 0.0 || q.y > 1.0 || q.z > 1.0) return 1.0;
     float sum = 0.0;
     for (int y = -1; y <= 1; y++) {
         for (int x = -1; x <= 1; x++) {
-            float d = texture(uShadowMap, p.xy + vec2(x, y) * uShadowTexel * 1.6).r;
-            sum += (p.z - bias > d) ? 0.0 : 1.0;
+            float d = texture(uShadowMap, q.xy + vec2(x, y) * uShadowTexel * 1.6).r;
+            sum += (q.z - 0.0020 > d) ? 0.0 : 1.0;
         }
     }
     return sum / 9.0;
@@ -107,127 +103,95 @@ void main() {
     vec2 p = vWorldPos.xz;
     float r = length(p);
     float ang = atan(p.y, p.x);
+    float t = uTime;
+    vec3 V = normalize(uEye - vWorldPos);
+    float camDist = length(uEye - vWorldPos);
 
-    // ---- wetness: puddles with a crisp edge over a thin damp film ---------
-    float puddle = Fbm(p * 0.55 + vec2(3.1, 9.4));
-    float film = Fbm(p * 2.3 + vec2(17.0, 4.0));
-    // A damp range floor, not a lake: broad mirror-smooth wetness hid every
-    // cast shadow, so the film is thin and the puddles are isolated.
-    float wet = smoothstep(0.56, 0.68, puddle);
-    wet = max(wet, 0.04 + 0.08 * film);
+    // ---- rippling water surface -------------------------------------------
+    // Long low swells + wind chop; fades with distance so the far basin stays
+    // calm and does not alias.
+    vec2 sw = vec2(
+        sin(p.x * 1.35 + t * 0.55) + 0.6 * sin(p.x * 2.9 - p.y * 1.7 + t * 0.8),
+        sin(p.y * 1.55 - t * 0.48) + 0.6 * sin(p.y * 2.6 + p.x * 1.9 - t * 0.7));
+    float nearFade = 1.0 / (1.0 + camDist * 0.085);
+    vec2 tilt = sw * 0.0085 * (0.35 + 0.65 * nearFade);
 
-    // ---- concrete base ----------------------------------------------------
-    float grain = Noise(p * 34.0) * 0.5 + Noise(p * 90.0) * 0.5;
-    vec3 dry = vec3(0.060, 0.056, 0.052) * (0.72 + 0.55 * grain);
-    vec3 wetCol = vec3(0.016, 0.016, 0.018) * (0.80 + 0.40 * grain);
-    vec3 albedo = mix(dry, wetCol, wet);
+    // Two scales of rain impacts, concentrated toward the camera so the skim
+    // shot catches crisp expanding rings and the plunge keeps them legible.
+    tilt += RainRipple(p, t, 1.55, 0.030, 0.0) * (0.35 + 0.65 * nearFade);
+    tilt += RainRipple(p, t + 3.7, 3.10, 0.016, 21.0) * nearFade;
+    // Ring-wave crests also catch a pinch of high-frequency noise.
+    tilt += (vec2(Noise(p * 9.0 + t * 2.0), Noise(p * 9.0 - t * 1.7 + 4.0)) - 0.5)
+            * 0.010 * nearFade;
 
-    // radial control joints every metre and a half, plus 24 sector joints
-    float ringJoint = abs(fract(r / 1.5 + 0.5) - 0.5) * 1.5;
-    float sector = abs(fract(ang / kPi * 12.0 + 0.5) - 0.5);
-    float joint = smoothstep(0.014, 0.0, ringJoint) + smoothstep(0.020, 0.0, sector);
-    albedo *= 1.0 - 0.82 * clamp(joint, 0.0, 1.0);
-
-    // ---- surface normal: aggregate, joints, and water ripple --------------
-    float e = 0.018;
-    float hL = Fbm((p - vec2(e, 0.0)) * 0.55);
-    float hR = Fbm((p + vec2(e, 0.0)) * 0.55);
-    float hD = Fbm((p - vec2(0.0, e)) * 0.55);
-    float hU = Fbm((p + vec2(0.0, e)) * 0.55);
-    vec2 tilt = vec2(hR - hL, hU - hD) * 0.16;
-    tilt += vec2(Noise(p * 26.0) - 0.5, Noise(p * 26.0 + 5.0) - 0.5) * 0.03;
-    float ripple = sin(p.x * 7.0 + uTime * 1.1) * cos(p.y * 6.3 - uTime * 0.8);
-    tilt += vec2(ripple * 0.006, ripple * 0.004) * wet;
     vec3 N = normalize(vec3(tilt.x, 1.0, tilt.y));
 
-    vec3 V = normalize(uEye - vWorldPos);
-    float NoV = max(dot(N, V), 1e-4);
+    // ---- wet black concrete beneath the film ------------------------------
+    vec3 concrete = vec3(0.030, 0.033, 0.038) * (0.62 + 0.70 * Fbm(p * 0.55));
+    concrete *= 0.82 + 0.36 * Noise(p * 5.5);
+    // Slab joints: concentric pours plus radial joints every 30 degrees.
+    float ringJoint = abs(fract(r / 2.45) - 0.5) * 2.45;
+    float slabLine = 1.0 - smoothstep(0.0, 0.035, 0.5 - abs(fract(r / 2.45) - 0.5) * 2.45 - 0.0);
+    float rj = 1.0 - smoothstep(0.0, 0.030, 0.5 - abs(fract(r / 2.45 + 0.5) - 0.5) * 2.45);
+    float aj = fract(ang / (3.14159265 / 6.0) + 0.5) - 0.5;
+    float radialLine = 1.0 - smoothstep(0.0, 0.018, abs(aj) * r * 0.20);
+    float joint = max(rj, radialLine) * smoothstep(1.0, 2.2, r);
+    concrete *= 1.0 - 0.55 * joint;
+    // Shallow film: a little more opaque near the rim and in puddle lenses.
+    float depth = 0.55 + 0.45 * Fbm(p * 0.33 + 8.0);
 
     // ---- planar reflection ------------------------------------------------
-    vec4 rp = uReflectVP * vec4(vWorldPos, 1.0);
-    vec2 ruv = rp.xy / max(rp.w, 1e-4) * 0.5 + 0.5;
-    ruv += vec2(ripple * 0.0018, ripple * 0.0011) * wet;
-    float rough = mix(0.40, 0.10, wet);
-    float spread = mix(0.0028, 0.00045, wet);
-    vec3 mirror = vec3(0.0);
-    float wsum = 0.0;
-    for (int i = 0; i < 7; i++) {
-        float o = (float(i) / 6.0 - 0.5) * 2.0;
-        vec2 off = vec2(o * spread * 0.65, o * spread * 1.1);
-        float w = 1.0 + 2.0 * (1.0 - abs(o));
-        mirror += texture(uReflectTex, ruv + off).rgb * w;
-        wsum += w;
-    }
-    mirror /= wsum;
-    // Nothing outside the captured mirrored view exists. Clamping those texels
-    // to the texture edge smeared the fogged wall across the puddles, which is
-    // what read as grey haze: fade the mirror out instead of inventing colour.
-    vec2 edge = smoothstep(vec2(0.0), vec2(0.05), ruv) *
-                smoothstep(vec2(1.0), vec2(0.95), ruv);
-    // bright sources reflected off the slab compress instead of flooding it, the
-    // way a wet surface rolls a highlight off instead of turning milky
-    mirror = mirror / (1.0 + mirror * 0.35);
-    mirror *= edge.x * edge.y * 0.78;
+    vec2 distortion = vec2(tilt.x, tilt.y) * 0.62;
+    vec4 clip = uReflectVP * vec4(vWorldPos, 1.0);
+    vec2 ruv = clip.xy / max(clip.w, 1e-4) * 0.5 + 0.5 + distortion;
+    ruv = clamp(ruv, vec2(0.002), vec2(0.998));
+    vec2 px = uReflectTexel * 0.9;
+    vec3 refl = texture(uReflectTex, ruv).rgb * 0.34;
+    refl += texture(uReflectTex, ruv + vec2(px.x, 0.0)).rgb * 0.13;
+    refl += texture(uReflectTex, ruv - vec2(px.x, 0.0)).rgb * 0.13;
+    refl += texture(uReflectTex, ruv + vec2(0.0, px.y)).rgb * 0.13;
+    refl += texture(uReflectTex, ruv - vec2(0.0, px.y)).rgb * 0.13;
+    refl += texture(uReflectTex, ruv + px).rgb * 0.035;
+    refl += texture(uReflectTex, ruv - px).rgb * 0.035;
+    // The reflection target is half-res and slightly soft; ripples hide it.
 
-    // ---- lighting ---------------------------------------------------------
-    float shadow = ShadowFactor(N);
-    vec3 f0 = vec3(0.045);
-    vec3 diff = albedo;
+    float NoV = max(dot(N, V), 0.0);
+    float fresnel = 0.035 + 0.965 * pow(1.0 - NoV, 5.0);
+    // Wet concrete still reflects at steep angles through the water film.
+    float mirror = clamp(mix(0.26, 0.97, fresnel) * (0.72 + 0.28 * depth), 0.0, 0.96);
 
-    // Ambient is occluded as well, or the umbra stays half-lit and the gun
-    // shadows read as stains rather than shadows. Only the light bars (which
-    // have no shadow map of their own) keep their full pool.
-    float ambShadow = mix(0.42, 1.0, shadow);
-    vec3 col = diff * uSkyAmb * (0.55 + 0.45 * N.y) * ambShadow;
-    col += diff * uGroundAmb * 0.55 * ambShadow;
-    col += diff * uKeyColor * shadow * max(dot(N, uKeyDir), 0.0) / kPi;
+    // ---- direct light on the film and the wet floor -----------------------
+    float shadow = ShadowFactor(vWorldPos + vec3(0.0, 0.02, 0.0));
+    float ndlK = max(dot(N, uKeyDir), 0.0);
+    vec3 Hk = normalize(V + uKeyDir);
+    float specK = pow(max(dot(N, Hk), 0.0), 260.0) * 2.6;
 
-    // the three light bars: visible pools where their haze reaches the slab
-    for (int i = 0; i < 3; i++) {
-        vec3 d = uBarPos[i] - vWorldPos;
-        float dist = length(d);
-        vec3 L = d / max(dist, 1e-4);
-        float atten = 1.0 / (1.0 + 0.10 * dist + 0.075 * dist * dist);
-        float pool = pow(max(L.y, 0.0), 3.0);
-        col += diff * uBarColor[i] * atten * pool * 0.70;
-        // a tight lobe on a slightly roughened surface: a broad one spread the
-        // bars into the cloudy patches that read as haze on the wet floor
-        col += Spec(N, V, L, uBarColor[i] * atten * 0.22, 0.22, f0);
+    // The central beam lights the basin in a pool; its waist is visible under
+    // the water as a shimmering caustic disc.
+    float pool = exp(-r * r * 0.055);
+    float caust = Fbm(p * 2.3 + vec2(t * 0.11, -t * 0.07)) *
+                  (0.55 + 0.45 * sin(p.x * 5.0 + t * 1.2) * sin(p.y * 4.3 - t * 0.9));
+    vec3 col = concrete * (uGroundAmb * 1.6 + uSkyAmb * 0.25);
+    col *= mix(0.55, 1.0, shadow);
+    col += concrete * uBeamColor * pool * 0.55;
+    col += uBeamColor * pool * 0.16 * (0.55 + 0.45 * caust);
+    // Rain-pocked glints from the key light: minute bright specks on the wave
+    // crests facing the top light.
+    col += uKeyColor * (specK * 0.05 + ndlK * 0.015) * shadow;
+    // Scanner ring lights spill faint cold runs across the water.
+    for (int i = 0; i < kRings; i++) {
+        float dy = uRingY[i];
+        float atten = 1.0 / (1.0 + 0.04 * dy * dy + 0.02 * r * r);
+        col += concrete * uRingColor * atten * 0.55;
     }
 
-    col += Spec(N, V, uKeyDir, uKeyColor * shadow * 0.6, rough, f0);
-    {
-        vec3 d = uRimPos - vWorldPos;
-        float dist = length(d);
-        float atten = 1.0 / (1.0 + 0.25 * dist + 0.20 * dist * dist);
-        col += Spec(N, V, d / max(dist, 1e-4), uRimColor * atten * 0.5, rough, f0);
-    }
-    {
-        vec3 d = uFillPos - vWorldPos;
-        float dist = length(d);
-        float atten = 1.0 / (1.0 + 0.25 * dist + 0.20 * dist * dist);
-        col += Spec(N, V, d / max(dist, 1e-4), uFillColor * atten * 0.5, rough, f0);
-    }
+    // Fresnel-weighted mirror: water colour absorbs a touch of red at depth.
+    vec3 waterTint = vec3(0.86, 0.94, 1.0);
+    col = mix(col, refl * waterTint, mirror);
 
-    // ---- haze towards the wall, laid on the surface before the mirror -----
-    float fog = 1.0 - exp(-max(0.0, r - 5.0) * 0.075);
-    col = mix(col, uGlowAmb * 0.04, clamp(fog, 0.0, 0.70));
-
-    // Fresnel-weighted mirror over the diffuse base. The wet film only adds a
-    // small constant, so dry concrete stays concrete and puddles stay mirrors.
-    float fres = 0.035 + 0.965 * pow(1.0 - NoV, 5.0);
-    float mixAmount =
-        clamp(fres * 1.10 + wet * 0.30, 0.0, 0.88) * (0.10 + 0.90 * wet);
-    col = mix(col, mirror, mixAmount);
-
-    // ---- glowing inlay rings between the gun rings ------------------------
-    float inlay = 0.0;
-    for (int i = 0; i < 5; i++) {
-        float rr = 1.45 + 0.70 * float(i);
-        inlay += exp(-pow((r - rr) / 0.008, 2.0));
-    }
-    inlay = clamp(inlay, 0.0, 1.0) * (0.75 + 0.25 * sin(ang * 6.0));
-    col += vec3(1.0, 0.46, 0.16) * inlay * 1.0;
+    // A last cold haze wedge so the far wall foot sinks into the dark.
+    float haze = 1.0 - exp(-max(0.0, camDist - 4.0) * 0.045);
+    col = mix(col, uGlowAmb * 0.035, clamp(haze, 0.0, 0.45));
 
     fragColor = vec4(max(col, vec3(0.0)), 1.0);
 }

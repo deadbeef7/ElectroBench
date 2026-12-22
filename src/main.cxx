@@ -268,7 +268,7 @@ static void RenderResults(bool savedFlash) {
   glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
   ResultsRow rows[3] = {
-      {"Scene 1  Range", gFusedOgScore, gFusedOgFps,
+      {"Scene 1  Abyss", gFusedOgScore, gFusedOgFps,
        gFusedOgScore > 0.0, 1.00f, 0.62f, 0.28f},
       {"Scene 2  Ocean", gFusedTideScore, gFusedTideFps,
        gFusedTideRan, 0.36f, 0.76f, 1.00f},
@@ -571,7 +571,7 @@ int main(int argc, char **argv) {
   }
 
   // ---- scene 1: the range -------------------------------------------------
-  std::printf("Scene 1/3 : Electro Range (GL 3.3)\n");
+  std::printf("Scene 1/3 : Armory of the Abyss (GL 3.3)\n");
   std::fflush(stdout);
   GunSceneSetStandalone(gOgOnly);
   bool gaveUpGun = false;
@@ -602,7 +602,7 @@ int main(int argc, char **argv) {
   if (rcPole == 2) return 0;
   if (rcPole == 0) gFusedPoleRan = true;
 
-  std::printf("Fused Results - Range : %.0f | Ocean : %.0f | "
+  std::printf("Fused Results - Abyss : %.0f | Ocean : %.0f | "
               "Power lines : %.0f\n",
               gFusedOgScore, gFusedTideScore, gFusedPoleScore);
   std::fflush(stdout);

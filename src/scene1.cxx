@@ -1,4 +1,4 @@
-// ElectroBench -- scene 1 of the single ElectroBench binary, rehauled.
+// ElectroBench -- scene 1: Armory of the Abyss.
 
 #include <algorithm>
 #include <array>
@@ -39,15 +39,29 @@ unsigned lodepng_decode_file(unsigned char **out, unsigned *w, unsigned *h,
                              unsigned bitdepth);
 
 // ------------------------------------------------------------------ constants
-#define NAME "ElectroBench - Scene 1 (Electro Range)"
+#define NAME "ElectroBench - Scene 1 (Armory of the Abyss)"
 #define WIDTH 1366
 #define HEIGHT 768
 #define BENCH_MILLISECONDS 60000
 
 static const int kShadowSize = 2048;
-static const int kGunCount = 110;
+static const int kGunCount = 264; // 250+ weapons in two counter-rotating helices
+static const int kGunsPerStrand = kGunCount / 2;
 static const float kPi = 3.14159265358979f;
-static const float kCarouselRadius = 4.40f;
+
+// Armory of the Abyss layout.
+static const int kScannerRings = 5;
+static const float kScannerRingY[kScannerRings] = {10.0f, 22.0f, 33.75f, 46.0f, 56.0f};
+static const float kScannerRadius = 5.15f;
+static const float kShaftRadius = 11.5f;
+static const float kShaftHeight = 64.0f;
+static const float kWaterLevel = 0.12f;
+static const float kHelixTurnRate = 0.22f;   // rad/s, opposite sign per strand
+static const float kConveyorSpeed = 0.42f;    // m/s, weapons rise through the gates
+static const float kGunYMin = 2.4f;
+static const float kGunYSpan = 52.0f;
+static const float kGunTurns = 5.0f;          // helix windings per strand
+static const float kMacroHeroTime = 46.0f;    // hero crosses the middle gate
 
 // ------------------------------------------------------------ tiny math utils
 struct Vec3 {
@@ -69,6 +83,12 @@ static inline Vec3 V3Norm(const Vec3 &v) {
 }
 static inline Vec3 V3Lerp(const Vec3 &a, const Vec3 &b, float t) {
   return {a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t};
+}
+
+static float SmoothStep01(float u) {
+  if (u < 0.0f) u = 0.0f;
+  if (u > 1.0f) u = 1.0f;
+  return u * u * u * (u * (u * 6.0f - 15.0f) + 10.0f);
 }
 
 using Mat4 = std::array<float, 16>;
@@ -292,6 +312,9 @@ struct GunMesh {
   std::vector<GunSubMesh> submeshes;
   std::vector<GunMaterial> materials;
   std::vector<std::string> materialNames;
+  // Local-space shift and yaw of each part at full explosion (exploded view).
+  std::vector<Vec3> partShift;
+  std::vector<float> partYaw;
 };
 
 static GunMesh LoadGunMesh(const char *path, float targetLength) {
@@ -562,75 +585,98 @@ static Mesh BuildDisc(float radius, int rings, int segments) {
   return UploadMesh(v);
 }
 
-static Mesh BuildCylinderWall(float radius, float height, int segments, int tiers) {
+// Brutalist shaft: a tall concrete cylinder with twelve deep pilasters
+// projecting into the shaft and a gallery ledge every eight metres. Both are
+// real geometry so the beam light rakes across them at grazing angles.
+static float ShaftRadiusAt(float a, float y) {
+  float sector = a / (2.0f * kPi) * 12.0f + 0.5f;
+  float f = sector - std::floor(sector) - 0.5f;
+  float ar = std::fabs(f);
+  float t = (ar - 0.10f) / 0.10f;
+  t = std::min(std::max(t, 0.0f), 1.0f);
+  float pil = 1.0f - t * t * (3.0f - 2.0f * t); // 1 at rib centre, 0 outside
+  float inset = 0.85f * pil;
+  // Gallery ledges every 8 m: 0.60 m tall lips with a chamfered edge.
+  float g = (y - 0.20f) / 8.0f;
+  float gy = g - std::floor(g);
+  float rise = std::min(std::max(gy / 0.010f, 0.0f), 1.0f);
+  float fall = 1.0f - std::min(std::max((gy - 0.072f) / 0.012f, 0.0f), 1.0f);
+  rise = rise * rise * (3.0f - 2.0f * rise);
+  fall = fall * fall * (3.0f - 2.0f * fall);
+  float ledge = rise * fall;
+  inset += 0.50f * ledge * (0.35f + 0.65f * pil);
+  return kShaftRadius - inset;
+}
+
+static Vec3 ShaftPoint(float a, float y) {
+  float r = ShaftRadiusAt(a, y);
+  return V3(std::cos(a) * r, y, std::sin(a) * r);
+}
+
+static Mesh BuildShaftWall(float height, int segments, int tiers) {
   std::vector<float> v;
+  const float eps = 0.004f;
+  auto push = [&](float a, float y) {
+    Vec3 p = ShaftPoint(a, y);
+    Vec3 pa = V3Sub(ShaftPoint(a + eps, y), ShaftPoint(a - eps, y));
+    Vec3 py = V3Sub(ShaftPoint(a, y + eps), ShaftPoint(a, y - eps));
+    Vec3 n = V3Norm(V3Cross(pa, py)); // inward
+    v.push_back(p.x); v.push_back(p.y); v.push_back(p.z);
+    v.push_back(n.x); v.push_back(n.y); v.push_back(n.z);
+    v.push_back(a / (2.0f * kPi)); v.push_back(y / 8.0f);
+  };
   for (int t = 0; t < tiers; t++) {
     float y0 = height * (float)t / (float)tiers;
     float y1 = height * (float)(t + 1) / (float)tiers;
     for (int s = 0; s < segments; s++) {
       float a0 = 2.0f * kPi * (float)s / (float)segments;
       float a1 = 2.0f * kPi * (float)(s + 1) / (float)segments;
-      auto push = [&](float a, float y) {
-        float c = std::cos(a), si = std::sin(a);
-        v.push_back(c * radius); v.push_back(y); v.push_back(si * radius);
-        v.push_back(-c); v.push_back(0.0f); v.push_back(-si); // inward
-        v.push_back(a / (2.0f * kPi)); v.push_back(y / height);
-      };
-      // inward-facing winding
-      push(a0, y0);
-      push(a0, y1);
-      push(a1, y1);
-      push(a0, y0);
-      push(a1, y1);
-      push(a1, y0);
+      push(a0, y0); push(a0, y1); push(a1, y1);
+      push(a0, y0); push(a1, y1); push(a1, y0);
     }
   }
   return UploadMesh(v);
 }
 
-// Unit cone: radius 1 at y = 0 (floor), radius 0.06 at y = 1 (the bar).
-static Mesh BuildCone(int segments) {
+// Unit emitter band for the scanner rings: radius 1, y = -1..1, outward
+// normals, u around the ring and v across the band.
+static Mesh BuildRingBand(int segments) {
   std::vector<float> v;
   for (int s = 0; s < segments; s++) {
     float a0 = 2.0f * kPi * (float)s / (float)segments;
     float a1 = 2.0f * kPi * (float)(s + 1) / (float)segments;
-    auto push = [&](float a, float y, float rad, float uvx, float uvy) {
-      float c = std::cos(a), si = std::sin(a);
-      v.push_back(c * rad); v.push_back(y); v.push_back(si * rad);
-      v.push_back(c); v.push_back(0.0f); v.push_back(si);
-      v.push_back(uvx); v.push_back(uvy);
-    };
     float u0 = (float)s / (float)segments;
     float u1 = (float)(s + 1) / (float)segments;
-    push(a0, 0.0f, 1.0f, u0, 1.0f);
-    push(a0, 1.0f, 0.06f, u0, 0.0f);
-    push(a1, 1.0f, 0.06f, u1, 0.0f);
-    push(a0, 0.0f, 1.0f, u0, 1.0f);
-    push(a1, 1.0f, 0.06f, u1, 0.0f);
-    push(a1, 0.0f, 1.0f, u1, 1.0f);
+    auto push = [&](float a, float y, float u) {
+      float c = std::cos(a), si = std::sin(a);
+      v.push_back(c); v.push_back(y); v.push_back(si);
+      v.push_back(c); v.push_back(0.0f); v.push_back(si);
+      v.push_back(u); v.push_back(y * 0.5f + 0.5f);
+    };
+    push(a0, -1.0f, u0); push(a1, -1.0f, u1); push(a1, 1.0f, u1);
+    push(a0, -1.0f, u0); push(a1, 1.0f, u1); push(a0, 1.0f, u0);
   }
   return UploadMesh(v);
 }
 
-static Mesh BuildBox() {
+// Unit open cylinder (radius 1, y = 0..1, outward normals) used for the
+// central beam core and its additive halo. u around, v up.
+static Mesh BuildBeamCylinder(int segments) {
   std::vector<float> v;
-  auto quad = [&](Vec3 a, Vec3 b, Vec3 c, Vec3 d, Vec3 n) {
-    Vec3 pts[4] = {a, b, c, d};
-    float uv[4][2] = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
-    int order[6] = {0, 1, 2, 0, 2, 3};
-    for (int i : order) {
-      v.push_back(pts[i].x); v.push_back(pts[i].y); v.push_back(pts[i].z);
-      v.push_back(n.x); v.push_back(n.y); v.push_back(n.z);
-      v.push_back(uv[i][0]); v.push_back(uv[i][1]);
-    }
-  };
-  const float h = 0.5f;
-  quad(V3(-h, h, -h), V3(-h, h, h), V3(h, h, h), V3(h, h, -h), V3(0, 1, 0));
-  quad(V3(-h, -h, -h), V3(h, -h, -h), V3(h, -h, h), V3(-h, -h, h), V3(0, -1, 0));
-  quad(V3(-h, -h, h), V3(h, -h, h), V3(h, h, h), V3(-h, h, h), V3(0, 0, 1));
-  quad(V3(-h, -h, -h), V3(-h, h, -h), V3(h, h, -h), V3(h, -h, -h), V3(0, 0, -1));
-  quad(V3(h, -h, -h), V3(h, h, -h), V3(h, h, h), V3(h, -h, h), V3(1, 0, 0));
-  quad(V3(-h, -h, -h), V3(-h, -h, h), V3(-h, h, h), V3(-h, h, -h), V3(-1, 0, 0));
+  for (int s = 0; s < segments; s++) {
+    float a0 = 2.0f * kPi * (float)s / (float)segments;
+    float a1 = 2.0f * kPi * (float)(s + 1) / (float)segments;
+    float u0 = (float)s / (float)segments;
+    float u1 = (float)(s + 1) / (float)segments;
+    auto push = [&](float a, float y, float u) {
+      float c = std::cos(a), si = std::sin(a);
+      v.push_back(c); v.push_back(y); v.push_back(si);
+      v.push_back(c); v.push_back(0.0f); v.push_back(si);
+      v.push_back(u); v.push_back(y);
+    };
+    push(a0, 0.0f, u0); push(a0, 1.0f, u0); push(a1, 1.0f, u1);
+    push(a0, 0.0f, u0); push(a1, 1.0f, u1); push(a1, 0.0f, u1);
+  }
   return UploadMesh(v);
 }
 
@@ -645,11 +691,11 @@ static postproc::Pipeline gPost;
 static postproc::Settings gPostSettings;
 
 static Program gGunProg, gFloorProg, gWallProg, gBeamProg, gEmissiveProg,
-    gShadowProg, gHudProg;
+    gRingProg, gShadowProg, gHudProg;
 
 static GunMesh gGun;
-static GLuint gGunInstanceVbo = 0; // one model matrix per gun, drawn instanced
-static Mesh gFloor, gWall, gCone, gBar;
+static GLuint gGunInstanceVbo = 0; // matrix + explosion factor per gun
+static Mesh gFloor, gWall, gRingBand, gBeamCyl;
 static GLuint gFontTex = 0;
 static GLuint gShadowFbo = 0, gShadowTex = 0;
 static GLuint gReflectFbo = 0, gReflectTex = 0, gReflectDepth = 0;
@@ -659,12 +705,25 @@ static GLuint gHudVao = 0, gHudVbo = 0;
 static int gHudVertexFloats = 0;
 
 struct GunInstance {
-  float angle;   // base angle on the carousel
+  float angle0;    // helix phase at t = 0 (includes the winding)
   float radius;
+  float y0;        // conveyor phase 0..kGunYSpan
+  float turnSign;  // +1 or -1: the two strands counter-rotate
   float yawOffset;
+  float roll;
 };
 
 static std::vector<GunInstance> gGuns;
+static int gHeroGun = 0; // tracked by the macro shot
+
+struct GunPose {
+  Vec3 pos;      // model origin (bottom of the magazine), centred vertically
+  float yaw;
+  float roll;
+  float explode; // 0 assembled .. 1 fully separated inside a scanner gate
+};
+
+static GunPose GunPoseAt(int index, float t);
 
 struct CamState {
   Vec3 eye;
@@ -679,12 +738,9 @@ struct Frame {
   float t;
   Vec3 keyDir;
   Vec3 keyColor;
-  Vec3 rimPos, rimColor;
-  Vec3 fillPos, fillColor;
-  Vec3 barPos[3], barColor[3];
-  float barAngle[3], barRadius[3], barHeight[3];
-  float barPosFlat[9];
-  float barColorFlat[9];
+  Vec3 beamColor;
+  Vec3 ringColor;
+  float ringY[kScannerRings];
   Vec3 skyAmb, groundAmb, glowAmb;
   Mat4 lightVP;
 };
@@ -712,132 +768,202 @@ static void RenderHUD();
 static void RenderResults();
 static void WriteScreenshotPPM(const char *path);
 
-// camera keyframes: a low macro glide, a rising orbit, a high reveal, then a
-// dive back down onto the rings. The carousel keeps turning underneath.
-struct CamKey {
-  float t;
-  Vec3 eye;
-  Vec3 target;
-  float fov;
-};
+// 60 s camera script for the Armory of the Abyss:
+//   0-15 s  Reflection Sweep : skim just above the flooded basin, looking up
+//   15-40 s Helix Ascent     : spiral up through the core and the gates
+//   40-52 s Macro Inspection : track the hero weapon through the middle gate
+//   52-60 s Drop             : plunge back down to the basin
+static void SweepAscentCamera(float t, Vec3 &eye, Vec3 &target, float &fov) {
+  if (t <= 15.0f) {
+    float u = std::min(std::max(t / 15.0f, 0.0f), 1.0f);
+    float eu = SmoothStep01(u);
+    float a = 3.60f - 1.80f * eu;
+    float r = 8.2f - 0.8f * eu;
+    eye = V3(std::cos(a) * r, kWaterLevel + 0.14f + 0.02f * std::sin(t * 1.3f),
+             std::sin(a) * r);
+    float ta = a + 0.75f;
+    target = V3(std::cos(ta) * 2.0f, 2.3f + 0.5f * eu, std::sin(ta) * 2.0f);
+    fov = 78.0f - 4.0f * eu;
+    return;
+  }
+  // Helix ascent: continues from the end of the sweep and spirals up the
+  // core, staying inside the weapon rings so they sweep past the lens.
+  // The angles and the climb are tuned so that at t = 40 s the camera sits
+  // just inside the hero's ring at the hero's azimuth and height, handing over
+  // to the macro shot without a cut. (The sweep turns 103 degrees to meet it.)
+  float u = std::min(std::max((t - 15.0f) / 25.0f, 0.0f), 1.0f);
+  float e = SmoothStep01(u);
+  float a = 1.80f + (t - 15.0f) * 0.58f;
+  float r = 7.4f - 6.1f * e;
+  float y = 0.27f + 31.4f * e;
+  eye = V3(std::cos(a) * r, y, std::sin(a) * r);
+  float e2 = e * e, e4 = e2 * e2, e8 = e4 * e4, e16 = e8 * e8;
+  float lead = a + (0.75f + 0.10f * e) * (1.0f - e16) + 0.35f * e16;
+  float tr = 2.0f + 0.9f * e16;
+  float ty = y + 0.4f + 2.2f * (1.0f - e) * (1.0f - e) - 0.45f * e16;
+  target = V3(std::cos(lead) * tr, ty, std::sin(lead) * tr);
+  fov = 74.0f - 10.0f * e + 6.0f * std::sin(u * kPi);
+}
 
-static const CamKey kCamKeys[] = {
-    {0.0f,  {5.60f, 1.90f, 3.85f},   {0.00f, 0.28f, 0.00f},   42.0f},
-    {7.0f,  {3.60f, 1.05f, 2.55f},   {0.00f, 0.20f, 0.00f},   38.0f},
-    {14.0f, {2.10f, 1.30f, 1.75f},   {0.00f, 0.30f, 0.20f},   34.0f},
-    {21.0f, {-2.95f, 0.95f, -1.95f}, {0.00f, 0.28f, 0.00f},   34.0f},
-    {31.0f, {0.40f, 5.10f, 5.90f},   {0.00f, 0.00f, 0.00f},   46.0f},
-    {42.0f, {-5.40f, 2.30f, 2.55f},  {0.00f, 0.05f, 0.00f},   43.0f},
-    {51.0f, {2.45f, 0.95f, 2.05f},   {0.00f, 0.34f, 0.00f},   36.0f},
-    {60.0f, {3.70f, 1.75f, 3.10f},   {0.00f, 0.22f, 0.00f},   41.0f},
-};
+static void MacroCamera(float t, Vec3 &eye, Vec3 &target, float &fov) {
+  GunPose hero = GunPoseAt(gHeroGun, t);
+  Vec3 centre = V3Add(hero.pos, V3(0.0f, 0.11f, 0.0f));
+  float ha = std::atan2(hero.pos.z, hero.pos.x);
+  Vec3 radial = V3(std::cos(ha), 0.0f, std::sin(ha));
+  Vec3 barrel = V3(std::cos(hero.yaw), 0.0f, std::sin(hero.yaw));
+  float mu = std::min(std::max((t - 40.0f) / 12.0f, 0.0f), 1.0f);
+  float em = SmoothStep01(mu);
+  // Stand inside the weapon ring (between the core and the hero) and look
+  // outward: the hero is seen in profile against the rotating far helix.
+  float orbit = 0.22f - 0.34f * em;
+  float dist = 1.62f - 0.28f * em;
+  Vec3 dir = V3Add(V3Scale(radial, -std::cos(orbit)), V3Scale(barrel, std::sin(orbit)));
+  // Eye just below the receiver's centre line so the scanner ring passes
+  // through the lower third of the frame as the hero climbs through it.
+  eye = V3Add(centre, V3Add(V3Scale(dir, dist),
+                            V3(0.0f, -0.02f + 0.03f * std::sin(t * 0.9f), 0.0f)));
+  target = V3Add(centre, V3Add(V3Scale(barrel, 0.03f), V3(0.0f, 0.02f, 0.0f)));
+  fov = 38.0f - 5.0f * em;
+}
 
-static float SmoothStep01(float u) {
-  if (u < 0.0f) u = 0.0f;
-  if (u > 1.0f) u = 1.0f;
-  return u * u * u * (u * (u * 6.0f - 15.0f) + 10.0f);
+static void DropCamera(float t, Vec3 &eye, Vec3 &target, float &fov) {
+  float u = std::min(std::max((t - 52.0f) / 8.0f, 0.0f), 1.0f);
+  float fall = u * u;
+  // Start at the macro camera's azimuth so the hand-off does not cut through
+  // the central beam: pull out across the shaft first, then tip the nose down
+  // at the basin once there is room.
+  float a = 0.0874f + (t - 51.0f) * 0.55f;
+  float r = 2.9f + 4.7f * SmoothStep01(u);
+  float y = 37.0f - (37.0f - 0.75f) * fall;
+  eye = V3(std::cos(a) * r, y, std::sin(a) * r);
+  float tiltDown = SmoothStep01((t - 52.2f) / 1.2f);
+  Vec3 across = V3(std::cos(a + 1.0f) * 3.6f, y - 0.6f, std::sin(a + 1.0f) * 3.6f);
+  Vec3 down = V3(std::cos(a + 0.3f) * 0.6f, 0.35f, std::sin(a + 0.3f) * 0.6f);
+  Vec3 tg = V3Lerp(across, down, tiltDown);
+  // Fall looking straight down at the basin, then level out across the water
+  // so the last frames mirror the whole shaft again.
+  float lookUp = SmoothStep01((u - 0.80f) / 0.20f);
+  Vec3 upT = V3(std::cos(a + 0.9f) * 1.6f, 3.4f, std::sin(a + 0.9f) * 1.6f);
+  target = V3Lerp(tg, upT, lookUp);
+  fov = 44.0f + 14.0f * SmoothStep01(u);
+}
+
+// Blend two eye positions around the shaft in cylindrical coordinates so the
+// halfway point never cuts through the axis and the beam.
+static Vec3 BlendEyeCyl(const Vec3 &a, const Vec3 &b, float w) {
+  float ra = std::sqrt(a.x * a.x + a.z * a.z), rb = std::sqrt(b.x * b.x + b.z * b.z);
+  float aa = std::atan2(a.z, a.x), ab = std::atan2(b.z, b.x);
+  float da = ab - aa;
+  while (da > kPi) da -= 2.0f * kPi;
+  while (da < -kPi) da += 2.0f * kPi;
+  float r = ra + (rb - ra) * w;
+  float ang = aa + da * w;
+  return V3(std::cos(ang) * r, a.y + (b.y - a.y) * w, std::sin(ang) * r);
 }
 
 static void EvalCamera(float t, Vec3 &eye, Vec3 &target, float &fov) {
-  const int n = (int)(sizeof(kCamKeys) / sizeof(kCamKeys[0]));
-  if (t <= kCamKeys[0].t) {
-    eye = kCamKeys[0].eye;
-    target = kCamKeys[0].target;
-    fov = kCamKeys[0].fov;
+  if (t < 40.0f) {
+    SweepAscentCamera(t, eye, target, fov);
     return;
   }
-  if (t >= kCamKeys[n - 1].t) {
-    eye = kCamKeys[n - 1].eye;
-    target = kCamKeys[n - 1].target;
-    fov = kCamKeys[n - 1].fov;
+  if (t < 41.5f) {
+    Vec3 e0, t0, e1, t1;
+    float f0, f1;
+    SweepAscentCamera(t, e0, t0, f0);
+    MacroCamera(t, e1, t1, f1);
+    float w = SmoothStep01((t - 40.0f) / 1.5f);
+    eye = BlendEyeCyl(e0, e1, w);
+    target = V3Lerp(t0, t1, w);
+    fov = f0 + (f1 - f0) * w;
     return;
   }
-  for (int i = 0; i + 1 < n; i++) {
-    if (t < kCamKeys[i + 1].t) {
-      float u = (t - kCamKeys[i].t) / (kCamKeys[i + 1].t - kCamKeys[i].t);
-      u = SmoothStep01(u);
-      eye = V3Lerp(kCamKeys[i].eye, kCamKeys[i + 1].eye, u);
-      target = V3Lerp(kCamKeys[i].target, kCamKeys[i + 1].target, u);
-      fov = kCamKeys[i].fov + (kCamKeys[i + 1].fov - kCamKeys[i].fov) * u;
-      return;
-    }
+  if (t <= 51.0f) {
+    MacroCamera(t, eye, target, fov);
+    return;
   }
-  eye = kCamKeys[n - 1].eye;
-  target = kCamKeys[n - 1].target;
-  fov = kCamKeys[n - 1].fov;
+  if (t < 53.0f) {
+    Vec3 e0, t0, e1, t1;
+    float f0, f1;
+    MacroCamera(t, e0, t0, f0);
+    DropCamera(t, e1, t1, f1);
+    float w = SmoothStep01((t - 51.0f) / 2.0f);
+    eye = BlendEyeCyl(e0, e1, w);
+    target = V3Lerp(t0, t1, w);
+    fov = f0 + (f1 - f0) * w;
+    return;
+  }
+  DropCamera(t, eye, target, fov);
 }
 
 static void BuildLayout() {
-  static const int kRingCounts[5] = {10, 16, 22, 28, 34};
-  static const float kRingRadii[5] = {1.20f, 2.00f, 2.80f, 3.60f, 4.40f};
   gGuns.clear();
-  for (int r = 0; r < 5; r++) {
-    for (int i = 0; i < kRingCounts[r]; i++) {
-      float a = 2.0f * kPi * (float)i / (float)kRingCounts[r] +
-                (float)r * 0.37f;
+  int best = 0;
+  float bestD = 1e9f;
+  for (int s = 0; s < 2; s++) {
+    float turn = s ? -1.0f : 1.0f;
+    for (int k = 0; k < kGunsPerStrand; k++) {
+      float u = ((float)k + 0.5f) / (float)kGunsPerStrand;
       GunInstance g;
-      g.angle = a;
-      g.radius = kRingRadii[r];
-      g.yawOffset = 0.0f;
+      g.turnSign = turn;
+      g.angle0 = turn * (2.0f * kPi * kGunTurns * u) + (s ? kPi : 0.0f);
+      g.radius = (s == 0 ? 3.05f : 4.10f) +
+                 0.55f * std::sin(u * 23.0f + (s ? 2.1f : 0.7f));
+      g.y0 = u * kGunYSpan;
+      g.yawOffset = 0.06f * std::sin(u * 41.0f + (float)s);
+      g.roll = (s ? -1.0f : 1.0f) * (0.16f + 0.10f * std::sin(u * 31.0f));
       gGuns.push_back(g);
+      if (s == 0) {
+        float yAt = kGunYMin + std::fmod(g.y0 + kConveyorSpeed * kMacroHeroTime, kGunYSpan);
+        float d = std::fabs(yAt - kScannerRingY[2]);
+        if (d < bestD) {
+          bestD = d;
+          best = (int)gGuns.size() - 1;
+        }
+      }
     }
   }
-  while ((int)gGuns.size() > kGunCount) gGuns.pop_back();
+  gHeroGun = best;
+}
+
+static GunPose GunPoseAt(int index, float t) {
+  const GunInstance &g = gGuns[index];
+  float y = kGunYMin + std::fmod(g.y0 + kConveyorSpeed * t, kGunYSpan);
+  float theta = g.angle0 + g.turnSign * kHelixTurnRate * t;
+  GunPose p;
+  p.pos = V3(std::cos(theta) * g.radius, y - 0.11f, std::sin(theta) * g.radius);
+  p.yaw = theta + g.turnSign * (kPi * 0.5f) + g.yawOffset;
+  p.roll = g.roll;
+  // Explode inside any scanner ring: full separation in the inner 0.45 m,
+  // easing back together over the next 0.90 m of travel.
+  float e = 0.0f;
+  for (int i = 0; i < kScannerRings; i++) {
+    float d = std::fabs(y - kScannerRingY[i]);
+    float k = 1.0f - SmoothStep01((d - 0.45f) / 0.90f);
+    if (k > e) e = k;
+  }
+  p.explode = std::min(std::max(e, 0.0f), 1.0f);
+  return p;
 }
 
 static void UpdateFrame(float t) {
   gFrameState.t = t;
-
-  // Key light rides with the camera: it sits about 130 degrees off the view
-  // direction, so every shot sees the shadows sweeping across the floor in
-  // front of the guns instead of hiding directly behind them (which is what a
-  // key near the camera's own azimuth produced), and it also rakes lower - 41
-  // degrees up - so the shadows are a couple of metres long.
-  Vec3 camEye, camTarget;
-  float camFov = 40.0f;
-  EvalCamera(t, camEye, camTarget, camFov);
-  float ka = std::atan2(camEye.z, camEye.x) + 2.30f;
-  gFrameState.keyDir = V3Norm(V3(std::cos(ka) * 0.70f, 0.62f, std::sin(ka) * 0.70f));
-  gFrameState.keyColor = V3Scale(V3(1.0f, 0.86f, 0.70f), 6.2f);
-
-  float ra = 2.45f + t * 0.085f;
-  gFrameState.rimPos = V3(std::cos(ra) * 4.10f, 2.65f, std::sin(ra) * 4.10f);
-  gFrameState.rimColor = V3Scale(V3(0.36f, 0.62f, 1.0f), 9.0f);
-
-  float fa = 4.45f - t * 0.070f;
-  gFrameState.fillPos = V3(std::cos(fa) * 4.30f, 1.75f, std::sin(fa) * 4.30f);
-  gFrameState.fillColor = V3Scale(V3(1.0f, 0.30f, 0.58f), 9.0f);
-
-  static const float kBaseAngle[3] = {0.20f, 2.35f, 4.55f};
-  static const float kBaseRadius[3] = {2.45f, 3.10f, 1.95f};
-  static const float kBaseHeight[3] = {3.35f, 3.80f, 3.55f};
-  static const Vec3 kBaseColor[3] = {{1.00f, 0.52f, 0.22f},
-                                     {0.42f, 0.70f, 1.00f},
-                                     {0.88f, 0.34f, 0.86f}};
-  for (int i = 0; i < 3; i++) {
-    float a = kBaseAngle[i] + t * 0.060f;
-    gFrameState.barAngle[i] = a;
-    gFrameState.barRadius[i] = kBaseRadius[i];
-    gFrameState.barHeight[i] = kBaseHeight[i];
-    gFrameState.barPos[i] = V3(std::cos(a) * kBaseRadius[i], kBaseHeight[i],
-                               std::sin(a) * kBaseRadius[i]);
-    gFrameState.barColor[i] = kBaseColor[i];
-    gFrameState.barPosFlat[i * 3 + 0] = gFrameState.barPos[i].x;
-    gFrameState.barPosFlat[i * 3 + 1] = gFrameState.barPos[i].y;
-    gFrameState.barPosFlat[i * 3 + 2] = gFrameState.barPos[i].z;
-    gFrameState.barColorFlat[i * 3 + 0] = kBaseColor[i].x * 6.0f;
-    gFrameState.barColorFlat[i * 3 + 1] = kBaseColor[i].y * 6.0f;
-    gFrameState.barColorFlat[i * 3 + 2] = kBaseColor[i].z * 6.0f;
-  }
-
-  gFrameState.skyAmb = V3(0.098f, 0.116f, 0.166f);
-  gFrameState.groundAmb = V3(0.090f, 0.068f, 0.053f);
-  gFrameState.glowAmb = V3(0.52f, 0.26f, 0.120f);
+  // Cold top key light. Its direction stays fixed in the world so the
+  // shadow map covers the whole shaft and the weapons' shadows stay put.
+  gFrameState.keyDir = V3Norm(V3(0.50f, 0.68f, 0.54f));
+  gFrameState.keyColor = V3Scale(V3(0.82f, 0.90f, 1.0f), 2.9f);
+  gFrameState.beamColor = V3(0.55f, 0.80f, 1.0f);
+  gFrameState.ringColor = V3(0.48f, 0.80f, 1.0f);
+  for (int i = 0; i < kScannerRings; i++)
+    gFrameState.ringY[i] = kScannerRingY[i];
+  gFrameState.skyAmb = V3(0.050f, 0.062f, 0.086f);
+  gFrameState.groundAmb = V3(0.030f, 0.036f, 0.048f);
+  gFrameState.glowAmb = V3(0.30f, 0.46f, 0.62f);
 
   Mat4 proj, view;
-  Vec3 eye = V3Add(gFrameState.keyDir, V3(0.01f, 0.02f, 0.0f));
-  Mat4Ortho(proj, -6.0f, 6.0f, -6.0f, 6.0f, 1.0f, 26.0f);
-  Mat4LookAt(view, V3Scale(eye, 9.0f), V3(0.0f, 0.0f, 0.0f), V3(0, 1, 0));
+  Vec3 centre = V3(0.0f, 30.0f, 0.0f);
+  Vec3 eye = V3Add(centre, V3Scale(gFrameState.keyDir, 70.0f));
+  Mat4Ortho(proj, -22.0f, 22.0f, -22.0f, 22.0f, 1.0f, 160.0f);
+  Mat4LookAt(view, eye, centre, V3(0.0f, 1.0f, 0.0f));
   Mat4Multiply(gFrameState.lightVP, proj, view);
 }
 
@@ -845,34 +971,37 @@ static void UploadFrameUniforms(Program &p) {
   p.v3("uEye", gCam.eye);
   p.v3("uKeyDir", gFrameState.keyDir);
   p.v3("uKeyColor", gFrameState.keyColor);
-  p.v3("uRimPos", gFrameState.rimPos);
-  p.v3("uRimColor", gFrameState.rimColor);
-  p.v3("uFillPos", gFrameState.fillPos);
-  p.v3("uFillColor", gFrameState.fillColor);
+  p.v3("uBeamColor", gFrameState.beamColor);
+  p.v3("uRingColor", gFrameState.ringColor);
+  glUniform1fv(p.loc("uRingY"), kScannerRings, gFrameState.ringY);
   p.v3("uSkyAmb", gFrameState.skyAmb);
   p.v3("uGroundAmb", gFrameState.groundAmb);
   p.v3("uGlowAmb", gFrameState.glowAmb);
   p.m4("uLightVP", gFrameState.lightVP);
   p.v2("uShadowTexel", 1.0f / (float)kShadowSize, 1.0f / (float)kShadowSize);
   p.f1("uTime", gFrameState.t);
-  glUniform3fv(p.loc("uBarPos"), 3, gFrameState.barPosFlat);
-  glUniform3fv(p.loc("uBarColor"), 3, gFrameState.barColorFlat);
+  p.f1("uWaterLevel", kWaterLevel);
+  p.v2("uReflectTexel", 1.0f / (float)std::max(gReflectW, 1),
+       1.0f / (float)std::max(gReflectH, 1));
 }
 
 // --------------------------------------------------------------- render bits
-// One instance matrix per gun, rebuilt once a frame: the carousel angle moves
-// every gun, but they all share geometry, so the whole ring set is a single
-// instanced draw call instead of 110.
+// One instance per weapon, rebuilt once a frame: 16 floats of model matrix
+// plus (explosion factor, 0, 0, 0). All 264 weapons are five instanced draws
+// (one per MP5 part), with the part's explosion shift as a uniform.
 static void UploadGunInstances() {
-  const float carousel = gFrameState.t * 0.045f;
   std::vector<float> data;
-  data.reserve(gGuns.size() * 16);
-  for (const GunInstance &g : gGuns) {
-    float a = g.angle + carousel + g.yawOffset;
-    Vec3 pos = V3(std::cos(a) * g.radius, 0.0015f, std::sin(a) * g.radius);
+  data.reserve(gGuns.size() * 20);
+  const float t = gFrameState.t;
+  for (int i = 0; i < (int)gGuns.size(); i++) {
+    GunPose gp = GunPoseAt(i, t);
     Mat4 model;
-    Mat4Model(model, pos, kPi - a, 0.0f, V3(1, 1, 1));
+    Mat4Model(model, gp.pos, gp.yaw, gp.roll, V3(1, 1, 1));
     data.insert(data.end(), model.begin(), model.end());
+    data.push_back(gp.explode);
+    data.push_back(0.0f);
+    data.push_back(0.0f);
+    data.push_back(0.0f);
   }
   glBindBuffer(GL_ARRAY_BUFFER, gGunInstanceVbo);
   glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(data.size() * sizeof(float)),
@@ -895,66 +1024,85 @@ static void BindGunMaterial(const GunMaterial &mat) {
   glActiveTexture(GL_TEXTURE0);
 }
 
-static void DrawGuns(const Mat4 &viewProj, bool reflection) {
-  (void)reflection;
-  glUseProgram(gGunProg.handle);
-  gGunProg.m4("uViewProj", viewProj);
-  glBindVertexArray(gGun.vao);
-  // One instanced draw per material part (five for the MP5), not per gun.
+static void DrawGunParts(Program &prog) {
   for (const GunSubMesh &sm : gGun.submeshes) {
+    prog.v3("uPartShift", gGun.partShift[sm.material]);
+    prog.f1("uPartYaw", gGun.partYaw[sm.material]);
     BindGunMaterial(gGun.materials[sm.material]);
     glDrawElementsInstanced(
         GL_TRIANGLES, sm.indexCount, GL_UNSIGNED_INT,
         (void *)((size_t)sm.indexOffset * sizeof(unsigned int)),
         (GLsizei)gGuns.size());
   }
+}
+
+static void DrawGuns(const Mat4 &viewProj, bool reflection) {
+  (void)reflection;
+  glUseProgram(gGunProg.handle);
+  gGunProg.m4("uViewProj", viewProj);
+  glBindVertexArray(gGun.vao);
+  DrawGunParts(gGunProg);
   glBindVertexArray(0);
 }
 
-static void DrawBars(const Mat4 &viewProj, bool emissive, bool reflection) {
-  // the bar box has to be bound here: the caller is left with whatever mesh it
-  // drew last, and drawing the bar's vertex count from that mesh sprayed stray
-  // triangles across the frame
-  glBindVertexArray(gBar.vao);
-  for (int i = 0; i < 3; i++) {
-    float len = (i == 0) ? 5.2f : (i == 1 ? 4.4f : 4.0f);
+// Horizontal scanner rings at each exploded-assembly gate.
+static void DrawScannerRings(const Mat4 &viewProj) {
+  glUseProgram(gRingProg.handle);
+  UploadFrameUniforms(gRingProg);
+  gRingProg.m4("uViewProj", viewProj);
+  glDisable(GL_CULL_FACE);
+  glBindVertexArray(gRingBand.vao);
+  for (int i = 0; i < kScannerRings; i++) {
     Mat4 model;
-    Mat4Model(model, gFrameState.barPos[i], gFrameState.barAngle[i] + kPi * 0.5f,
-              0.0f, V3(len, 0.055f, 0.105f));
-    glUseProgram(emissive ? gEmissiveProg.handle : gWallProg.handle);
-    if (emissive) {
-      gEmissiveProg.m4("uModel", model);
-      gEmissiveProg.m4("uViewProj", viewProj);
-      gEmissiveProg.v3("uColor", gFrameState.barColor[i]);
-      gEmissiveProg.v3("uEye", gCam.eye);
-      gEmissiveProg.f1("uIntensity", 7.0f);
-      glDrawArrays(GL_TRIANGLES, 0, gBar.vertexCount);
-    }
-    (void)reflection;
+    Mat4Model(model, V3(0.0f, kScannerRingY[i], 0.0f), 0.0f, 0.0f,
+              V3(kScannerRadius, 0.016f, kScannerRadius));
+    gRingProg.m4("uModel", model);
+    gRingProg.v3("uColor", gFrameState.ringColor);
+    gRingProg.f1("uIntensity", 2.0f);
+    gRingProg.f1("uRingIndex", (float)i);
+    glDrawArrays(GL_TRIANGLES, 0, gRingBand.vertexCount);
   }
   glBindVertexArray(0);
+  glEnable(GL_CULL_FACE);
 }
 
-static void DrawBeams(const Mat4 &viewProj) {
+// Emissive core of the central beam.
+static void DrawBeamCore(const Mat4 &viewProj) {
+  glUseProgram(gEmissiveProg.handle);
+  UploadFrameUniforms(gEmissiveProg);
+  gEmissiveProg.m4("uViewProj", viewProj);
+  Mat4 model;
+  Mat4Model(model, V3(0.0f, 0.05f, 0.0f), 0.0f, 0.0f,
+            V3(0.085f, kShaftHeight - 0.2f, 0.085f));
+  gEmissiveProg.m4("uModel", model);
+  gEmissiveProg.v3("uColor", gFrameState.beamColor);
+  gEmissiveProg.v3("uEye", gCam.eye);
+  gEmissiveProg.f1("uIntensity", 8.5f);
+  glDisable(GL_CULL_FACE);
+  glBindVertexArray(gBeamCyl.vao);
+  glDrawArrays(GL_TRIANGLES, 0, gBeamCyl.vertexCount);
+  glBindVertexArray(0);
+  glEnable(GL_CULL_FACE);
+}
+
+// Additive volumetric halo around the beam column.
+static void DrawBeamHalo(const Mat4 &viewProj) {
   glUseProgram(gBeamProg.handle);
+  UploadFrameUniforms(gBeamProg);
+  gBeamProg.m4("uViewProj", viewProj);
+  Mat4 model;
+  Mat4Model(model, V3(0.0f, 0.05f, 0.0f), 0.0f, 0.0f,
+            V3(1.00f, kShaftHeight - 0.2f, 1.00f));
+  gBeamProg.m4("uModel", model);
+  gBeamProg.v3("uColor", gFrameState.beamColor);
+  gBeamProg.v3("uEye", gCam.eye);
+  gBeamProg.f1("uIntensity", 0.18f);
   glEnable(GL_BLEND);
   glBlendFunc(GL_ONE, GL_ONE);
   glDepthMask(GL_FALSE);
   glDisable(GL_CULL_FACE);
-  for (int i = 0; i < 3; i++) {
-    Mat4 model;
-    Mat4Model(model, V3(gFrameState.barPos[i].x, 0.0f, gFrameState.barPos[i].z),
-              0.0f, 0.0f,
-              V3(2.20f, gFrameState.barHeight[i], 2.20f));
-    gBeamProg.m4("uModel", model);
-    gBeamProg.m4("uViewProj", viewProj);
-    gBeamProg.v3("uColor", gFrameState.barColor[i]);
-    gBeamProg.v3("uEye", gCam.eye);
-    gBeamProg.f1("uIntensity", 0.035f);
-    gBeamProg.f1("uTime", gFrameState.t);
-    glBindVertexArray(gCone.vao);
-    glDrawArrays(GL_TRIANGLES, 0, gCone.vertexCount);
-  }
+  glBindVertexArray(gBeamCyl.vao);
+  glDrawArrays(GL_TRIANGLES, 0, gBeamCyl.vertexCount);
   glBindVertexArray(0);
   glDepthMask(GL_TRUE);
   glDisable(GL_BLEND);
@@ -1053,22 +1201,50 @@ static void Setup() {
     mat.ao = LoadPngTexture(resolveAssetPath((prefix + "AO.png").c_str()).c_str(), false);
     mat.rough = LoadPngTexture(resolveAssetPath((prefix + "Roughness.png").c_str()).c_str(), false);
   }
+  // Exploded view: how each of the five MP5 parts separates at full explosion
+  // (local +X is the muzzle). The receiver stays put; the stock draws back,
+  // the barrel group slides forward, the fore-end lifts, the magazine drops.
+  gGun.partShift.assign(gGun.materialNames.size(), V3(0, 0, 0));
+  gGun.partYaw.assign(gGun.materialNames.size(), 0.0f);
+  for (size_t i = 0; i < gGun.materialNames.size(); i++) {
+    const std::string stem = MaterialStem(gGun.materialNames[i]);
+    if (stem == "Part1") {            // stock
+      gGun.partShift[i] = V3(-0.27f, 0.07f, 0.02f);
+      gGun.partYaw[i] = 0.14f;
+    } else if (stem == "Part2") {     // barrel / handguard group
+      gGun.partShift[i] = V3(0.27f, 0.02f, 0.0f);
+      gGun.partYaw[i] = 0.0f;
+    } else if (stem == "Part3") {     // receiver core
+      gGun.partShift[i] = V3(0.0f, 0.005f, 0.0f);
+      gGun.partYaw[i] = 0.0f;
+    } else if (stem == "Part4") {     // fore-end / top cover
+      gGun.partShift[i] = V3(0.04f, 0.17f, -0.04f);
+      gGun.partYaw[i] = -0.08f;
+    } else if (stem == "Mag") {       // magazine
+      gGun.partShift[i] = V3(-0.03f, -0.23f, 0.03f);
+      gGun.partYaw[i] = 0.14f;
+    }
+  }
   glGenBuffers(1, &gGunInstanceVbo);
   glBindVertexArray(gGun.vao);
   glBindBuffer(GL_ARRAY_BUFFER, gGunInstanceVbo);
-  glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(gGuns.size() * 16 * sizeof(float)),
+  glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(gGuns.size() * 20 * sizeof(float)),
                nullptr, GL_DYNAMIC_DRAW);
   for (int i = 0; i < 4; i++) {
     glEnableVertexAttribArray(4 + i);
-    glVertexAttribPointer(4 + i, 4, GL_FLOAT, GL_FALSE, 16 * sizeof(float),
+    glVertexAttribPointer(4 + i, 4, GL_FLOAT, GL_FALSE, 20 * sizeof(float),
                           (void *)(i * 4 * sizeof(float)));
     glVertexAttribDivisor(4 + i, 1);
   }
+  glEnableVertexAttribArray(8);
+  glVertexAttribPointer(8, 4, GL_FLOAT, GL_FALSE, 20 * sizeof(float),
+                        (void *)(16 * sizeof(float)));
+  glVertexAttribDivisor(8, 1);
   glBindVertexArray(0);
-  gFloor = BuildDisc(40.0f, 40, 192);
-  gWall = BuildCylinderWall(26.0f, 18.0f, 192, 10);
-  gCone = BuildCone(64);
-  gBar = BuildBox();
+  gFloor = BuildDisc(12.4f, 48, 160);
+  gWall = BuildShaftWall(kShaftHeight, 168, 192);
+  gRingBand = BuildRingBand(128);
+  gBeamCyl = BuildBeamCylinder(64);
 
   glGenVertexArrays(1, &gHudVao);
   glGenBuffers(1, &gHudVbo);
@@ -1091,6 +1267,8 @@ static void Setup() {
                           resolveAssetPath("shaders/range/beam_frag.glsl").c_str());
   gEmissiveProg = LinkProgram(resolveAssetPath("shaders/range/mesh_vert.glsl").c_str(),
                               resolveAssetPath("shaders/range/emissive_frag.glsl").c_str());
+  gRingProg = LinkProgram(resolveAssetPath("shaders/range/mesh_vert.glsl").c_str(),
+                          resolveAssetPath("shaders/range/ring_frag.glsl").c_str());
   gShadowProg = LinkProgram(resolveAssetPath("shaders/range/shadow_vert.glsl").c_str(),
                             resolveAssetPath("shaders/range/shadow_frag.glsl").c_str());
   gHudProg = LinkProgram(resolveAssetPath("shaders/ps14/hud_vert.glsl").c_str(),
@@ -1108,7 +1286,7 @@ static void Setup() {
   glUniform1i(gGunProg.loc("uAOMap"), 4);
   glUniform1i(gGunProg.loc("uRoughnessMap"), 5);
   glUniform1i(gGunProg.loc("uShadowMap"), 6);
-  gGunProg.f1("uParallax", 0.0025f);
+  gGunProg.f1("uParallax", 0.0020f);
   glUniform1i(gGunProg.loc("uReflect"), 0);
 
   glUseProgram(gFloorProg.handle);
@@ -1120,16 +1298,16 @@ static void Setup() {
   glDepthFunc(GL_LEQUAL);
   glEnable(GL_CULL_FACE);
   glCullFace(GL_BACK);
-  glClearColor(0.006f, 0.007f, 0.010f, 1.0f);
+  glClearColor(0.002f, 0.003f, 0.005f, 1.0f);
 
-  gPostSettings.exposure = 1.12f;
-  gPostSettings.bloom = 0.040f;
-  gPostSettings.threshold = 1.55f;
-  gPostSettings.knee = 0.55f;
-  gPostSettings.aberration = 0.0080f;
+  gPostSettings.exposure = 1.22f;
+  gPostSettings.bloom = 0.048f;
+  gPostSettings.threshold = 1.30f;
+  gPostSettings.knee = 0.60f;
+  gPostSettings.aberration = 0.0065f;
   gPostSettings.vignette = 0.30f;
-  gPostSettings.grain = 0.020f;
-  gPostSettings.flare = 0.9f;
+  gPostSettings.grain = 0.018f;
+  gPostSettings.flare = 0.0f;
   int hdrSamples = 4;
   if (const char *s = std::getenv("ELECTROBENCH_MSAA")) hdrSamples = std::atoi(s);
   if (postproc::Init(gPost, gWindowWidth, gWindowHeight, hdrSamples)) {
@@ -1186,8 +1364,7 @@ static void RenderShadowMap() {
 
   gShadowProg.m4("uLightVP", gFrameState.lightVP);
   glBindVertexArray(gGun.vao);
-  glDrawElementsInstanced(GL_TRIANGLES, gGun.indexCount, GL_UNSIGNED_INT,
-                          (void *)0, (GLsizei)gGuns.size());
+  DrawGunParts(gShadowProg);
   glBindVertexArray(0);
 
   glDisable(GL_POLYGON_OFFSET_FILL);
@@ -1202,18 +1379,19 @@ static void RenderReflection() {
   const GLboolean scissor = glIsEnabled(GL_SCISSOR_TEST);
   if (scissor) glDisable(GL_SCISSOR_TEST);
 
+  // Mirror about the water surface plane y = kWaterLevel.
   Mat4 mirror;
   Mat4Identity(mirror);
-  mirror[5] = -1.0f; // reflect about y = 0
+  mirror[5] = -1.0f;
+  mirror[13] = 2.0f * kWaterLevel;
   Mat4 reflectView, reflectVP;
   Mat4Multiply(reflectView, gCam.view, mirror);
   Mat4Multiply(reflectVP, gCam.proj, reflectView);
 
   glBindFramebuffer(GL_FRAMEBUFFER, gReflectFbo);
   glViewport(0, 0, gReflectW, gReflectH);
-  glClearColor(0.004f, 0.005f, 0.008f, 1.0f);
+  glClearColor(0.002f, 0.003f, 0.005f, 1.0f);
   glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-  glClearColor(0.006f, 0.007f, 0.010f, 1.0f);
 
   // mirroring flips the winding
   glFrontFace(GL_CW);
@@ -1235,7 +1413,8 @@ static void RenderReflection() {
   DrawGuns(reflectVP, true);
   gGunProg.i1("uReflect", 0);
 
-  DrawBars(reflectVP, true, true);
+  DrawBeamCore(reflectVP);
+  DrawScannerRings(reflectVP);
 
   glBindVertexArray(0);
   glEnable(GL_CULL_FACE);
@@ -1284,7 +1463,7 @@ static void RenderScene() {
   const bool hdr = postproc::Begin(gPost, gWindowWidth, gWindowHeight);
   glViewport(0, 0, hdr ? postproc::RenderWidth(gPost) : gWindowWidth,
              hdr ? postproc::RenderHeight(gPost) : gWindowHeight);
-  glClearColor(0.006f, 0.007f, 0.010f, 1.0f);
+  glClearColor(0.002f, 0.003f, 0.005f, 1.0f);
   glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
   glActiveTexture(GL_TEXTURE6);
@@ -1292,7 +1471,7 @@ static void RenderScene() {
   glActiveTexture(GL_TEXTURE7);
   glBindTexture(GL_TEXTURE_2D, gReflectTex);
 
-  // wall
+  // brutalist shaft wall
   glUseProgram(gWallProg.handle);
   UploadFrameUniforms(gWallProg);
   gWallProg.f1("uReflectPass", 0.0f);
@@ -1307,37 +1486,38 @@ static void RenderScene() {
   glDrawArrays(GL_TRIANGLES, 0, gWall.vertexCount);
   glEnable(GL_CULL_FACE);
 
-  // slab
-  glUseProgram(gFloorProg.handle);
-  UploadFrameUniforms(gFloorProg);
-  {
-    Mat4 identity;
-    Mat4Identity(identity);
-    gFloorProg.m4("uModel", identity);
-    gFloorProg.m4("uViewProj", gCam.viewProj);
-  }
+  // flooded mirror basin at the water level
   Mat4 mirror;
   Mat4Identity(mirror);
   mirror[5] = -1.0f;
+  mirror[13] = 2.0f * kWaterLevel;
   Mat4 reflectView, reflectVP;
   Mat4Multiply(reflectView, gCam.view, mirror);
   Mat4Multiply(reflectVP, gCam.proj, reflectView);
+  glUseProgram(gFloorProg.handle);
+  UploadFrameUniforms(gFloorProg);
+  {
+    Mat4 model;
+    Mat4Identity(model);
+    model[13] = kWaterLevel;
+    gFloorProg.m4("uModel", model);
+    gFloorProg.m4("uViewProj", gCam.viewProj);
+  }
   gFloorProg.m4("uReflectVP", reflectVP);
   glBindVertexArray(gFloor.vao);
   glDrawArrays(GL_TRIANGLES, 0, gFloor.vertexCount);
 
-  // light bars (emissive)
-  glUseProgram(gEmissiveProg.handle);
-  UploadFrameUniforms(gEmissiveProg);
-  DrawBars(gCam.viewProj, true, false);
+  // scanner rings and the central beam
+  DrawScannerRings(gCam.viewProj);
+  DrawBeamCore(gCam.viewProj);
 
-  // the guns
+  // the 264 weapons
   glUseProgram(gGunProg.handle);
   UploadFrameUniforms(gGunProg);
   DrawGuns(gCam.viewProj, false);
 
-  // haze cones last: additive, no depth write
-  DrawBeams(gCam.viewProj);
+  // additive beam halo last: no depth write
+  DrawBeamHalo(gCam.viewProj);
 
   glBindVertexArray(0);
   if (hdr) postproc::End(gPost, gPostSettings, t);
@@ -1452,7 +1632,7 @@ static void RenderText(float x, float y, const char *text, float scale) {
 
 static void RenderHUD() {
   char line[128];
-  std::snprintf(line, sizeof(line), "FPS : %d   SCENE 1   ELECTRO RANGE", gFps);
+  std::snprintf(line, sizeof(line), "FPS : %d   SCENE 1   ARMORY OF THE ABYSS", gFps);
   RenderText(16.0f, 14.0f, line, 2.0f);
 }
 
@@ -1465,7 +1645,7 @@ static void RenderResults() {
   std::snprintf(big, sizeof(big), "SCORE : %.0f", gResultsScore);
   std::snprintf(timeLine, sizeof(timeLine),
                 "Time : %.1fs   Average FPS : %.1f", gResultsElapsed, gResultsFps);
-  std::snprintf(hint, sizeof(hint), "Scene 1 - Electro Range");
+  std::snprintf(hint, sizeof(hint), "Scene 1 - Armory of the Abyss");
 
   const float cx = 0.5f * (float)gWindowWidth;
   const float cy = 0.5f * (float)gWindowHeight;

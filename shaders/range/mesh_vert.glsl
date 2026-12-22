@@ -1,7 +1,8 @@
 #version 330 core
 
-// Scene 1 (ELECTRO RANGE) -- one vertex stage for every non-gun surface:
-// the carousel slab, the hangar wall, the light bars and the volume cones.
+// Scene 1 (ARMORY OF THE ABYSS) -- one vertex stage for every non-gun
+// surface: the flooded basin, the brutalist shaft wall, the scanner rings,
+// the central beam core and its additive volumetric halo.
 
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec3 aNormal;

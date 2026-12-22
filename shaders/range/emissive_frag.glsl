@@ -1,7 +1,6 @@
 #version 330 core
 
-// Scene 1 -- the visible light bars themselves. HDR output so the shared
-// bloom pass can pick them up.
+// Scene 1 -- HDR emissive for the central beam core.
 
 in vec3 vWorldPos;
 in vec3 vNormal;
@@ -14,7 +13,11 @@ uniform vec3 uEye;
 uniform float uIntensity;
 
 void main() {
-    float along = 0.82 + 0.18 * sin(vUV.x * 30.0);
-    float edge = 0.75 + 0.25 * abs(dot(normalize(vNormal), normalize(uEye - vWorldPos)));
-    fragColor = vec4(uColor * uIntensity * along * edge, 1.0);
+    vec3 N = normalize(vNormal);
+    vec3 V = normalize(uEye - vWorldPos);
+    float facing = abs(dot(N, V));
+    float edge = 0.35 + 0.65 * pow(facing, 0.65);
+    float filament = 0.88 + 0.12 * sin(vUV.x * 62.8318) * sin(vUV.y * 40.0);
+    vec3 c = uColor * uIntensity * edge * filament;
+    fragColor = vec4(c, 1.0);
 }
