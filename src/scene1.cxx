@@ -781,11 +781,11 @@ static void SweepAscentCamera(float t, Vec3 &eye, Vec3 &target, float &fov) {
     float u = std::min(std::max(t / 15.0f, 0.0f), 1.0f);
     float eu = SmoothStep01(u);
     float a = 3.60f - 1.80f * eu;
-    float r = 7.3f - 1.0f * eu;
+    float r = 6.0f - 1.0f * eu;
     eye = V3(std::cos(a) * r, kWaterLevel + 0.14f + 0.02f * std::sin(t * 1.3f),
              std::sin(a) * r);
     float ta = a + 0.75f;
-    target = V3(std::cos(ta) * 2.0f, 2.3f + 0.5f * eu, std::sin(ta) * 2.0f);
+    target = V3(std::cos(ta) * 1.6f, 2.3f + 0.5f * eu, std::sin(ta) * 1.6f);
     fov = 78.0f - 4.0f * eu;
     return;
   }
@@ -797,12 +797,12 @@ static void SweepAscentCamera(float t, Vec3 &eye, Vec3 &target, float &fov) {
   float u = std::min(std::max((t - 15.0f) / 25.0f, 0.0f), 1.0f);
   float e = SmoothStep01(u);
   float a = 1.80f + (t - 15.0f) * 0.58f;
-  float r = 6.3f - 5.0f * e;
+  float r = 5.0f - 4.0f * e;
   float y = 0.27f + 31.4f * e;
   eye = V3(std::cos(a) * r, y, std::sin(a) * r);
   float e2 = e * e, e4 = e2 * e2, e8 = e4 * e4, e16 = e8 * e8;
   float lead = a + (0.75f + 0.10f * e) * (1.0f - e16) + 0.35f * e16;
-  float tr = 2.0f + 0.9f * e16;
+  float tr = 1.6f + 0.7f * e16;
   float ty = y + 0.4f + 2.2f * (1.0f - e) * (1.0f - e) - 0.45f * e16;
   target = V3(std::cos(lead) * tr, ty, std::sin(lead) * tr);
   fov = 74.0f - 10.0f * e + 6.0f * std::sin(u * kPi);
@@ -819,7 +819,7 @@ static void MacroCamera(float t, Vec3 &eye, Vec3 &target, float &fov) {
   // Stand inside the weapon ring (between the core and the hero) and look
   // outward: the hero is seen in profile against the rotating far helix.
   float orbit = 0.22f - 0.34f * em;
-  float dist = (1.95f - 0.30f * em) * kGunScale;
+  float dist = (1.35f - 0.20f * em) * kGunScale;
   Vec3 dir = V3Add(V3Scale(radial, -std::cos(orbit)), V3Scale(barrel, std::sin(orbit)));
   // Eye just below the receiver's centre line so the scanner ring passes
   // through the lower third of the frame as the hero climbs through it.
@@ -837,17 +837,17 @@ static void DropCamera(float t, Vec3 &eye, Vec3 &target, float &fov) {
   // the central beam: pull out across the shaft first, then tip the nose down
   // at the basin once there is room.
   float a = 0.0874f + (t - 51.0f) * 0.55f;
-  float r = 2.9f + 4.7f * SmoothStep01(u);
+  float r = 2.3f + 3.7f * SmoothStep01(u);
   float y = 37.0f - (37.0f - 0.75f) * fall;
   eye = V3(std::cos(a) * r, y, std::sin(a) * r);
   float tiltDown = SmoothStep01((t - 52.2f) / 1.2f);
-  Vec3 across = V3(std::cos(a + 1.0f) * 3.6f, y - 0.6f, std::sin(a + 1.0f) * 3.6f);
-  Vec3 down = V3(std::cos(a + 0.3f) * 0.6f, 0.35f, std::sin(a + 0.3f) * 0.6f);
+  Vec3 across = V3(std::cos(a + 1.0f) * 2.9f, y - 0.6f, std::sin(a + 1.0f) * 2.9f);
+  Vec3 down = V3(std::cos(a + 0.3f) * 0.5f, 0.35f, std::sin(a + 0.3f) * 0.5f);
   Vec3 tg = V3Lerp(across, down, tiltDown);
   // Fall looking straight down at the basin, then level out across the water
   // so the last frames mirror the whole shaft again.
   float lookUp = SmoothStep01((u - 0.80f) / 0.20f);
-  Vec3 upT = V3(std::cos(a + 0.9f) * 1.6f, 3.4f, std::sin(a + 0.9f) * 1.6f);
+  Vec3 upT = V3(std::cos(a + 0.9f) * 1.3f, 3.4f, std::sin(a + 0.9f) * 1.3f);
   target = V3Lerp(tg, upT, lookUp);
   fov = 44.0f + 14.0f * SmoothStep01(u);
 }
