@@ -280,13 +280,18 @@ struct Settings {
 struct Pipeline {
   bool ready = false;
   bool msaaPath = false;
+  bool ssaaPath = false;   // custom 2x supersampling when there is no MSAA
   int width = 0;
   int height = 0;
+  int renderW = 0;         // size the scene pass must draw into
+  int renderH = 0;
   int samples = 0;
+  int requestedSamples = 4;
 
   GLuint msFbo = 0;
   GLuint msColorRb = 0;
   GLuint msDepthRb = 0;
+  GLuint ssColorTex = 0;   // 2x HDR colour for the supersampled path
   GLuint resolveFbo = 0;
   GLuint resolveTex = 0;
 
@@ -351,10 +356,15 @@ inline void DestroyTargets(Pipeline &p) {
   if (p.msColorRb) glDeleteRenderbuffers(1, &p.msColorRb);
   if (p.msDepthRb) glDeleteRenderbuffers(1, &p.msDepthRb);
   if (p.msFbo) glDeleteFramebuffers(1, &p.msFbo);
+  if (p.ssColorTex) glDeleteTextures(1, &p.ssColorTex);
   if (p.resolveFbo) glDeleteFramebuffers(1, &p.resolveFbo);
   if (p.resolveTex) glDeleteTextures(1, &p.resolveTex);
   p.msColorRb = p.msDepthRb = 0;
+  p.ssColorTex = 0;
   p.msFbo = p.resolveFbo = p.resolveTex = 0;
+  p.msaaPath = false;
+  p.ssaaPath = false;
+  p.renderW = p.renderH = 0;
   for (int i = 0; i < Pipeline::kLevels; i++) {
     if (p.bloomTex[i]) glDeleteTextures(1, &p.bloomTex[i]);
     if (p.bloomFbo[i]) glDeleteFramebuffers(1, &p.bloomFbo[i]);
@@ -394,6 +404,11 @@ inline bool AllocateTargets(Pipeline &p, int w, int h, int requestedSamples) {
   glBindFramebuffer(GL_FRAMEBUFFER, p.msFbo);
 
   p.msaaPath = false;
+  p.ssaaPath = false;
+  p.renderW = p.width;
+  p.renderH = p.height;
+  p.samples = 1;
+  p.requestedSamples = requestedSamples;
   if (requestedSamples > 1) {
     GLint maxSamples = 0;
     glGetIntegerv(GL_MAX_SAMPLES, &maxSamples);
@@ -423,15 +438,46 @@ inline bool AllocateTargets(Pipeline &p, int w, int h, int requestedSamples) {
     }
   }
   if (!p.msaaPath) {
-    // Single-sample depth for the no-MSAA fallback (the buffer above, when
-    // multisampled, was already deleted with the failed attempt).
-    if (!p.msDepthRb) {
-      glGenRenderbuffers(1, &p.msDepthRb);
-      glBindRenderbuffer(GL_RENDERBUFFER, p.msDepthRb);
-      glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, p.width,
-                            p.height);
+    // No hardware MSAA (driver refused it, or it was turned off): custom 2x
+    // supersampling. The scene is drawn into a half-float target at twice the
+    // linear resolution (four samples per display pixel) and box-filtered down
+    // in End(), so edges stay smooth even with one framebuffer sample.
+    const int sw = p.width * 2, sh = p.height * 2;
+    glGenTextures(1, &p.ssColorTex);
+    glBindTexture(GL_TEXTURE_2D, p.ssColorTex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, sw, sh, 0, GL_RGBA, GL_FLOAT,
+                 nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glGenRenderbuffers(1, &p.msDepthRb);
+    glBindRenderbuffer(GL_RENDERBUFFER, p.msDepthRb);
+    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, sw, sh);
+    glBindFramebuffer(GL_FRAMEBUFFER, p.msFbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+                           p.ssColorTex, 0);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT,
+                              GL_RENDERBUFFER, p.msDepthRb);
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE) {
+      p.ssaaPath = true;
+      p.renderW = sw;
+      p.renderH = sh;
+    } else {
+      glDeleteTextures(1, &p.ssColorTex);
+      glDeleteRenderbuffers(1, &p.msDepthRb);
+      p.ssColorTex = 0;
+      p.msDepthRb = 0;
     }
-    // No multisampling: render straight into the resolve texture.
+  }
+  if (!p.msaaPath && !p.ssaaPath) {
+    // Single-sample depth for the direct fallback (the buffer above, when
+    // multisampled or supersampled, was already deleted with the failed try).
+    glGenRenderbuffers(1, &p.msDepthRb);
+    glBindRenderbuffer(GL_RENDERBUFFER, p.msDepthRb);
+    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, p.width,
+                          p.height);
+    // No antialiasing target: render straight into the resolve texture.
     glBindFramebuffer(GL_FRAMEBUFFER, p.msFbo);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
                            p.resolveTex, 0);
@@ -505,18 +551,29 @@ inline void Destroy(Pipeline &p) {
   p.width = p.height = 0;
 }
 
+// Size the scene pass must draw into: larger than the window while the custom
+// 2x supersampling path is active (no hardware MSAA).
+inline int RenderWidth(const Pipeline &p) {
+  return p.ssaaPath ? p.renderW : p.width;
+}
+inline int RenderHeight(const Pipeline &p) {
+  return p.ssaaPath ? p.renderH : p.height;
+}
+
 // Binds the target the frame should be drawn into. Always binds something, so
 // the caller can render normally and only has to ask End() to finish.
 inline bool Begin(Pipeline &p, int w, int h) {
   if (!p.ready) return false;
   if (w != p.width || h != p.height) {
-    if (!AllocateTargets(p, w, h, p.samples > 1 ? p.samples : 4)) {
+    if (!AllocateTargets(p, w, h, p.requestedSamples)) {
       p.ready = false;
       glBindFramebuffer(GL_FRAMEBUFFER, 0);
       return false;
     }
   }
   glBindFramebuffer(GL_FRAMEBUFFER, p.msFbo);
+  glDisable(GL_SCISSOR_TEST);
+  glViewport(0, 0, RenderWidth(p), RenderHeight(p));
   return true;
 }
 
@@ -525,12 +582,18 @@ inline bool Begin(Pipeline &p, int w, int h) {
 inline void End(Pipeline &p, const Settings &s, float timeSeconds) {
   if (!p.ready) return;
 
-  // ---- resolve MSAA into the sampleable HDR texture ----
+  // ---- resolve into the sampleable HDR texture ----
   if (p.msaaPath) {
     glBindFramebuffer(GL_READ_FRAMEBUFFER, p.msFbo);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, p.resolveFbo);
     glBlitFramebuffer(0, 0, p.width, p.height, 0, 0, p.width, p.height,
                       GL_COLOR_BUFFER_BIT, GL_NEAREST);
+  } else if (p.ssaaPath) {
+    // Box-filter the 2x supersampled frame down into the HDR resolve texture.
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, p.msFbo);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, p.resolveFbo);
+    glBlitFramebuffer(0, 0, p.renderW, p.renderH, 0, 0, p.width, p.height,
+                      GL_COLOR_BUFFER_BIT, GL_LINEAR);
   }
   glBindFramebuffer(GL_FRAMEBUFFER, 0);
   glDisable(GL_DEPTH_TEST);

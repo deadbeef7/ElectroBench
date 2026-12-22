@@ -1185,9 +1185,15 @@ static void Setup() {
   gPostSettings.vignette = 0.18f;
   gPostSettings.grain = 0.018f;
   gPostSettings.flare = 1.0f;
-  if (postproc::Init(gPost, gWindowWidth, gWindowHeight, 4)) {
-    std::printf("Camera: HDR RGBA16F, %dx MSAA, %d-level bloom, ACES composite\n",
-                gPost.samples, postproc::Pipeline::kLevels);
+  int hdrSamples = 4;
+  if (const char *s = std::getenv("ELECTROBENCH_MSAA")) hdrSamples = std::atoi(s);
+  if (postproc::Init(gPost, gWindowWidth, gWindowHeight, hdrSamples)) {
+    if (gPost.ssaaPath)
+      std::printf("Camera: HDR RGBA16F, 2x SSAA (custom, MSAA off), %d-level bloom, ACES composite\n",
+                  postproc::Pipeline::kLevels);
+    else
+      std::printf("Camera: HDR RGBA16F, %dx MSAA, %d-level bloom, ACES composite\n",
+                  gPost.samples, postproc::Pipeline::kLevels);
   } else {
     std::printf("Camera: HDR target unavailable - drawing with the in-shader "
                 "response curve\n");
@@ -1661,7 +1667,8 @@ static void RenderScene() {
   // ---- pass 2: main framebuffer (HDR camera target when available) ----
   gGpu.Begin();
   const bool hdr = postproc::Begin(gPost, gWindowWidth, gWindowHeight);
-  glViewport(0, 0, gWindowWidth, gWindowHeight);
+  glViewport(0, 0, hdr ? postproc::RenderWidth(gPost) : gWindowWidth,
+             hdr ? postproc::RenderHeight(gPost) : gWindowHeight);
   glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
   DrawSkyScreen(view, eye);

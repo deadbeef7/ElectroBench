@@ -1130,9 +1130,15 @@ static void Setup() {
   gPostSettings.vignette = 0.30f;
   gPostSettings.grain = 0.020f;
   gPostSettings.flare = 0.9f;
-  if (postproc::Init(gPost, gWindowWidth, gWindowHeight, 4)) {
-    std::printf("Camera: HDR RGBA16F, %dx MSAA, %d-level bloom, ACES composite\n",
-                gPost.samples, postproc::Pipeline::kLevels);
+  int hdrSamples = 4;
+  if (const char *s = std::getenv("ELECTROBENCH_MSAA")) hdrSamples = std::atoi(s);
+  if (postproc::Init(gPost, gWindowWidth, gWindowHeight, hdrSamples)) {
+    if (gPost.ssaaPath)
+      std::printf("Camera: HDR RGBA16F, 2x SSAA (custom, MSAA off), %d-level bloom, ACES composite\n",
+                  postproc::Pipeline::kLevels);
+    else
+      std::printf("Camera: HDR RGBA16F, %dx MSAA, %d-level bloom, ACES composite\n",
+                  gPost.samples, postproc::Pipeline::kLevels);
   } else {
     std::printf("Camera: HDR target unavailable - drawing the in-shader response\n");
   }
@@ -1276,7 +1282,8 @@ static void RenderScene() {
 
   // ---- main HDR pass ---------------------------------------------------
   const bool hdr = postproc::Begin(gPost, gWindowWidth, gWindowHeight);
-  glViewport(0, 0, gWindowWidth, gWindowHeight);
+  glViewport(0, 0, hdr ? postproc::RenderWidth(gPost) : gWindowWidth,
+             hdr ? postproc::RenderHeight(gPost) : gWindowHeight);
   glClearColor(0.006f, 0.007f, 0.010f, 1.0f);
   glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
