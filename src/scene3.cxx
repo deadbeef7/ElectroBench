@@ -546,6 +546,52 @@ static void AddBox(const Vec3 &center, const Vec3 &half, const Vec3 &color,
   }
 }
 
+static float Hash01(unsigned int n) {
+  n = (n ^ 61u) ^ (n >> 16);
+  n *= 9u;
+  n ^= n >> 4;
+  n *= 0x27d4eb2du;
+  n ^= n >> 15;
+  return (float)(n & 0x00ffffffu) / 16777216.0f;
+}
+
+// Lumpy ellipsoid used for tree crowns, hedge lobes and ground mounds. The
+// radius is pushed in and out with a deterministic hash so no two blobs read
+// as a perfect ball, and the colour darkens toward the underside, which gives
+// the mass depth without a texture. Winding points outward.
+static void AddLump(const Vec3 &c, const Vec3 &r, int segs, int rings,
+                    const Vec3 &color, float mat, unsigned int seed,
+                    float lump = 0.16f, float bottomDark = 0.34f) {
+  unsigned int start = (unsigned int)gVerts.size();
+  for (int j = 0; j <= rings; j++) {
+    float v = (float)j / (float)rings;
+    float phi = v * 3.14159265f;
+    float sy = std::cos(phi), sr = std::sin(phi);
+    for (int i = 0; i <= segs; i++) {
+      float th = (float)i / (float)segs * 6.2831853f;
+      Vec3 n{std::cos(th) * sr, sy, std::sin(th) * sr};
+      float h = Hash01(seed * 7919u + (unsigned int)(j * 173 + i * 37));
+      if (j == 0 || j == rings) h = 0.5f;   // keep the poles closed
+      float d = 1.0f + (h - 0.5f) * 2.0f * lump;
+      Vec3 p{c.x + n.x * r.x * d, c.y + n.y * r.y * d, c.z + n.z * r.z * d};
+      Vec3 nn = Vec3Norm({n.x / std::max(r.x, 1e-3f), n.y / std::max(r.y, 1e-3f),
+                          n.z / std::max(r.z, 1e-3f)});
+      float up = std::min(std::max(n.y * 0.5f + 0.5f, 0.0f), 1.0f);
+      float shade = (1.0f - bottomDark) * (1.0f - up * up) + 1.06f * up * up;
+      float var = 0.86f + 0.28f * Hash01(seed * 104729u + (unsigned int)(j * 59 + i * 13));
+      PushVert(p, nn, Vec3Scale(color, shade * var), mat);
+    }
+  }
+  for (int j = 0; j < rings; j++) {
+    for (int i = 0; i < segs; i++) {
+      unsigned int a = start + (unsigned int)(j * (segs + 1) + i);
+      unsigned int b = a + (unsigned int)(segs + 1);
+      gIdx.push_back(a); gIdx.push_back(a + 1); gIdx.push_back(b);
+      gIdx.push_back(a + 1); gIdx.push_back(b + 1); gIdx.push_back(b);
+    }
+  }
+}
+
 struct PoleSpec {
   float x, z; float height; bool transformer; bool serviceSpool;
   float leanX, leanZ;
@@ -656,8 +702,13 @@ static void AddGuyWire(const PoleSpec &p, float side, float zSign) {
   AddWire(mid, anc, 0.03f, 0.015f, 5, kSteelGalv, kMatSteel);
   AddCylinder({anc.x - side * 0.30f, -0.10f, anc.z}, {anc.x, 0.42f, anc.z},
               0.042f, 0.032f, 6, kSteelGalv, kMatSteel);
-  AddBox({anc.x - side * 0.13f, 0.14f, anc.z}, {0.36f, 0.14f, 0.36f},
+  // Sunk block with a soil mound around the foot instead of a cube resting on
+  // the verge.
+  AddBox({anc.x - side * 0.13f, 0.11f, anc.z}, {0.36f, 0.14f, 0.36f},
          {0.230f, 0.222f, 0.208f}, kMatPaint);
+  AddLump({anc.x - side * 0.13f, 0.01f, anc.z}, {0.62f, 0.09f, 0.62f}, 9, 3,
+          {0.058f, 0.060f, 0.044f}, kMatGround,
+          (unsigned int)std::fabs(anc.x * 31.0f + anc.z * 17.0f), 0.20f, 0.0f);
 }
 static void AddSlackCoil(const PoleSpec &p, float h, float side, int turns,
                          float radius, float pitch) {
@@ -1446,23 +1497,39 @@ static void AddHouse(float x, float z, float w, float d, float h, float face) {
   // Wall-mounted outdoor AC unit near the front corner of the street facade.
   if (pick % 2 == 0) {
     const float cx2 = streetWallX + face * 0.18f;
-    AddBox({cx2, 0.66f, z + d * 0.45f}, {0.17f, 0.22f, 0.28f},
+    const float acz = z + d * 0.45f;
+    AddBox({cx2, 0.66f, acz}, {0.17f, 0.22f, 0.28f},
            {0.230f, 0.225f, 0.215f}, kMatMetal);
     for (int g = -1; g <= 1; g++)
-      AddBox({cx2 + face * 0.175f, 0.66f + 0.11f * g, z + d * 0.45f},
+      AddBox({cx2 + face * 0.175f, 0.66f + 0.11f * g, acz},
              {0.012f, 0.014f, 0.25f}, {0.150f, 0.147f, 0.140f}, kMatMetal);
+    // Steel angle brackets carry the unit off the wall, and a drip hose runs
+    // from its back corner down to the ground.
+    for (float s : {-0.20f, 0.20f}) {
+      AddBox({cx2, 0.425f, acz + s}, {0.21f, 0.022f, 0.026f},
+             {0.130f, 0.125f, 0.118f}, kMatMetal);
+      AddBox({streetWallX + face * 0.03f, 0.55f, acz + s},
+             {0.022f, 0.16f, 0.026f}, {0.130f, 0.125f, 0.118f}, kMatMetal);
+      AddCylinder({cx2 + face * 0.12f, 0.42f, acz + s},
+                  {streetWallX + face * 0.035f, 0.18f, acz + s}, 0.016f, 0.016f,
+                  5, {0.130f, 0.125f, 0.118f}, kMatMetal);
+    }
+    AddCylinder({cx2 + face * 0.10f, 0.45f, acz - 0.20f},
+                {cx2 + face * 0.10f, 0.02f, acz - 0.20f}, 0.014f, 0.014f, 5,
+                {0.520f, 0.510f, 0.490f}, kMatMetal);
   }
   // Small projecting entrance canopy on alternate houses.
   if (pick % 2 == 1) {
     Vec3 deck{0.330f, 0.310f, 0.280f};
     AddBox({x + streetX + face * 0.50f, 2.42f, z - d * 0.18f},
            {0.50f, 0.05f, 0.60f}, deck, kMatRoof);
-    AddCylinder({x + streetX + face * 0.95f, 0.0f, z - d * 0.18f},
-                {x + streetX + face * 0.95f, 2.40f, z - d * 0.18f}, 0.055f,
-                0.045f, 6, deck, kMatPaint);
-    AddCylinder({x + streetX + face * 0.95f, 0.0f, z + d * 0.38f},
-                {x + streetX + face * 0.95f, 2.40f, z + d * 0.38f}, 0.055f,
-                0.045f, 6, deck, kMatPaint);
+    for (float pz2 : {z - d * 0.18f, z + d * 0.38f}) {
+      const float px2 = x + streetX + face * 0.95f;
+      AddCylinder({px2, -0.06f, pz2}, {px2, 0.075f, pz2}, 0.155f, 0.125f, 8,
+                  {0.360f, 0.350f, 0.330f}, kMatConcrete);
+      AddCylinder({px2, 0.03f, pz2}, {px2, 2.40f, pz2}, 0.055f, 0.045f, 6,
+                  deck, kMatPaint);
+    }
     for (int b = 0; b < 4; b += 2) {
       const float bz = z - d * 0.18f + (b ? 0.55f : -0.55f);
       AddBox({x + streetX + face * 0.52f, 2.80f, bz}, {0.035f, 0.36f, 0.035f},
@@ -1493,17 +1560,44 @@ static void AddPropertyLine(float x, float z0, float z1, float mirror) {
     if (seg < 0.5f) break;
     float h = 1.50f + 0.26f * (float)((i * 5) % 3) / 3.0f;
     float cz = z + seg * 0.5f;
+    // Concrete footing strip, sunk a little into the verge, carries the wall.
+    AddBox({x, 0.015f, cz}, {0.160f, 0.065f, seg * 0.5f + 0.02f},
+           {0.215f, 0.205f, 0.190f}, kMatConcrete);
     AddBox({x, h * 0.5f, cz}, {0.11f, h * 0.5f, seg * 0.5f}, wall, kMatPaint);
     AddBox({x, h + 0.045f, cz}, {0.17f, 0.045f, seg * 0.5f}, cap, kMatRoof);
-    if ((i % 3) == 1) {                     
+    if ((i % 3) == 1) {
+      AddBox({x, 0.015f, z}, {0.235f, 0.065f, 0.235f},
+             {0.215f, 0.205f, 0.190f}, kMatConcrete);
       AddBox({x, 1.05f, z}, {0.17f, 1.05f, 0.17f}, cap, kMatPaint);
       AddBox({x, 2.14f, z}, {0.22f, 0.05f, 0.22f}, cap, kMatRoof);
     }
     if ((i % 2) == 0) {
-      // Clipped hedge: a low rounded run instead of a green crate.
+      // Clipped garden hedge: overlapping leafy lobes with an uneven top and a
+      // dark mulch strip at the foot, so it grows out of the lawn instead of
+      // reading as one green capsule laid on it.
       float hx = x + mirror * (0.95f + 0.55f * (float)((i * 3) % 3) / 3.0f);
-      AddCylinder({hx, 0.52f, z + 0.35f}, {hx, 0.52f, z + seg},
-                  0.52f, 0.50f, 7, {0.060f, 0.098f, 0.062f}, kMatLeaf);
+      float hz0 = z + 0.45f, hz1 = z + seg - 0.25f;
+      float hl = hz1 - hz0;
+      if (hl > 0.8f) {
+        int nl = 3 + (int)(hl / 2.3f);
+        if (nl > 10) nl = 10;
+        const Vec3 hedgeCol{0.062f, 0.098f, 0.060f};
+        unsigned int hs = (unsigned int)(i * 131 + (int)(x * 17.0f + z * 11.0f));
+        for (int k = 0; k < nl; k++) {
+          float f = ((float)k + 0.5f) / (float)nl;
+          float hh = 0.50f + 0.15f * Hash01(hs + (unsigned int)k * 17u);
+          float rr = 0.46f + 0.12f * Hash01(hs + (unsigned int)k * 29u);
+          float rz = std::max(rr, hl / (float)nl * 0.78f);
+          float lx = hx + (Hash01(hs + (unsigned int)k * 43u) - 0.5f) * 0.16f;
+          float lz = hz0 + f * hl;
+          AddLump({lx, hh * 0.84f, lz}, {rr, hh, rz}, 7, 4,
+                  Vec3Scale(hedgeCol, 0.84f + 0.30f * Hash01(hs + (unsigned int)k * 61u)),
+                  kMatLeaf, hs + (unsigned int)k * 97u, 0.22f, 0.42f);
+        }
+        AddLump({hx, 0.015f, (hz0 + hz1) * 0.5f},
+                {0.64f, 0.065f, hl * 0.5f + 0.18f}, 8, 3,
+                {0.058f, 0.058f, 0.042f}, kMatGround, hs + 7u, 0.16f, 0.0f);
+      }
     }
     z += seg + 0.35f;
     i++;
@@ -1522,40 +1616,115 @@ static void AddStreetLight(const PoleSpec &p, float side) {
          {0.88f, 0.68f, 0.42f}, kMatGlow);
 }
 static void AddVendingMachine(float x, float z, float face) {
-  AddBox({x, 0.78f, z}, {0.42f, 0.78f, 0.32f}, {0.185f, 0.150f, 0.120f},
+  // Concrete pad and a low plinth under the cabinet so it stands on the verge.
+  AddBox({x, 0.0f, z}, {0.52f, 0.065f, 0.42f}, {0.330f, 0.320f, 0.300f},
+         kMatConcrete);
+  AddBox({x, 0.05f, z}, {0.50f, 0.070f, 0.40f}, {0.185f, 0.180f, 0.170f},
+         kMatConcrete);
+  AddBox({x, 0.84f, z}, {0.42f, 0.74f, 0.32f}, {0.185f, 0.150f, 0.120f},
          kMatMetal);
-  AddBox({x + face * 0.46f, 0.80f, z}, {0.03f, 0.62f, 0.26f},
+  AddBox({x + face * 0.46f, 0.86f, z}, {0.03f, 0.58f, 0.26f},
          {0.88f, 0.93f, 1.00f}, kMatGlow);
-  AddBox({x + face * 0.45f, 0.18f, z}, {0.03f, 0.12f, 0.24f},
+  AddBox({x + face * 0.45f, 0.24f, z}, {0.03f, 0.12f, 0.24f},
          {0.30f, 0.26f, 0.22f}, kMatMetal);
+  AddLump({x, 0.015f, z + 0.30f}, {0.58f, 0.06f, 0.26f}, 8, 3,
+          {0.058f, 0.055f, 0.044f}, kMatGround, 0x77u, 0.25f, 0.0f);
 }
+
+static void AddWheelieBin(float x, float z, const Vec3 &body, unsigned int seed,
+                          bool flip) {
+  // Small pad, a dark patch of dirt, then the bin with lid, handle and wheels.
+  AddBox({x, 0.0f, z}, {0.36f, 0.055f, 0.36f}, {0.330f, 0.320f, 0.300f},
+         kMatConcrete);
+  AddLump({x, 0.02f, z}, {0.55f, 0.065f, 0.50f}, 8, 3,
+          {0.056f, 0.055f, 0.043f}, kMatGround, seed, 0.22f, 0.0f);
+  float lean = flip ? 1.0f : -1.0f;
+  AddBox({x, 0.21f, z}, {0.205f, 0.16f, 0.215f}, Vec3Scale(body, 0.82f), kMatPaint);
+  AddBox({x, 0.46f, z}, {0.245f, 0.28f, 0.255f}, body, kMatPaint);
+  AddBox({x + lean * 0.02f, 0.77f, z}, {0.275f, 0.055f, 0.285f},
+         Vec3Scale(body, 0.72f), kMatPaint);
+  AddBox({x + lean * 0.28f, 0.86f, z}, {0.035f, 0.030f, 0.24f},
+         {0.120f, 0.118f, 0.112f}, kMatMetal);
+  for (float s : {-0.21f, 0.21f})
+    AddCylinder({x + lean * 0.24f, 0.12f, z + s}, {x + lean * 0.29f, 0.12f, z + s},
+                0.10f, 0.10f, 10, {0.030f, 0.030f, 0.032f}, kMatCable);
+}
+// A broadleaf street or garden tree: a flared trunk buried below grade, a dark
+// mulch mound at the foot, several limbs forking up into the crown and an
+// irregular crown of overlapping lumpy leaf masses in mixed greens.
+static void AddTree(float cx, float cz, float th, float spread, float g,
+                    unsigned int seed, bool near) {
+  Vec3 leaf{0.072f * g + 0.038f, 0.112f * g + 0.046f, 0.056f * g + 0.028f};
+  const Vec3 bark{0.092f, 0.076f, 0.062f};
+  const Vec3 barkDark{0.056f, 0.047f, 0.040f};
+  const float crownBase = th * 0.34f;
+  const float crownH = th * 0.66f;
+  float leanX = (Hash01(seed + 11u) - 0.5f) * 0.5f;
+  float leanZ = (Hash01(seed + 23u) - 0.5f) * 0.5f;
+  // Trunk and root flare: both start below y = 0 so the tree grows out of the
+  // ground instead of resting on it.
+  AddCylinder({cx, -0.30f, cz}, {cx, 0.30f, cz}, spread * 0.19f + 0.10f,
+              spread * 0.115f + 0.04f, 8, barkDark, kMatWood);
+  Vec3 fork{cx + leanX, crownBase * 0.86f, cz + leanZ};
+  AddCylinder({cx, 0.20f, cz}, fork, spread * 0.105f + 0.03f, spread * 0.062f,
+              7, bark, kMatWood);
+  // Mulch / soil mound blends the root flare into the lawn.
+  AddLump({cx, 0.02f, cz}, {spread * 0.36f, 0.085f, spread * 0.36f}, 8, 3,
+          {0.060f, 0.058f, 0.042f}, kMatGround, seed + 3u, 0.22f, 0.0f);
+  const int limbs = near ? 5 : 4;
+  for (int k = 0; k < limbs; k++) {
+    float a = 6.2831853f * ((float)k / (float)limbs) +
+              0.6f * Hash01(seed + 31u + (unsigned int)k);
+    float reach = spread * (0.34f + 0.26f * Hash01(seed + 41u + (unsigned int)k * 7u));
+    float rise = crownH * (0.20f + 0.26f * Hash01(seed + 53u + (unsigned int)k * 11u));
+    Vec3 lb{fork.x, crownBase * (0.72f + 0.08f * Hash01(seed + 61u + (unsigned int)k)), fork.z};
+    Vec3 lt{fork.x + std::cos(a) * reach, fork.y - 0.3f + rise,
+            fork.z + std::sin(a) * reach};
+    AddCylinder(lb, lt, spread * 0.060f, spread * 0.022f, 5, bark, kMatWood);
+  }
+  // Crown: one big core mass, a ring of smaller lobes at uneven heights and a
+  // pair of low hanging lobes that break the outline.
+  int segs = near ? 10 : 8, rings = near ? 6 : 5;
+  float top = crownBase + crownH * 0.60f;
+  float coreR = spread * 0.82f;
+  AddLump({cx + leanX * 0.6f, top, cz + leanZ * 0.6f},
+          {coreR, crownH * 0.38f, coreR}, segs, rings, Vec3Scale(leaf, 0.92f),
+          kMatLeaf, seed + 101u, 0.18f, 0.26f);
+  const int lobes = near ? 7 : 5;
+  for (int k = 0; k < lobes; k++) {
+    float a = 6.2831853f * ((float)k / (float)lobes) +
+              0.45f * Hash01(seed + 201u + (unsigned int)k);
+    float rr = spread * (0.42f + 0.24f * Hash01(seed + 211u + (unsigned int)k * 3u));
+    float dist = spread * (0.44f + 0.22f * Hash01(seed + 223u + (unsigned int)k * 5u));
+    float ly = top + crownH * (Hash01(seed + 233u + (unsigned int)k * 7u) - 0.58f) * 0.55f;
+    float gvar = 0.86f + 0.30f * Hash01(seed + 241u + (unsigned int)k * 9u);
+    AddLump({cx + std::cos(a) * dist, ly, cz + std::sin(a) * dist},
+            {rr, rr * (0.78f + 0.24f * Hash01(seed + 251u + (unsigned int)k)), rr},
+            std::max(segs - 2, 6), std::max(rings - 1, 4), Vec3Scale(leaf, gvar),
+            kMatLeaf, seed + 301u + (unsigned int)k * 17u, 0.22f, 0.32f);
+  }
+  for (int k = 0; k < 2; k++) {
+    float a = 1.7f + 2.9f * Hash01(seed + 401u + (unsigned int)k * 13u);
+    float rr = spread * (0.30f + 0.14f * Hash01(seed + 411u + (unsigned int)k));
+    AddLump({cx + std::cos(a) * spread * 0.58f,
+             crownBase + crownH * (0.18f + 0.12f * Hash01(seed + 421u + (unsigned int)k)),
+             cz + std::sin(a) * spread * 0.58f},
+            {rr, rr * 0.82f, rr}, 7, 4, Vec3Scale(leaf, 0.80f), kMatLeaf,
+            seed + 431u + (unsigned int)k * 19u, 0.24f, 0.36f);
+  }
+}
+
 static void AddTreeline() {
-  const int kCount = 74;
+  const int kCount = 64;
   for (int i = 0; i < kCount; i++) {
     float a = (float)i * 2.3999632f;               
-    float rad = 205.0f + 95.0f * (float)((i * 7) % 5) / 5.0f;
+    float rad = 200.0f + 95.0f * (float)((i * 7) % 5) / 5.0f;
     float cx = std::sin(a) * rad * 1.25f;
     float cz = 90.0f + std::cos(a) * rad;
-    float th = 9.0f + 9.0f * (float)((i * 13) % 7) / 7.0f;
-    float wd = 2.6f + 1.8f * (float)((i * 5) % 4) / 4.0f;
+    float th = 8.5f + 8.5f * (float)((i * 13) % 7) / 7.0f;
+    float spread = 2.5f + 1.9f * (float)((i * 5) % 4) / 4.0f;
     float g = 0.55f + 0.45f * (float)((i * 11) % 5) / 5.0f;
-    Vec3 leaf{0.088f * g + 0.045f, 0.130f * g + 0.050f, 0.070f * g + 0.035f};
-    // Crown built from overlapping tapered drums: a rounded, irregular tree
-    // mass instead of one big block.
-    const float cb = th * 0.28f, cm = th * 0.58f, ct = th * 0.94f;
-    AddCylinder({cx, cb, cz}, {cx, cm, cz}, wd * 1.15f, wd * 1.05f, 9, leaf,
-                kMatLeaf);
-    AddCylinder({cx, cm, cz}, {cx, ct, cz}, wd * 1.02f, wd * 0.34f, 9,
-                Vec3Scale(leaf, 1.08f), kMatLeaf);
-    AddCylinder({cx + wd * 0.55f, cb + 0.5f, cz - wd * 0.45f},
-                {cx + wd * 0.45f, cm + th * 0.10f, cz - wd * 0.38f},
-                wd * 0.72f, wd * 0.30f, 8, Vec3Scale(leaf, 0.92f), kMatLeaf);
-    AddCylinder({cx - wd * 0.50f, cb + 0.8f, cz + wd * 0.35f},
-                {cx - wd * 0.40f, cm + th * 0.04f, cz + wd * 0.28f},
-                wd * 0.66f, wd * 0.26f, 8, Vec3Scale(leaf, 1.02f), kMatLeaf);
-    // trunk
-    AddCylinder({cx, 0.0f, cz}, {cx, th * 0.34f, cz}, 0.26f, 0.17f, 5,
-                {0.100f, 0.082f, 0.070f}, kMatWood);
+    AddTree(cx, cz, th, spread, g, 0x100u + (unsigned int)i * 37u, false);
   }
   // a low ridge of hills behind the trees, so the skyline is not a hard line
   for (int i = 0; i < 26; i++) {
@@ -1566,6 +1735,27 @@ static void AddTreeline() {
     float hh = 26.0f + 16.0f * (float)((i * 9) % 5) / 5.0f;
     AddBox({cx, hh * 0.30f, cz}, {hh * 1.7f, hh * 0.30f, hh * 1.2f},
            {0.215f, 0.185f, 0.175f}, kMatLeaf);
+  }
+}
+
+// Garden trees in the back lots behind the houses, so the roofline has real
+// crowns standing behind it instead of a bare skyline. Lots that already hold
+// a house, or that lie on the side street, are skipped.
+static void AddGardenTrees() {
+  int placed = 0;
+  for (int i = 0; i < 32 && placed < 14; i++) {
+    const float z = 7.0f + 6.4f * (float)i;
+    if (z > 170.0f) break;
+    if (std::fabs(z - kCrossZ) < 8.0f) continue;
+    const bool right = (i % 2) == 0;
+    const float x = right ? 21.5f + 3.1f * (float)((i * 5) % 3)
+                          : -20.0f - 3.0f * (float)((i * 7) % 3);
+    if (!HouseSiteClear(x, z, 3.4f, 3.4f)) continue;
+    const float th = 7.6f + 1.9f * (float)((i * 3) % 4);
+    const float spread = 2.5f + 0.7f * (float)((i * 11) % 3);
+    const float g = 0.68f + 0.32f * (float)((i * 13) % 5) / 5.0f;
+    AddTree(x, z, th, spread, g, 0x51u + (unsigned int)i * 97u, true);
+    placed++;
   }
 }
 // ------------------------------------------------------------ cross street
@@ -1993,6 +2183,14 @@ static void BuildSceneGeometry() {
   AddPropertyLine(13.0f, kCrossZ + crossMouth, 176.0f, 1.0f);
   AddVendingMachine(-7.4f, 30.0f, 1.0f);
   AddVendingMachine(11.6f, 96.0f, -1.0f);
+  // Wheelie bins beside the walls, on their own pads.
+  AddWheelieBin(-8.2f, 33.0f, {0.090f, 0.130f, 0.100f}, 0x811u, false);
+  AddWheelieBin(-8.3f, 33.9f, {0.120f, 0.120f, 0.130f}, 0x812u, true);
+  AddWheelieBin(12.2f, 92.6f, {0.150f, 0.130f, 0.085f}, 0x813u, false);
+  AddWheelieBin(12.1f, 91.6f, {0.090f, 0.130f, 0.100f}, 0x814u, true);
+  AddWheelieBin(-8.2f, 101.0f, {0.095f, 0.125f, 0.105f}, 0x815u, false);
+  AddWheelieBin(12.2f, 42.0f, {0.120f, 0.120f, 0.130f}, 0x816u, true);
+  AddGardenTrees();
   AddTreeline();
   for (int i = 0; i + 1 < (int)lineA.size(); i++) {
     const PoleSpec &p = lineA[i];

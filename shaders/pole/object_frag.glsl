@@ -127,6 +127,22 @@ vec3 bumpNormal(vec3 N, vec3 dpdx, vec3 dpdy, float hdx, float hdy) {
 // built from a fixed world box so it cannot slide with the camera. About 5 cm
 // per texel, hence a normal offset, a slope-scaled depth bias and a filtered
 // lookup rather than a single tap.
+//
+// Bilinear 2x2 PCF from the plain depth texture: four depth compares around a
+// tap, blended by the sub-texel position. This keeps the penumbra smooth even
+// when the frame runs without MSAA, where one sample per pixel cannot hide a
+// nearest-texel lookup.
+float shadowPcf(vec2 uv, float ref) {
+    vec2 tx = uv / uShadowTexel - 0.5;
+    vec2 f = fract(tx);
+    vec2 b = (floor(tx) + 0.5) * uShadowTexel;
+    float s00 = step(ref, textureLod(uShadowMap, b, 0.0).r);
+    float s10 = step(ref, textureLod(uShadowMap, b + vec2(uShadowTexel.x, 0.0), 0.0).r);
+    float s01 = step(ref, textureLod(uShadowMap, b + vec2(0.0, uShadowTexel.y), 0.0).r);
+    float s11 = step(ref, textureLod(uShadowMap, b + uShadowTexel, 0.0).r);
+    return mix(mix(s00, s10, f.x), mix(s01, s11, f.x), f.y);
+}
+
 float shadowFactor(vec3 P, vec3 N, float NoL) {
     if (uShadowEnabled < 0.5) return 1.0;
     vec4 lp = uLightVP * vec4(P + N * uShadowNoffset, 1.0);
@@ -136,7 +152,7 @@ float shadowFactor(vec3 P, vec3 N, float NoL) {
         return 1.0;
     float cosT = clamp(NoL, 0.0, 1.0);
     float tanT = sqrt(max(1.0 - cosT * cosT, 0.0)) / max(cosT, 0.08);
-    float bias = uShadowBias * (1.0 + clamp(tanT, 0.0, 12.0));
+    float bias = uShadowBias * (1.0 + clamp(tanT * 1.35, 0.0, 14.0));
 
     // Interleaved gradient noise rotates each pixel's disk so the texel grid
     // dissolves into fine grain instead of stair-stepped shadow edges.
@@ -148,12 +164,12 @@ float shadowFactor(vec3 P, vec3 N, float NoL) {
     // Contact-hardening penumbra (PCSS): a sparse wide ring finds the average
     // blocker depth, then the filter radius follows the sun's angular size and
     // the blocker distance. Contact stays crisp, long shadows go soft.
-    const int kBlockTaps = 8;
+    const int kBlockTaps = 12;
     float blockSum = 0.0;
     float blockCount = 0.0;
     for (int i = 0; i < kBlockTaps; i++) {
         float fi = float(i) + 0.5;
-        float radius = sqrt(fi / float(kBlockTaps)) * 10.0;
+        float radius = sqrt(fi / float(kBlockTaps)) * 13.0;
         float theta = fi * 2.39996323;
         vec2 o = rot * vec2(cos(theta), sin(theta)) * radius;
         float d = textureLod(uShadowMap, sc.xy + o * uShadowTexel, 0.0).r;
@@ -164,17 +180,19 @@ float shadowFactor(vec3 P, vec3 N, float NoL) {
     }
     if (blockCount <= 0.0) return 1.0;
     float blockerDist = max((sc.z - bias) - blockSum / blockCount, 0.0) * uShadowRange;
-    float penTexels = clamp(blockerDist * 0.27, 1.3, 9.0);
+    // A penumbra is never narrower than about 3 texels and every tap is a
+    // bilinear 2x2 compare, so the filter footprint is wide enough to hide the
+    // texel grid instead of showing it as blocks on the road.
+    float penTexels = clamp(blockerDist * 0.34 + 1.0, 3.2, 10.5);
 
-    const int kTaps = 20;
+    const int kTaps = 16;
     float sum = 0.0;
     for (int i = 0; i < kTaps; i++) {
         float fi = float(i) + 0.5;
         float radius = sqrt(fi / float(kTaps)) * penTexels;
         float theta = fi * 2.39996323;
         vec2 o = rot * vec2(cos(theta), sin(theta)) * radius;
-        sum += step(sc.z - bias,
-                    textureLod(uShadowMap, sc.xy + o * uShadowTexel, 0.0).r);
+        sum += shadowPcf(sc.xy + o * uShadowTexel, sc.z - bias);
     }
     return sum / float(kTaps);
 }
@@ -378,10 +396,20 @@ Surface makeSurface(float m, vec3 P, float foot, float dayW) {
         s.height = 0.0035 * (tone - 0.5) - 0.0045 * jointLine;
         s.rough = 0.88;
     } else if (m == kMatLeaf) {
-        float n = vnoise(P.xz * 0.85 + P.y * 0.35);
-        s.albedo *= 0.72 + 0.46 * n;
-        s.height = 0.004 * (n - 0.5);
-        s.rough = 0.92;
+        // Foliage: clumps of leaf at two scales, a darker core between the
+        // clumps and a speckle of lighter sunlit tips. The relief gives the
+        // leaf mass depth up close; the vertex shading carries it further out.
+        float big = vnoise(P.xz * 0.65 + vec2(P.y * 0.42, 3.1));
+        float mid = vnoise(P.xz * 2.6 + vec2(P.y * 1.7, 7.3));
+        float fine = vnoise(P.xz * 7.5 + P.y * 4.0);
+        float gFine = octaveRes(foot, 7.5);
+        s.albedo *= 0.66 + 0.34 * big + 0.32 * mid;
+        s.albedo *= mix(1.0, 0.80 + 0.44 * fine, gFine);
+        s.albedo = mix(s.albedo, s.albedo * 1.26 + vec3(0.012, 0.016, 0.004),
+                       smoothstep(0.66, 0.94, fine) * 0.45 * gFine);
+        s.height = 0.030 * (big - 0.5) + 0.016 * (mid - 0.5)
+                 + 0.008 * (fine - 0.5) * gFine;
+        s.rough = 0.90;
     } else if (m == kMatCable) {
         // Rubber/PVC sheath: dark dielectric, fairly rough.
         s.rough = 0.68;
@@ -607,7 +635,7 @@ void main() {
     }
 
     // ---- ambient occlusion from contact with the ground ----
-    float groundAO = mix(0.60, 1.0, smoothstep(0.0, 1.4, P.y));
+    float groundAO = mix(0.55, 1.0, smoothstep(0.0, 1.4, P.y));
     if (m == kMatGround || m == kMatRoad || m == kMatKerb) groundAO = 1.0;
     col *= groundAO;
 
