@@ -16,7 +16,7 @@ headless capture pipeline can still pin the framebuffer exactly.
 |---|---|---|
 | **Scene 1 — Electro Range** | OpenGL 3.3 core, GLSL 3.30 | **110 MP5s** standing in five rings on a polished, wet concrete carousel in a dark hangar, drawn with **instanced draws** (one per model part): full PBR from each part's **six maps** (base colour, normal, metallic, height, AO, roughness), shadow-mapped key light, three moving colour-gelled light bars, real **planar reflections** in the slab, HDR bloom and a camera |
 | **Scene 2** | OpenGL 3.3 core, pixel-shader workloads | An ocean at dusk (3DMark2001 SE "Pixel Shader" benchmark recreation): a **Phillips-spectrum wave set** with deep-water dispersion, ray-marched **screen-space sea reflections**, advected whitecap trails and a cloud deck with second-order light transport |
-| **Scene 3** | OpenGL 3.3 core, analytic shaders | A utility corridor that runs from a **blue afternoon sky with a yellow sun and wind-blown cumulus** down to a **rotating sunset** (the sun sinks along a turning arc, so the shadows swing round their casters) and then an **orange afterglow**, all under a **physically-based atmosphere** (Rayleigh + Mie, limb-darkened sun disc, billowy cumulus): fat **spun-concrete** pole shafts with band clamps, **pole-mounted transformer banks**, cutouts, PVC riser ducts and number plates, wrapped in a **dense web of 26 thin slack telecom cables per bay** plus **cross spans strung straight over the street**, loose half-abandoned spans, **service drops to every house in reach** and **hanging slack coils and fibre closures**, a **second street crossing the corridor** with its own kerbs, concrete poles, houses and conductors tied back into the main lines, two lattice cell masts for scale, a **damp asphalt road with cast concrete kerbs that mirrors the sunset**, gabled houses with closed gables, tiled roofs with soffits, fascia and bargeboards, mullioned windows, panelled front doors, chimneys and concrete plinths, slab footways, gutters and downpipes on every house, wheel tracks, cracks, tar patches and standing water in the asphalt, manholes, storm drains and weeds along the gutter, **per-pixel procedural relief** on the concrete, asphalt, timber and roofing, houses with lit windows, an auto-dolly that **pans down each arm of the junction** before carrying on, and everything has 4x MSAA |
+| **Scene 3** | OpenGL 3.3 core, analytic shaders | A utility corridor that runs from a **blue afternoon sky with a yellow sun and wind-blown cumulus** down to a **low sun on the horizon** (it sinks along a turning arc but never sets, so the shadows swing round their casters) while the sky turns **orange** and the clouds drift, all under a **physically-based atmosphere** (Rayleigh + Mie, limb-darkened sun disc, billowy cumulus): fat **spun-concrete** pole shafts with band clamps, **pole-mounted transformer banks**, cutouts, PVC riser ducts and number plates, wrapped in a **dense web of 26 thin slack telecom cables per bay** plus **cross spans strung straight over the street**, loose half-abandoned spans, **service drops to every house in reach** and **hanging slack coils and fibre closures**, a **second street crossing the corridor** with its own kerbs, concrete poles, houses and conductors tied back into the main lines, two lattice cell masts for scale, a **damp asphalt road with cast concrete kerbs that mirrors the sunset**, gabled houses with closed gables, tiled roofs with soffits, fascia and bargeboards, mullioned windows, panelled front doors, chimneys and concrete plinths, slab footways, gutters and downpipes on every house, wheel tracks, cracks, tar patches and standing water in the asphalt, manholes, storm drains and weeds along the gutter, **per-pixel procedural relief** on the concrete, asphalt, timber and roofing, houses with lit windows, an auto-dolly that **pans down each arm of the junction** before carrying on, and everything has 4x MSAA |
 
 # System requirements : 
 
@@ -47,11 +47,11 @@ Scene 3 in the afternoon: blue sky, yellow sun and clouds over the corridor:
 
 ![ElectroBench scene 3, afternoon](docs/screenshots/lain_lines.png)
 
-At the junction, the eye turning down the side street's own line of poles at sunset:
+The sun low over the corridor, the shadows swung round with it:
 
-![ElectroBench scene 3, looking down the side street at the junction at sunset](docs/screenshots/lain_lines_junction.png)
+![ElectroBench scene 3, sun low over the corridor](docs/screenshots/lain_lines_sunset.png)
 
-After the sun has set, the orange afterglow over the corridor:
+As the sun stays low, the whole sky turns orange and the clouds drift:
 
 ![ElectroBench scene 3, orange afterglow](docs/screenshots/lain_lines_afterglow.png)
 
@@ -137,7 +137,7 @@ Controls : the fly-over camera is automatic from launch; `ESC` quits.
 # Scene 3
 
 **Scene 3** lives in the same ElectroBench binary and is also **OpenGL 3.3 core**. The
-utility corridor: a blue afternoon sky that sets into an orange afterglow, two lines of steel poles
+utility corridor: a blue afternoon sky that lowers to a golden sun on the horizon and an orange afterglow, two lines of steel poles
 marching to the horizon, and a wall of wires. The sun sinks along a rotating arc, so the shadows turn
 with it, and the clouds drift across the changing sky.
 

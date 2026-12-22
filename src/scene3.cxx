@@ -183,21 +183,22 @@ static double gSimTime;
 // the right of the corridor (blue sky, yellow sun), swings down and left to a
 // low sunset position (the azimuth keeps turning, so every shadow rotates
 // around its caster instead of stretching in one fixed direction), and then
-// dips below the horizon a little so the sky settles into orange afterglow.
+// stays low just above the horizon while the sky settles into orange.
 static Vec3 SunDirAt(float t) {
   auto seg = [](float a, float b, float x) {
     float f = (x - a) / (b - a);
     f = std::min(std::max(f, 0.0f), 1.0f);
     return f * f * (3.0f - 2.0f * f);
   };
-  // Azimuth is measured from +Z toward +X: 20 deg (upper right of the
-  // corridor view) -> -26 deg (just left of the corridor axis) while the sun
-  // goes down, so the shadows swing around their casters as it sets.
-  const float azDeg = 20.0f + (-26.0f - 20.0f) * seg(3.0f, 31.0f, t);
-  // Elevation: 31 deg afternoon until t = 4 s -> 1.5 deg at sunset
-  // (t = 27 s) -> -3.6 deg below the horizon by t = 36 s.
-  float elevDeg = 31.0f + (1.5f - 31.0f) * seg(4.0f, 27.0f, t);
-  elevDeg += (-3.6f - 1.5f) * seg(27.0f, 36.0f, t);
+  // Azimuth is measured from +Z toward +X (which is screen left when the eye
+  // looks up the corridor): -18 deg (open sky, upper right of the view) ->
+  // +10 deg (just left of the corridor axis) while the sun goes down, so the
+  // shadows swing around their casters as it lowers.
+  const float azDeg = -18.0f + (10.0f - (-18.0f)) * seg(3.0f, 29.0f, t);
+  // Elevation: 24 deg afternoon until t = 4 s -> 2.5 deg at the sunset
+  // position (t = 27 s). The sun never goes below the horizon; it stays low
+  // there while the sky turns orange around it.
+  const float elevDeg = 24.0f + (2.5f - 24.0f) * seg(4.0f, 27.0f, t);
   const float az = azDeg * 3.14159265f / 180.0f;
   const float el = elevDeg * 3.14159265f / 180.0f;
   return Vec3Norm({std::sin(az) * std::cos(el), std::sin(el), std::cos(az) * std::cos(el)});

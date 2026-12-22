@@ -30,7 +30,7 @@ const vec3  kBetaR = vec3(5.802e-6, 13.558e-6, 33.1e-6);
 const vec3  kBetaM = vec3(3.996e-6);
 const float kBetaMExt = 4.44e-6;
 const float kSunI = 2.90;
-const float kSunAngularRadius = 0.01400; // ~0.8 deg, visibly larger dusk sun
+const float kSunAngularRadius = 0.02000; // ~1.15 deg, a clearly visible sun disc
 
 float atmosphereExit(vec3 pos, vec3 dir) {
     float b = dot(pos, dir);
@@ -218,12 +218,13 @@ void main() {
     vec3 sunW = normalize(uSunDir);
     float sunElev = sunW.y;
 
-    // The atmosphere keeps taking light from just above the horizon after
-    // the disc has set; that is what lights the afterglow instead of going
-    // black. The real elevation still drives the day / sunset / afterglow blend.
+    // The atmosphere is sampled with the sun just above the horizon; the real
+    // elevation drives the day / sunset / orange afterglow blend. The sun stays
+    // above the horizon for the whole run, so the afterglow starts as it gets
+    // very low.
     vec3 sun = normalize(vec3(sunW.x, max(sunW.y, 0.022), sunW.z));
     float day = smoothstep(0.06, 0.30, sunElev);            // 1 = afternoon
-    float after = 1.0 - smoothstep(-0.05, 0.015, sunElev);  // 1 = sun is down
+    float after = 1.0 - smoothstep(0.030, 0.085, sunElev);  // 1 = sun is low
 
     // Camera altitude, not the dome centre: the sky is evaluated at the eye.
     vec3 eyePos = vec3(0.0, kRg + max(uEyePos.y, 1.0), 0.0);
@@ -251,7 +252,7 @@ void main() {
     sunsetSky = mix(sunsetSky, vec3(2.30, 1.10, 0.46) * (skyLum + 0.03),
                     sunSide * 0.62);
 
-    // ---- after the sun sets: the whole sky turns orange, clouds and all ----
+    // ---- low sun: the whole sky turns orange, clouds and all ----
     float upA = smoothstep(-0.03, 0.66, h);
     vec3 afterZenith = sky * vec3(0.52, 0.52, 0.82);
     vec3 afterHorizon = vec3(3.00, 1.02, 0.20) * (skyLum * 1.75 + 0.155);
@@ -334,7 +335,7 @@ void main() {
     float sunShow = smoothstep(-0.015, 0.020, sunW.y);
     vec3 discTint = mix(vec3(1.00, 0.50, 0.22), vec3(1.00, 0.80, 0.06), day);
     discTint = mix(discTint, vec3(1.00, 0.56, 0.24), after * 0.7);
-    float discGain = mix(3.9, 1.15, day);
+    float discGain = mix(5.5, 1.35, day);
     // The disc reddens with the same transmittance the atmosphere integrates.
     vec3 sunDisc = discTint * viewT * kSunI * discGain * disc * limb * sunShow;
     // Occlusion by the cumulus deck (reuses the coverage already sampled).
