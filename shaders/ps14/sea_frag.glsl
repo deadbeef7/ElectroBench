@@ -126,8 +126,8 @@ void detailGrad(vec2 p, float t, float dist, inout vec2 grad) {
     vec2 d1 = vec2(0.86, 0.51), d2 = vec2(-0.44, 0.90);
     float ph1 = dot(p, d1) * 2.60 + t * 5.10;
     float ph2 = dot(p, d2) * 5.30 + t * 6.80;
-    grad += d1 * (2.60 * 0.050 * cos(ph1)) * fade;
-    grad += d2 * (5.30 * 0.018 * cos(ph2)) * fade;
+    grad += d1 * (2.60 * 0.062 * cos(ph1)) * fade;
+    grad += d2 * (5.30 * 0.024 * cos(ph2)) * fade;
 }
 
 // --------------------------------------------------------------------- clouds
@@ -177,18 +177,20 @@ float cloudCover(vec2 worldXZ, out float hf) {
     vec2 p = worldXZ * 0.00033;
     p.x *= 0.82;
     p += vec2(uTime * 0.00070, uTime * 0.00022);
-    p += 0.42 * (vec2(cloudValueNoise(p * 2.1 + 7.0),
+    p += 0.24 * (vec2(cloudValueNoise(p * 2.1 + 7.0),
                       cloudValueNoise(p * 2.3 + 31.0)) - 0.5);
     float base = cloudErosion(p);
     float det = cloudErosion(p * 3.9 + 17.0);
     float fine = cloudValueNoise(p * 16.0 + 53.0);
     float micro = cloudValueNoise(p * 47.0 + 91.0);
     float cells = cloudCell(p * 1.9 + 11.0);
-    float shape = base + 0.17 * (det - 0.5) + 0.090 * (fine - 0.5)
-                + 0.035 * (micro - 0.5) + 0.20 * (0.46 - cells);
-    float cover = smoothstep(0.565, 0.690, shape);
-    cover *= 0.66 + 0.34 * smoothstep(0.38, 0.72, det);
-    hf = clamp((shape - 0.55) * 4.0, 0.0, 1.0);
+    float cells2 = cloudCell(p * 4.6 + 29.0);
+    float shape = base + 0.13 * (det - 0.5) + 0.055 * (fine - 0.5)
+                + 0.022 * (micro - 0.5) + 0.22 * (0.48 - cells)
+                + 0.07 * (0.5 - cells2);
+    float cover = smoothstep(0.575, 0.765, shape);
+    cover *= 0.62 + 0.38 * smoothstep(0.36, 0.72, det);
+    hf = clamp((shape - 0.52) * 3.6, 0.0, 1.0);
     return cover;
 }
 
@@ -229,7 +231,7 @@ void main() {
     vec2 ripA = texture(uRippleTex, uvA).rg * 2.0 - 1.0;
     vec2 ripB = texture(uRippleTex, uvB).rg * 2.0 - 1.0;
     vec2 pert = (ripA + ripB) * 0.5 * rippleFade;
-    grad += pert * 0.140;
+    grad += pert * 0.170;
 
     vec3 N = normalize(vec3(-grad.x, 1.0, -grad.y));
 

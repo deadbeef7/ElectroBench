@@ -337,19 +337,24 @@ static GLuint CreateRippleTexture() {
   return tex;
 }
 
-// Grayscale foam / wave-detail texture.
+// Foam / wave-detail texture. Three independent channels so a shader can
+// combine a billowy base, torn foam lace and fine vertical fibres without the
+// three octaves lining up into one pattern.
 static GLuint CreateFoamTexture() {
   std::vector<unsigned char> px(kFoamSize * kFoamSize * 4);
   for (int y = 0; y < kFoamSize; y++) {
     for (int x = 0; x < kFoamSize; x++) {
       float u = x / (float)kFoamSize, v = y / (float)kFoamSize;
-      float n = TileableFbm(u, v, 5, 8.0f, 303);
-      float streak = TileableFbm(u * 0.4f, v, 4, 5.0f, 404);
-      float val = std::fmin(1.0f, std::fmax(0.0f, n * 0.65f + streak * 0.55f));
-      unsigned char c = (unsigned char)std::lround(val * 255.0f);
-      px[(y * kFoamSize + x) * 4 + 0] = c;
-      px[(y * kFoamSize + x) * 4 + 1] = c;
-      px[(y * kFoamSize + x) * 4 + 2] = c;
+      float billow = TileableFbm(u, v, 5, 7.0f, 303);
+      float ridge = TileableFbm(u, v, 4, 5.0f, 404);
+      ridge = 1.0f - std::fabs(2.0f * ridge - 1.0f);   // thin torn lace
+      float fibre = TileableFbm(u * 0.32f, v, 5, 9.0f, 505);
+      auto byte = [](float v) {
+        return (unsigned char)std::lround(std::fmin(1.0f, std::fmax(0.0f, v)) * 255.0f);
+      };
+      px[(y * kFoamSize + x) * 4 + 0] = byte(billow);
+      px[(y * kFoamSize + x) * 4 + 1] = byte(ridge);
+      px[(y * kFoamSize + x) * 4 + 2] = byte(fibre);
       px[(y * kFoamSize + x) * 4 + 3] = 255;
     }
   }
@@ -1141,7 +1146,7 @@ static void Setup() {
   // Crown mesh: a cylinder grid. The vertex shader turns it into the fluted
   // wall of water, so it is built once and reused by every splash.
   {
-    const int kSeg = 64, kBand = 9;
+    const int kSeg = 96, kBand = 14;
     std::vector<float> grid;
     std::vector<unsigned int> idx;
     for (int b = 0; b <= kBand; b++)
@@ -1185,11 +1190,13 @@ static void Setup() {
   gPostSettings.vignette = 0.18f;
   gPostSettings.grain = 0.018f;
   gPostSettings.flare = 1.0f;
-  int hdrSamples = 4;
+  // Custom 2x SSAA in every scene by default; ELECTROBENCH_MSAA=4 selects
+  // hardware MSAA instead.
+  int hdrSamples = 0;
   if (const char *s = std::getenv("ELECTROBENCH_MSAA")) hdrSamples = std::atoi(s);
   if (postproc::Init(gPost, gWindowWidth, gWindowHeight, hdrSamples)) {
     if (gPost.ssaaPath)
-      std::printf("Camera: HDR RGBA16F, 2x SSAA (custom, MSAA off), %d-level bloom, ACES composite\n",
+      std::printf("Camera: HDR RGBA16F, custom 2x SSAA, %d-level bloom, ACES composite\n",
                   postproc::Pipeline::kLevels);
     else
       std::printf("Camera: HDR RGBA16F, %dx MSAA, %d-level bloom, ACES composite\n",
@@ -1371,9 +1378,9 @@ static void DrawSplashCrown(double t, const Mat4 &view) {
     const float rise = SmoothStepF(0.0f, 0.14f, k) * (1.0f - SmoothStepF(0.34f, 0.94f, k));
     if (rise > 0.001f) {
       const float scale = 0.55f + 0.030f * speed;
-      const float baseR = (0.55f + 1.05f * std::sqrt(k)) * scale * sc;
-      const float height = (1.05f + 0.10f * speed) * strength * sc;
-      const float alpha = strength * 0.70f * (1.0f - SmoothStepF(0.72f, 1.0f, k));
+      const float baseR = (0.85f + 1.35f * std::sqrt(k)) * scale * sc;
+      const float height = (0.95f + 0.050f * speed) * strength * sc;
+      const float alpha = strength * 0.95f * (1.0f - SmoothStepF(0.72f, 1.0f, k));
       glUniform1f(gCrownProg.loc("uRadius"), baseR);
       glUniform1f(gCrownProg.loc("uHeight"), height);
       glUniform1f(gCrownProg.loc("uRise"), rise);
@@ -1389,12 +1396,12 @@ static void DrawSplashCrown(double t, const Mat4 &view) {
       const float jk = jAge / jLife;
       const float jRise = SmoothStepF(0.0f, 0.30f, jk) * (1.0f - SmoothStepF(0.45f, 1.0f, jk));
       const float jScale = 0.55f + 0.030f * speed;
-      const float baseR = (0.55f + 1.05f * std::sqrt(k)) * jScale * sc;
-      const float height = (1.05f + 0.10f * speed) * strength * sc;
-      glUniform1f(gCrownProg.loc("uRadius"), baseR * 0.55f);
+      const float baseR = (0.85f + 1.35f * std::sqrt(k)) * jScale * sc;
+      const float height = (0.95f + 0.050f * speed) * strength * sc;
+      glUniform1f(gCrownProg.loc("uRadius"), baseR * 0.58f);
       glUniform1f(gCrownProg.loc("uHeight"), height * 1.45f);
       glUniform1f(gCrownProg.loc("uRise"), jRise);
-      glUniform1f(gCrownProg.loc("uAlpha"), strength * 0.55f * (1.0f - jk));
+      glUniform1f(gCrownProg.loc("uAlpha"), strength * 0.90f * (1.0f - 0.55f * jk));
       glUniform1f(gCrownProg.loc("uJet"), 1.0f);
       glDrawElements(GL_TRIANGLES, gCrownIndexCount, GL_UNSIGNED_INT, nullptr);
     }
@@ -1413,7 +1420,7 @@ static void DrawSplashParticles(double t, const Mat4 &view) {
   static std::vector<float> verts;
   verts.clear();
   const float life = 2.1f;
-  const int kDrops = 150;
+  const int kDrops = 240;
 
   // Every ball that is on screen, so no drop can sit in one of them.
   MetalBody balls[kMetalCount];
@@ -1474,18 +1481,18 @@ static void DrawSplashParticles(double t, const Mat4 &view) {
 
       const float fade = std::pow(std::fmax(0.0f, 1.0f - age / dropLife), 1.5f);
       // A few fat blobs among a lot of fine spray.
-      const float size = sc * (a3 > 0.86f ? 0.075f + 0.055f * a1
-                                          : 0.016f + 0.040f * a1 * a1);
+      const float size = sc * (a3 > 0.82f ? 0.130f + 0.110f * a1
+                                          : 0.032f + 0.060f * a1 * a1);
       verts.push_back(p.x);
       verts.push_back(p.y);
       verts.push_back(p.z);
-      verts.push_back(fade * strength * 0.90f);
+      verts.push_back(fade * strength * 0.95f);
       verts.push_back(size);
       verts.push_back(0.0f); // hard droplet
     }
 
     // Mist: fine atomised water that swells and drifts off the impact point.
-    for (int j = 0; j < 26; j++) {
+    for (int j = 0; j < 44; j++) {
       const float b1 = Hash01(j, 11, seed);
       const float b2 = Hash01(j, 12, seed);
       const float b3 = Hash01(j, 13, seed);
@@ -1502,8 +1509,8 @@ static void DrawSplashParticles(double t, const Mat4 &view) {
       verts.push_back(p.x);
       verts.push_back(p.y);
       verts.push_back(p.z);
-      verts.push_back(fade * strength * 0.45f);
-      verts.push_back(sc * (0.40f + 0.75f * (0.6f + age)));
+      verts.push_back(fade * strength * 0.55f);
+      verts.push_back(sc * (0.50f + 0.95f * (0.6f + age)));
       verts.push_back(1.0f); // soft mist
     }
   }
@@ -1513,7 +1520,8 @@ static void DrawSplashParticles(double t, const Mat4 &view) {
   Mat4Multiply(vp, gProj, view);
   glUseProgram(gSplashProg.handle);
   glUniformMatrix4fv(gSplashProg.loc("uViewProj"), 1, GL_FALSE, vp.data());
-  glUniform1f(gSplashProg.loc("uPxScale"), (float)gWindowHeight * 1.20711f);
+  glUniform1f(gSplashProg.loc("uPxScale"),
+              (float)postproc::RenderHeight(gPost) * 1.20711f);
 
   glBindBuffer(GL_ARRAY_BUFFER, gSplashVbo);
   glBufferData(GL_ARRAY_BUFFER, verts.size() * sizeof(float), verts.data(), GL_DYNAMIC_DRAW);

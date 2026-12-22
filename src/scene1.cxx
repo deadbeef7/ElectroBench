@@ -62,6 +62,9 @@ static const float kGunYMin = 2.4f;
 static const float kGunYSpan = 52.0f;
 static const float kGunTurns = 5.0f;          // helix windings per strand
 static const float kMacroHeroTime = 46.0f;    // hero crosses the middle gate
+static const float kGunScale = 1.65f;         // MP5 model scale, large enough to read from the floor
+static const float kGunLength = 0.62f * kGunScale;
+static const float kGunCentreY = 0.11f * kGunScale; // mesh centre above its origin
 
 // ------------------------------------------------------------ tiny math utils
 struct Vec3 {
@@ -778,7 +781,7 @@ static void SweepAscentCamera(float t, Vec3 &eye, Vec3 &target, float &fov) {
     float u = std::min(std::max(t / 15.0f, 0.0f), 1.0f);
     float eu = SmoothStep01(u);
     float a = 3.60f - 1.80f * eu;
-    float r = 8.2f - 0.8f * eu;
+    float r = 7.3f - 1.0f * eu;
     eye = V3(std::cos(a) * r, kWaterLevel + 0.14f + 0.02f * std::sin(t * 1.3f),
              std::sin(a) * r);
     float ta = a + 0.75f;
@@ -794,7 +797,7 @@ static void SweepAscentCamera(float t, Vec3 &eye, Vec3 &target, float &fov) {
   float u = std::min(std::max((t - 15.0f) / 25.0f, 0.0f), 1.0f);
   float e = SmoothStep01(u);
   float a = 1.80f + (t - 15.0f) * 0.58f;
-  float r = 7.4f - 6.1f * e;
+  float r = 6.3f - 5.0f * e;
   float y = 0.27f + 31.4f * e;
   eye = V3(std::cos(a) * r, y, std::sin(a) * r);
   float e2 = e * e, e4 = e2 * e2, e8 = e4 * e4, e16 = e8 * e8;
@@ -807,7 +810,7 @@ static void SweepAscentCamera(float t, Vec3 &eye, Vec3 &target, float &fov) {
 
 static void MacroCamera(float t, Vec3 &eye, Vec3 &target, float &fov) {
   GunPose hero = GunPoseAt(gHeroGun, t);
-  Vec3 centre = V3Add(hero.pos, V3(0.0f, 0.11f, 0.0f));
+  Vec3 centre = V3Add(hero.pos, V3(0.0f, kGunCentreY, 0.0f));
   float ha = std::atan2(hero.pos.z, hero.pos.x);
   Vec3 radial = V3(std::cos(ha), 0.0f, std::sin(ha));
   Vec3 barrel = V3(std::cos(hero.yaw), 0.0f, std::sin(hero.yaw));
@@ -816,13 +819,14 @@ static void MacroCamera(float t, Vec3 &eye, Vec3 &target, float &fov) {
   // Stand inside the weapon ring (between the core and the hero) and look
   // outward: the hero is seen in profile against the rotating far helix.
   float orbit = 0.22f - 0.34f * em;
-  float dist = 1.62f - 0.28f * em;
+  float dist = (1.95f - 0.30f * em) * kGunScale;
   Vec3 dir = V3Add(V3Scale(radial, -std::cos(orbit)), V3Scale(barrel, std::sin(orbit)));
   // Eye just below the receiver's centre line so the scanner ring passes
   // through the lower third of the frame as the hero climbs through it.
   eye = V3Add(centre, V3Add(V3Scale(dir, dist),
-                            V3(0.0f, -0.02f + 0.03f * std::sin(t * 0.9f), 0.0f)));
-  target = V3Add(centre, V3Add(V3Scale(barrel, 0.03f), V3(0.0f, 0.02f, 0.0f)));
+                            V3(0.0f, (-0.02f + 0.03f * std::sin(t * 0.9f)) * kGunScale,
+                               0.0f)));
+  target = V3Add(centre, V3Add(V3Scale(barrel, 0.03f * kGunScale), V3(0.0f, 0.02f, 0.0f)));
   fov = 38.0f - 5.0f * em;
 }
 
@@ -922,6 +926,9 @@ static void BuildLayout() {
       }
     }
   }
+  // Put the tracked weapon on the outer strand so the macro camera can back
+  // off far enough to frame the larger model without entering the beam halo.
+  gGuns[best].radius = 4.35f;
   gHeroGun = best;
 }
 
@@ -930,7 +937,7 @@ static GunPose GunPoseAt(int index, float t) {
   float y = kGunYMin + std::fmod(g.y0 + kConveyorSpeed * t, kGunYSpan);
   float theta = g.angle0 + g.turnSign * kHelixTurnRate * t;
   GunPose p;
-  p.pos = V3(std::cos(theta) * g.radius, y - 0.11f, std::sin(theta) * g.radius);
+  p.pos = V3(std::cos(theta) * g.radius, y - kGunCentreY, std::sin(theta) * g.radius);
   p.yaw = theta + g.turnSign * (kPi * 0.5f) + g.yawOffset;
   p.roll = g.roll;
   // Explode inside any scanner ring: full separation in the inner 0.45 m,
@@ -1186,7 +1193,7 @@ static void Setup() {
   BuildLayout();
   BuildFontAtlas();
 
-  gGun = LoadGunMesh(resolveAssetPath("assets/MP5.obj").c_str(), 0.62f);
+  gGun = LoadGunMesh(resolveAssetPath("assets/MP5.obj").c_str(), kGunLength);
   // Each material part carries its own six-map set (base colour, normal,
   // metallic, height, AO, roughness). The stems come from the MTL's material
   // names: "MP5 Part 1" -> MP5_Part1_*.png.
@@ -1224,6 +1231,7 @@ static void Setup() {
       gGun.partShift[i] = V3(-0.03f, -0.23f, 0.03f);
       gGun.partYaw[i] = 0.14f;
     }
+    gGun.partShift[i] = V3Scale(gGun.partShift[i], kGunScale);
   }
   glGenBuffers(1, &gGunInstanceVbo);
   glBindVertexArray(gGun.vao);
@@ -1308,11 +1316,13 @@ static void Setup() {
   gPostSettings.vignette = 0.30f;
   gPostSettings.grain = 0.018f;
   gPostSettings.flare = 0.0f;
-  int hdrSamples = 4;
+  // Custom 2x SSAA in every scene by default; ELECTROBENCH_MSAA=4 selects
+  // hardware MSAA instead.
+  int hdrSamples = 0;
   if (const char *s = std::getenv("ELECTROBENCH_MSAA")) hdrSamples = std::atoi(s);
   if (postproc::Init(gPost, gWindowWidth, gWindowHeight, hdrSamples)) {
     if (gPost.ssaaPath)
-      std::printf("Camera: HDR RGBA16F, 2x SSAA (custom, MSAA off), %d-level bloom, ACES composite\n",
+      std::printf("Camera: HDR RGBA16F, custom 2x SSAA, %d-level bloom, ACES composite\n",
                   postproc::Pipeline::kLevels);
     else
       std::printf("Camera: HDR RGBA16F, %dx MSAA, %d-level bloom, ACES composite\n",

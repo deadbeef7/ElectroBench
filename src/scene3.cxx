@@ -1925,9 +1925,9 @@ static void BuildCrossStreet(const std::vector<PoleSpec> &lineA,
   for (int i = 0; i <= 8; i++) {
     float z = -56.0f + 14.0f * i;
     if (std::fabs(z) < 10.0f) continue;   // leave the junction mouth clear
-    nearLine.push_back({-6.0f, z, 9.0f, (i % 3) != 1, i == 2,
+    nearLine.push_back({-6.0f, z, 12.0f, (i % 3) != 1, i == 2,
                         0.09f * ((i * 7) % 3 - 1), 0.07f * ((i * 5) % 3 - 1)});
-    farLine.push_back({5.4f, z, 8.7f, (i % 4) == 2, i == 6,
+    farLine.push_back({5.4f, z, 11.5f, (i % 4) == 2, i == 6,
                        0.07f * ((i * 3) % 3 - 1), 0.06f * ((i * 11) % 3 - 1)});
   }
   for (const PoleSpec &p : nearLine) AddPole(p, true);
@@ -2079,7 +2079,7 @@ static void BuildSceneGeometry() {
 
   std::vector<PoleSpec> lineA;
   for (int i = 0; i < 15; i++)
-    lineA.push_back({-3.4f, 2.0f + 12.4f * i, 9.0f,
+    lineA.push_back({-3.4f, 2.0f + 12.4f * i, 12.0f,
                      (i % 4) != 3, i == 3 || i == 9,
                      0.10f * ((i * 7) % 3 - 1), 0.08f * ((i * 5) % 3 - 1)});
   for (const PoleSpec &p : lineA) AddPole(p, true);
@@ -2147,7 +2147,7 @@ static void BuildSceneGeometry() {
   AddPylon(-60.0f, 172.0f, 31.0f);
   std::vector<PoleSpec> lineB;
   for (int i = 0; i < 6; i++)
-    lineB.push_back({8.6f, 6.0f + 15.5f * i, 8.7f, i != 2 && i != 5, i == 1,
+    lineB.push_back({8.6f, 6.0f + 15.5f * i, 11.5f, i != 2 && i != 5, i == 1,
                      0.09f * ((i * 11) % 3 - 1), 0.07f * ((i * 3) % 3 - 1)});
   for (const PoleSpec &p : lineB) AddPole(p, true);
   gLineB = lineB;
@@ -3243,11 +3243,13 @@ static void Setup() {
   gPostSettings.grain = 0.018f;
   // The flare ghosts were reading as pale sheets of glass over the sky.
   gPostSettings.flare = 0.30f;
-  int hdrSamples = 4;
+  // Custom 2x SSAA in every scene by default; ELECTROBENCH_MSAA=4 selects
+  // hardware MSAA instead.
+  int hdrSamples = 0;
   if (const char *s = std::getenv("ELECTROBENCH_MSAA")) hdrSamples = std::atoi(s);
   if (postproc::Init(gPost, gWindowWidth, gWindowHeight, hdrSamples)) {
     if (gPost.ssaaPath)
-      std::printf("Camera: HDR RGBA16F, 2x SSAA (custom, MSAA off), %d-level bloom, ACES composite\n",
+      std::printf("Camera: HDR RGBA16F, custom 2x SSAA, %d-level bloom, ACES composite\n",
                   postproc::Pipeline::kLevels);
     else
       std::printf("Camera: HDR RGBA16F, %dx MSAA, %d-level bloom, ACES composite\n",

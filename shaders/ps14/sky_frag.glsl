@@ -220,25 +220,27 @@ float cloudCover(vec2 worldXZ, out float hf) {
     vec2 p = worldXZ * 0.00033;
     p.x *= 0.82;                       // long banks, not an x-stretched smear
     p += vec2(uTime * 0.00070, uTime * 0.00022);
-    // Domain warp: without it, a flat deck projects into long parallel streaks
-    // at grazing angles, which is what made the clouds look smeared.
-    p += 0.42 * (vec2(valueNoise(p * 2.1 + 7.0),
+    // Domain warp: a little keeps the banks from projecting as parallel
+    // streaks at grazing angles; too much curls the edges into marbled swirls.
+    p += 0.24 * (vec2(valueNoise(p * 2.1 + 7.0),
                       valueNoise(p * 2.3 + 31.0)) - 0.5);
 
     float base = erosionNoise(p);
     float det = erosionNoise(p * 3.9 + 17.0);
     float fine = valueNoise(p * 16.0 + 53.0);
     float micro = valueNoise(p * 47.0 + 91.0);
-    // Erode the silhouette at three scales. The old deck only had one broad
-    // octave, so every bank had the same smooth, airbrushed edge.
+    // Erode the silhouette at three scales: soft billows from the cell field,
+    // finer raggedness from the noise octaves.
     float cells = cellNoise(p * 1.9 + 11.0);
-    float shape = base + 0.17 * (det - 0.5) + 0.090 * (fine - 0.5)
-                + 0.035 * (micro - 0.5) + 0.20 * (0.46 - cells);
-    // Dusk deck: broken, not overcast. The old thresholds closed almost the
-    // whole sky, which then mirrored off the sea as one bright sheet.
-    float cover = smoothstep(0.615, 0.755, shape);
-    cover *= 0.64 + 0.36 * smoothstep(0.38, 0.72, det);
-    hf = clamp((shape - 0.55) * 4.0, 0.0, 1.0);
+    float cells2 = cellNoise(p * 4.6 + 29.0);
+    float shape = base + 0.13 * (det - 0.5) + 0.055 * (fine - 0.5)
+                + 0.022 * (micro - 0.5) + 0.22 * (0.48 - cells)
+                + 0.07 * (0.5 - cells2);
+    // Dusk deck: broken, not overcast. A wider soft edge gives the banks the
+    // gradual thinning of real cloud instead of hard painted contours.
+    float cover = smoothstep(0.575, 0.765, shape);
+    cover *= 0.62 + 0.38 * smoothstep(0.36, 0.72, det);
+    hf = clamp((shape - 0.52) * 3.6, 0.0, 1.0);
     return cover;
 }
 
@@ -385,7 +387,7 @@ void main() {
         float fwd = pow(max(mu, 0.0), 6.0);
         vec3 cirCol = mix(vec3(0.40, 0.22, 0.28), vec3(1.10, 0.68, 0.62),
                           0.20 + 0.80 * fwd) * (0.45 + 0.55 * viewT.g);
-        sky = mix(sky, cirCol, veil * 0.18);
+        sky = mix(sky, cirCol, veil * 0.11);
     }
 
     // ---- sun disc: real angular size, limb darkening, physical reddening ----
