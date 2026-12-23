@@ -683,6 +683,104 @@ static Mesh BuildBeamCylinder(int segments) {
   return UploadMesh(v);
 }
 
+// Unit quad in the XY plane (normal +Z) and unit box for the in-scene demo
+// props: the wall screens, the camera drones and their rotor pods.
+static Mesh BuildUnitPropQuad() {
+  std::vector<float> v;
+  auto push = [&](float x, float y, float u, float w) {
+    v.push_back(x); v.push_back(y); v.push_back(0.0f);
+    v.push_back(0.0f); v.push_back(0.0f); v.push_back(1.0f);
+    v.push_back(u); v.push_back(w);
+  };
+  push(-1.0f, -1.0f, 0.0f, 0.0f); push(1.0f, -1.0f, 1.0f, 0.0f);
+  push(1.0f, 1.0f, 1.0f, 1.0f);
+  push(-1.0f, -1.0f, 0.0f, 0.0f); push(1.0f, 1.0f, 1.0f, 1.0f);
+  push(-1.0f, 1.0f, 0.0f, 1.0f);
+  return UploadMesh(v);
+}
+
+static Mesh BuildUnitPropBox() {
+  std::vector<float> v;
+  auto face = [&](const Vec3 &n, const Vec3 &u, const Vec3 &w) {
+    const Vec3 p[4] = {
+        V3Add(n, V3Add(V3Scale(u, -1.0f), V3Scale(w, -1.0f))),
+        V3Add(n, V3Add(V3Scale(u, 1.0f), V3Scale(w, -1.0f))),
+        V3Add(n, V3Add(V3Scale(u, 1.0f), V3Scale(w, 1.0f))),
+        V3Add(n, V3Add(V3Scale(u, -1.0f), V3Scale(w, 1.0f)))};
+    const float uv[4][2] = {{0.0f, 0.0f}, {1.0f, 0.0f}, {1.0f, 1.0f}, {0.0f, 1.0f}};
+    const int tri[6] = {0, 1, 2, 0, 2, 3};
+    for (int k = 0; k < 6; k++) {
+      const int i = tri[k];
+      v.push_back(p[i].x); v.push_back(p[i].y); v.push_back(p[i].z);
+      v.push_back(n.x); v.push_back(n.y); v.push_back(n.z);
+      v.push_back(uv[i][0]); v.push_back(uv[i][1]);
+    }
+  };
+  const Vec3 X{1.0f, 0.0f, 0.0f}, Y{0.0f, 1.0f, 0.0f}, Z{0.0f, 0.0f, 1.0f};
+  face(Z, X, Y); face(V3Scale(Z, -1.0f), Y, X);
+  face(X, Y, Z); face(V3Scale(X, -1.0f), Z, Y);
+  face(Y, Z, X); face(V3Scale(Y, -1.0f), X, Z);
+  return UploadMesh(v);
+}
+
+static void AppendDiagonalBox(std::vector<float> &v, const Vec3 &c,
+                              const Vec3 &half, float yaw) {
+  const Vec3 ex = V3(std::cos(yaw), 0.0f, std::sin(yaw));
+  const Vec3 ey = V3(0.0f, 1.0f, 0.0f);
+  const Vec3 ez = V3(-std::sin(yaw), 0.0f, std::cos(yaw));
+  auto world = [&](const Vec3 &l) {
+    return V3Add(V3Scale(ex, l.x), V3Add(V3Scale(ey, l.y), V3Scale(ez, l.z)));
+  };
+  auto face = [&](const Vec3 &ln, const Vec3 &lu, const Vec3 &lw,
+                  float hn, float hu, float hw) {
+    const Vec3 n = world(ln), u = world(lu), w = world(lw);
+    const Vec3 p[4] = {
+        V3Add(c, V3Add(V3Scale(n, hn), V3Add(V3Scale(u, -hu), V3Scale(w, -hw)))),
+        V3Add(c, V3Add(V3Scale(n, hn), V3Add(V3Scale(u, hu), V3Scale(w, -hw)))),
+        V3Add(c, V3Add(V3Scale(n, hn), V3Add(V3Scale(u, hu), V3Scale(w, hw)))),
+        V3Add(c, V3Add(V3Scale(n, hn), V3Add(V3Scale(u, -hu), V3Scale(w, hw))))};
+    const float uv[4][2] = {{0.0f, 0.0f}, {1.0f, 0.0f}, {1.0f, 1.0f}, {0.0f, 1.0f}};
+    const int tri[6] = {0, 1, 2, 0, 2, 3};
+    for (int k = 0; k < 6; k++) {
+      const int i = tri[k];
+      v.push_back(p[i].x); v.push_back(p[i].y); v.push_back(p[i].z);
+      v.push_back(n.x); v.push_back(n.y); v.push_back(n.z);
+      v.push_back(uv[i][0]); v.push_back(uv[i][1]);
+    }
+  };
+  face(V3(1, 0, 0), V3(0, 1, 0), V3(0, 0, 1), half.x, half.y, half.z);
+  face(V3(-1, 0, 0), V3(0, 0, 1), V3(0, 1, 0), half.x, half.z, half.y);
+  face(V3(0, 1, 0), V3(0, 0, 1), V3(1, 0, 0), half.y, half.z, half.x);
+  face(V3(0, -1, 0), V3(1, 0, 0), V3(0, 0, 1), half.y, half.x, half.z);
+  face(V3(0, 0, 1), V3(1, 0, 0), V3(0, 1, 0), half.z, half.x, half.y);
+  face(V3(0, 0, -1), V3(0, 1, 0), V3(1, 0, 0), half.z, half.y, half.x);
+}
+
+// Four rings of floating cinema seats round the gallery, facing the pit as if
+// an audience had turned up to watch the weapons demo.
+static Mesh BuildAudienceSeats() {
+  std::vector<float> v;
+  const float levels[4] = {9.05f, 17.05f, 25.05f, 33.05f};
+  for (float ly : levels) {
+    for (int bay = 0; bay < 12; bay++) {
+      const float a = ((float)bay + 0.5f) * (2.0f * kPi / 12.0f);
+      const Vec3 out = V3(std::cos(a), 0.0f, std::sin(a));
+      const float yaw = a - kPi * 0.5f;
+      for (int row = 0; row < 2; row++) {
+        const float r = row == 0 ? 9.75f : 10.45f;
+        const Vec3 c = V3(std::cos(a) * r, ly, std::sin(a) * r);
+        const Vec3 back = V3Add(c, V3Scale(out, 0.22f));
+        const Vec3 cush = V3Add(c, V3Scale(out, -0.10f));
+        AppendDiagonalBox(v, V3Add(back, V3(0.0f, 0.52f, 0.0f)),
+                          V3(0.30f, 0.52f, 0.075f), yaw);
+        AppendDiagonalBox(v, V3Add(cush, V3(0.0f, 0.14f, 0.0f)),
+                          V3(0.30f, 0.075f, 0.30f), yaw);
+      }
+    }
+  }
+  return UploadMesh(v);
+}
+
 // ------------------------------------------------------------------- state
 static SDL_Window *gWindow = nullptr;
 static SDL_GLContext gContext = nullptr;
@@ -699,6 +797,7 @@ static Program gGunProg, gFloorProg, gWallProg, gBeamProg, gEmissiveProg,
 static GunMesh gGun;
 static GLuint gGunInstanceVbo = 0; // matrix + explosion factor per gun
 static Mesh gFloor, gWall, gRingBand, gBeamCyl;
+static Mesh gPropQuad, gPropBox, gSeatMesh;
 static GLuint gFontTex = 0;
 static GLuint gShadowFbo = 0, gShadowTex = 0;
 static GLuint gReflectFbo = 0, gReflectTex = 0, gReflectDepth = 0;
@@ -1253,6 +1352,9 @@ static void Setup() {
   gWall = BuildShaftWall(kShaftHeight, 168, 192);
   gRingBand = BuildRingBand(128);
   gBeamCyl = BuildBeamCylinder(64);
+  gPropQuad = BuildUnitPropQuad();
+  gPropBox = BuildUnitPropBox();
+  gSeatMesh = BuildAudienceSeats();
 
   glGenVertexArrays(1, &gHudVao);
   glGenBuffers(1, &gHudVbo);
@@ -1331,6 +1433,163 @@ static void Setup() {
     std::printf("Camera: HDR target unavailable - drawing the in-shader response\n");
   }
   std::fflush(stdout);
+}
+
+// In-scene show dressing: an audience of floating cinema seats round the pit,
+// two test-card screens on the shaft wall, and a crew of camera drones filming
+// the demo with spotlights and blinking tally lights.
+static void DrawSpectacle(const Mat4 &viewProj, bool reflection) {
+  const float t = gFrameState.t;
+  const Vec3 warm = V3(1.0f, 0.86f, 0.72f);
+  static const float barCol[7][3] = {
+      {0.86f, 0.86f, 0.83f}, {0.88f, 0.76f, 0.10f}, {0.10f, 0.74f, 0.86f},
+      {0.12f, 0.80f, 0.22f}, {0.82f, 0.14f, 0.70f}, {0.88f, 0.10f, 0.08f},
+      {0.10f, 0.18f, 0.90f}};
+
+  glDisable(GL_CULL_FACE);
+
+  // Seats: world-space mesh, one draw.
+  glUseProgram(gEmissiveProg.handle);
+  UploadFrameUniforms(gEmissiveProg);
+  gEmissiveProg.m4("uViewProj", viewProj);
+  {
+    Mat4 id;
+    Mat4Identity(id);
+    gEmissiveProg.m4("uModel", id);
+  }
+  gEmissiveProg.v3("uColor", V3(0.42f, 0.075f, 0.085f));
+  gEmissiveProg.f1("uIntensity", reflection ? 0.85f : 1.0f);
+  glBindVertexArray(gSeatMesh.vao);
+  glDrawArrays(GL_TRIANGLES, 0, gSeatMesh.vertexCount);
+
+  // Wall screens with test-card bars, a progress strip, a scan line and a
+  // blinking REC tally light.
+  glBindVertexArray(gPropQuad.vao);
+  const float screenAng[2] = {0.26f, 3.40f};
+  for (int s = 0; s < 2; s++) {
+    const float a = screenAng[s];
+    const Vec3 radial = V3(std::cos(a), 0.0f, std::sin(a));
+    const Vec3 inward = V3Scale(radial, -1.0f);
+    const Vec3 tangent = V3(-std::sin(a), 0.0f, std::cos(a));
+    const Vec3 base = V3Add(V3Scale(radial, 10.15f), V3(0.0f, 30.0f, 0.0f));
+    const float yaw = a + kPi * 0.5f;
+    const float w = 3.55f, h = 1.95f;
+    auto emitQuad = [&](const Vec3 &pos, float sx, float sy, const Vec3 &col,
+                        float inten) {
+      Mat4 m;
+      Mat4Model(m, pos, yaw, 0.0f, V3(sx, sy, 1.0f));
+      gEmissiveProg.m4("uModel", m);
+      gEmissiveProg.v3("uColor", col);
+      gEmissiveProg.f1("uIntensity", inten);
+      glDrawArrays(GL_TRIANGLES, 0, gPropQuad.vertexCount);
+    };
+    emitQuad(V3Add(base, V3Scale(inward, -0.06f)), w + 0.22f, h + 0.22f, warm,
+             0.65f + 0.10f * std::sin(t * 2.1f + (float)s));
+    emitQuad(base, w, h, V3(0.015f, 0.040f, 0.085f), 1.0f);
+    const float barHalf = (2.0f * w * 0.86f) / 7.0f * 0.5f;
+    for (int i = 0; i < 7; i++) {
+      const float xoff = -w * 0.86f +
+                         (2.0f * w * 0.86f) * ((float)i + 0.5f) / 7.0f;
+      const Vec3 pos = V3Add(V3Add(base, V3Scale(inward, 0.02f)),
+                             V3Add(V3Scale(tangent, xoff), V3(0.0f, 0.42f, 0.0f)));
+      emitQuad(pos, barHalf * 0.94f, h * 0.30f,
+               V3(barCol[i][0], barCol[i][1], barCol[i][2]),
+               1.05f + 0.30f * std::sin(t * 1.7f + (float)i * 0.9f +
+                                        (float)s * 2.0f));
+    }
+    emitQuad(V3Add(V3Add(base, V3Scale(inward, 0.02f)),
+                   V3(0.0f, -h * 0.62f, 0.0f)),
+             w * 0.86f, 0.075f, V3(0.035f, 0.055f, 0.085f), 1.0f);
+    const float prog = std::fmod(t * 0.16f + 0.22f * (float)s + 0.2f, 1.0f);
+    const float px = -w * 0.86f + 2.0f * w * 0.86f * prog;
+    emitQuad(V3Add(V3Add(base, V3Scale(inward, 0.03f)),
+                   V3Add(V3Scale(tangent, px), V3(0.0f, -h * 0.62f, 0.0f))),
+             w * 0.86f * 0.12f, 0.090f, V3(0.65f, 0.92f, 1.0f), 1.8f);
+    const float scan = -h * 0.78f +
+                       1.56f * h * std::fmod(t * 0.31f + 0.4f * (float)s, 1.0f);
+    emitQuad(V3Add(V3Add(base, V3Scale(inward, 0.03f)),
+                   V3(0.0f, scan, 0.0f)),
+             w * 0.86f, 0.030f, V3(0.48f, 0.88f, 1.0f), 1.35f);
+    emitQuad(V3Add(V3Add(base, V3Scale(inward, 0.03f)),
+                   V3Add(V3Scale(tangent, w * 0.80f), V3(0.0f, h * 0.80f, 0.0f))),
+             0.085f, 0.085f, V3(1.0f, 0.10f, 0.07f),
+             std::sin(t * 6.0f + (float)s * 1.7f) > 0.0f ? 2.6f : 0.18f);
+  }
+
+  // Camera drones orbiting the helix.
+  glBindVertexArray(gPropBox.vao);
+  auto dronePos = [t](int k) {
+    const float ang = t * (0.26f + 0.045f * (float)k) + 1.25f + (float)k * 1.58f;
+    const float rad = 8.35f - 0.32f * (float)k +
+                      0.22f * std::sin(t * 0.5f + (float)k * 1.4f);
+    const float y = 13.5f + 7.0f * (float)k +
+                    1.7f * std::sin(t * 0.41f + (float)k * 2.1f);
+    return std::array<float, 4>{std::cos(ang) * rad, y, std::sin(ang) * rad,
+                                ang};
+  };
+  for (int k = 0; k < 4; k++) {
+    const std::array<float, 4> dp = dronePos(k);
+    const Vec3 dc = V3(dp[0], dp[1], dp[2]);
+    const float dyaw = dp[3] + 0.35f * std::sin(t * 0.7f + (float)k);
+    auto emitBox = [&](const Vec3 &offset, const Vec3 &half, const Vec3 &col,
+                       float inten) {
+      Mat4 m;
+      Mat4Model(m, V3Add(dc, offset), dyaw, 0.0f, half);
+      gEmissiveProg.m4("uModel", m);
+      gEmissiveProg.v3("uColor", col);
+      gEmissiveProg.f1("uIntensity", inten);
+      glDrawArrays(GL_TRIANGLES, 0, gPropBox.vertexCount);
+    };
+    emitBox(V3(0.0f, 0.0f, 0.0f), V3(0.36f, 0.11f, 0.36f),
+            V3(0.075f, 0.085f, 0.105f), 2.2f);
+    const float rotor = 1.4f + 0.5f * std::sin(t * 17.0f + (float)k * 2.3f);
+    for (int q = 0; q < 4; q++) {
+      const float ox = (q & 1) ? 0.46f : -0.46f;
+      const float oz = (q & 2) ? 0.46f : -0.46f;
+      const Vec3 lx = V3(std::cos(dyaw) * ox + std::sin(dyaw) * oz, 0.0f,
+                         -std::sin(dyaw) * ox + std::cos(dyaw) * oz);
+      emitBox(V3Add(V3(0.0f, 0.13f, 0.0f), lx), V3(0.19f, 0.022f, 0.19f),
+              V3(0.28f, 0.80f, 1.0f), rotor);
+    }
+    emitBox(V3(0.0f, 0.22f, 0.0f), V3(0.07f, 0.07f, 0.07f),
+            V3(1.0f, 0.08f, 0.05f),
+            std::sin(t * 7.0f + (float)k * 1.9f) > 0.0f ? 2.8f : 0.25f);
+  }
+  glBindVertexArray(0);
+  glEnable(GL_CULL_FACE);
+
+  // Spotlight cones from each drone down onto the weapons.
+  glUseProgram(gBeamProg.handle);
+  UploadFrameUniforms(gBeamProg);
+  gBeamProg.m4("uViewProj", viewProj);
+  glEnable(GL_BLEND);
+  glBlendFunc(GL_ONE, GL_ONE);
+  glDepthMask(GL_FALSE);
+  glDisable(GL_CULL_FACE);
+  glBindVertexArray(gBeamCyl.vao);
+  for (int k = 0; k < 4; k++) {
+    const std::array<float, 4> dp = dronePos(k);
+    const Vec3 dc = V3(dp[0], dp[1], dp[2]);
+    const float ta = dp[3] + 0.55f;
+    const float tr = 3.1f + 1.0f * std::sin(t * 0.33f + (float)k * 1.1f);
+    const Vec3 tgt = V3(std::cos(ta) * tr, dc.y - 4.8f, std::sin(ta) * tr);
+    Vec3 d = V3Sub(tgt, dc);
+    const float len = std::sqrt(V3Dot(d, d));
+    if (len < 0.2f) continue;
+    d = V3Scale(d, 1.0f / len);
+    const float yaw = std::atan2(d.x, -d.z);
+    const float roll = std::acos(std::min(std::max(d.y, -1.0f), 1.0f));
+    Mat4 m;
+    Mat4Model(m, dc, yaw, roll, V3(0.46f, len, 0.46f));
+    gBeamProg.m4("uModel", m);
+    gBeamProg.v3("uColor", V3(0.72f, 0.86f, 1.0f));
+    gBeamProg.f1("uIntensity", 0.42f);
+    glDrawArrays(GL_TRIANGLES, 0, gBeamCyl.vertexCount);
+  }
+  glBindVertexArray(0);
+  glDepthMask(GL_TRUE);
+  glDisable(GL_BLEND);
+  glEnable(GL_CULL_FACE);
 }
 
 // -------------------------------------------------------------------- frame
@@ -1425,6 +1684,7 @@ static void RenderReflection() {
 
   DrawBeamCore(reflectVP);
   DrawScannerRings(reflectVP);
+  DrawSpectacle(reflectVP, true);
 
   glBindVertexArray(0);
   glEnable(GL_CULL_FACE);
@@ -1520,6 +1780,7 @@ static void RenderScene() {
   // scanner rings and the central beam
   DrawScannerRings(gCam.viewProj);
   DrawBeamCore(gCam.viewProj);
+  DrawSpectacle(gCam.viewProj, false);
 
   // the 264 weapons
   glUseProgram(gGunProg.handle);

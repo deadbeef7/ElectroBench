@@ -314,6 +314,7 @@ static const float kMatKerb = 15.0f;
 static const float kMatConcrete = 16.0f;
 static const float kMatPaving = 17.0f;   // concrete slab footways
 static const Vec3 kConcreteGrey{0.016f, 0.016f, 0.018f};
+static const Vec3 kPoleMetal{0.175f, 0.186f, 0.204f};
 
 static const Vec3 kWoodDark{0.165f, 0.115f, 0.085f};  
 static const Vec3 kWoodOld{0.230f, 0.180f, 0.140f};   
@@ -629,6 +630,9 @@ static std::vector<PoleSpec> gLineA, gLineB;
 // on them, so the bars are centred on the pole and the wire attachment reads
 // the same numbers as the hardware.
 static float PoleRoadSide(const PoleSpec &p) { return p.x < kRoadX ? 1.0f : -1.0f; }
+static const float kArmDrop = 0.55f;      // primary crossarm below the pole top
+static const float kArmGap = 1.10f;       // primary to low-voltage crossarm gap
+static const float kTelecomDrop = 2.55f;  // primary crossarm to telecom rack
 static const float kArmReach = 1.55f;
 static const float kArmPins[4] = {-1.32f, -0.52f, 0.52f, 1.32f};
 static const float kArm2Reach = 1.18f;
@@ -638,7 +642,7 @@ static const float kTopSpools[2] = {-0.60f, 0.60f};
 static const float kTelecomReach = 1.10f;
 static const float kTelecomPins[4] = {-0.95f, -0.48f, 0.48f, 0.95f};
 static Vec3 TelecomBracketTop(const PoleSpec &p, float reach) {
-  float telY = p.height - 0.55f - 1.30f;
+  float telY = p.height - kArmDrop - kTelecomDrop;
   Vec3 a = PoleAxisAt(p, telY);
   return {a.x + PoleRoadSide(p) * reach, telY + 0.15f, a.z};
 }
@@ -655,8 +659,9 @@ static Vec3 TopBracketInsulatorTop(const PoleSpec &p, float reach) {
   return {a.x + PoleRoadSide(p) * reach, p.height + 0.24f, a.z};
 }
 static Vec3 Arm2InsulatorTop(const PoleSpec &p, float reach) {
-  Vec3 a = PoleAxisAt(p, p.height - 0.87f);
-  return {a.x + PoleRoadSide(p) * reach, p.height - 0.87f, a.z};
+  const float y = p.height - kArmDrop - kArmGap + 0.292f;
+  Vec3 a = PoleAxisAt(p, y);
+  return {a.x + PoleRoadSide(p) * reach, y, a.z};
 }
 
 static void AddInsulator(const Vec3 &ib) {
@@ -863,13 +868,15 @@ static void AddConcreteShaft(const PoleSpec &p) {
   float rb = TrunkRadius(p, kGroundY);
   float rm = TrunkRadius(p, jointH);
   float rt = TrunkRadius(p, p.height);
-  AddCylinder(b, m, rb, rm, 14, kConcreteGrey, kMatConcrete);
-  AddCylinder(m, t, rm * 0.992f, rt, 12, kConcreteGrey, kMatConcrete);
+  // Japanese steel utility poles: galvanised metal tube, not spun concrete.
+  AddCylinder(b, m, rb, rm, 14, kPoleMetal, kMatMetal);
+  AddCylinder(m, t, rm * 0.992f, rt, 12, kPoleMetal, kMatMetal);
   // the joint between the two pours, wrapped in a galvanised collar
   AddCylinder({m.x, jointH - 0.055f, m.z}, {m.x, jointH + 0.055f, m.z},
               rm + 0.014f, rm + 0.014f, 12, kSteelGalv, kMatMetal);
   // band clamps where the arm brackets, riser and guy hardware take hold
-  for (float h : {1.10f, 2.30f, p.height - 2.55f, p.height - 0.95f}) {
+  for (float h : {1.10f, 2.30f, p.height - kArmDrop - kArmGap,
+                  p.height - kArmDrop - kTelecomDrop, p.height - 0.95f}) {
     Vec3 c = PoleAxisAt(p, h);
     float r = TrunkRadius(p, h);
     AddCylinder({c.x, h - 0.030f, c.z}, {c.x, h + 0.030f, c.z},
@@ -1068,7 +1075,7 @@ static void AddPole(const PoleSpec &p, bool concrete = false) {
   AddCylinder({base.x, 0.03f, base.z}, {base.x, 0.29f, base.z}, 0.268f, 0.238f,
               10, kSteelArm, kMatSteel);
 
-  float armY = p.height - 0.55f;
+  float armY = p.height - kArmDrop;
   Vec3 armC = PoleAxisAt(p, armY);
   // Long channel-steel high-voltage crossarm, centred on the shaft and
   // spanning both sides: the long horizontal bar that gives a Japanese
@@ -1079,8 +1086,8 @@ static void AddPole(const PoleSpec &p, bool concrete = false) {
          kSteelArm, kMatSteel);
   AddBox({armC.x, armY - 0.050f, armC.z}, {kArmReach, 0.011f, 0.050f},
          kSteelArm, kMatSteel);
-  // deeper low-voltage crossarm below it, also full width
-  float arm2Y = armY - 0.62f;
+  // deeper low-voltage crossarm below it, spaced well clear of the primary
+  float arm2Y = armY - kArmGap;
   Vec3 arm2C = PoleAxisAt(p, arm2Y);
   AddBox({arm2C.x, arm2Y, arm2C.z}, {kArm2Reach, 0.058f, 0.012f}, kSteelArm, kMatSteel);
   AddBox({arm2C.x, arm2Y + 0.055f, arm2C.z}, {kArm2Reach, 0.012f, 0.052f},
@@ -1088,7 +1095,7 @@ static void AddPole(const PoleSpec &p, bool concrete = false) {
   AddBox({arm2C.x, arm2Y - 0.055f, arm2C.z}, {kArm2Reach, 0.012f, 0.052f},
          kSteelArm, kMatSteel);
   Vec3 brT = PoleAxisAt(p, armY - 0.05f);
-  Vec3 brB = PoleAxisAt(p, armY - 0.57f);
+  Vec3 brB = PoleAxisAt(p, arm2Y + 0.05f);
   for (float sg : {-1.0f, 1.0f}) {
     AddCylinder({brT.x + side * sg * 0.30f, brT.y, brT.z + 0.05f},
                 {brB.x + side * sg * 0.92f, brB.y, brB.z + 0.05f}, 0.028f, 0.028f,
@@ -1201,7 +1208,7 @@ static void AddPole(const PoleSpec &p, bool concrete = false) {
   }
   // Full-width telecom rack below the power arms: a long horizontal bar with
   // cable spools across both sides, capped at each end.
-  float telY = armY - 1.30f;
+  float telY = armY - kTelecomDrop;
   Vec3 telC = PoleAxisAt(p, telY);
   AddBox({telC.x, telY, telC.z}, {kTelecomReach, 0.05f, 0.014f}, kSteelArm, kMatSteel);
   AddBox({telC.x, telY + 0.045f, telC.z}, {kTelecomReach, 0.012f, 0.048f},
@@ -1243,7 +1250,7 @@ static void AddPole(const PoleSpec &p, bool concrete = false) {
     // Pole-mounted switch / sectionalizer can on a bracket, below the cutout
     // bank on alternating poles, with two steel bands around it.
     if ((((int)(p.z * 0.9f)) & 1) == 0) {
-      float sy = armY - 2.30f;
+      float sy = armY - kTelecomDrop - 1.05f;
       Vec3 sw = PoleAxisAt(p, sy);
       float swr = TrunkRadius(p, sy);
       const Vec3 shell{0.330f, 0.335f, 0.330f};
@@ -1263,7 +1270,7 @@ static void AddPole(const PoleSpec &p, bool concrete = false) {
     // Black cable junction box strapped to the shaft under the telecom rack,
     // with its small grey rating plate.
     if ((((int)(p.z * 1.7f)) & 1) == 0) {
-      float jy = armY - 1.30f - 0.24f;
+      float jy = armY - kTelecomDrop - 0.24f;
       Vec3 jb = PoleAxisAt(p, jy);
       float jr = TrunkRadius(p, jy);
       AddBox({jb.x + side * (jr + 0.070f), jy, jb.z}, {0.070f, 0.135f, 0.190f},

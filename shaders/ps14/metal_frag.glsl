@@ -24,8 +24,8 @@ uniform vec3  uTint;
 uniform samplerCube uSkyEnvTex;
 uniform int   uSphereCount;
 uniform int   uSelf;
-uniform vec4  uSpheres[24]; // xyz = centre, w = radius (0 = hidden)
-uniform vec3  uSphereTint[24];
+uniform vec4  uSpheres[32]; // xyz = centre, w = radius (0 = hidden)
+uniform vec3  uSphereTint[32];
 
 #define WAVE_COUNT 16
 uniform vec2  uWaveDir[WAVE_COUNT];
