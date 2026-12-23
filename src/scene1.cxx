@@ -1775,6 +1775,7 @@ static void RenderReflection() {
   DrawBeamCore(reflectVP);
   DrawScannerRings(reflectVP);
   DrawSpectacle(reflectVP, true);
+  DrawGunSplashes(reflectVP, (float)gSimTime);
 
   glBindVertexArray(0);
   glEnable(GL_CULL_FACE);
