@@ -60,6 +60,7 @@ const float kMatSteel     = 14.0;
 const float kMatKerb      = 15.0;
 const float kMatConcrete  = 16.0;
 const float kMatPaving    = 17.0;
+const float kMatBark      = 18.0;
 
 const float PI = 3.14159265359;
 
@@ -319,6 +320,37 @@ Surface makeSurface(float m, vec3 P, float foot, float dayW) {
         s.albedo *= mix(0.70, 1.0, smoothstep(0.0, 1.20, P.y));
         s.height = 0.0020 * (g1 - 0.5) + 0.0011 * (g2 - 0.5) * gGrain;
         s.rough = 0.88;
+    } else if (m == kMatBark) {
+        // Bark: long vertical ridges broken by deep fissures, furrowed corky
+        // plates, grey-green lichen and moss creeping up from the damp foot.
+        // The trunk has no UVs, so the horizontal coordinate comes from world
+        // x+z, warped by slow noise so the ridges wander instead of running as
+        // ruler lines.
+        float hcoord = P.x + P.z * 1.31;
+        float warp = vnoise(vec2(hcoord * 1.9, P.y * 0.55));
+        float along = P.y * 1.05 + warp * 1.6;
+        float ridge = vnoise(vec2(hcoord * 7.5 + warp * 2.2, along));
+        float plate = vnoise(vec2(hcoord * 3.1 + warp, P.y * 1.7 + 4.0));
+        float fine = vnoise(vec2(hcoord * 21.0, P.y * 5.0));
+        float gRidge = octaveRes(foot, 7.5);
+        float gFine = octaveRes(foot, 21.0);
+        float furrow = 1.0 - smoothstep(0.0, 0.16, abs(ridge - 0.5));
+        s.albedo *= 0.80 + 0.34 * plate;
+        s.albedo *= mix(1.0, 0.84 + 0.34 * ridge, gRidge * 0.9 + 0.1);
+        s.albedo *= 1.0 - 0.52 * furrow * gRidge;
+        s.albedo *= mix(1.0, 0.86 + 0.30 * fine, gFine);
+        float lichen = smoothstep(0.62, 0.88,
+                                  vnoise(vec2(hcoord * 2.7, P.y * 1.35) + 17.0));
+        s.albedo = mix(s.albedo, vec3(0.150, 0.158, 0.128), lichen * 0.38);
+        float mossN = vnoise(vec2(hcoord * 2.1, P.y * 0.9) + 43.0);
+        float moss = smoothstep(0.50, 0.86, mossN)
+                   * (1.0 - smoothstep(0.15, 1.30, P.y));
+        s.albedo = mix(s.albedo, vec3(0.062, 0.092, 0.040), moss * 0.62);
+        s.height = 0.016 * (ridge - 0.5) * gRidge
+                 + 0.006 * (plate - 0.5) * gRidge
+                 + 0.0025 * (fine - 0.5) * gFine
+                 - 0.012 * furrow * gRidge;
+        s.rough = 0.92 - 0.10 * moss;
     } else if (m == kMatWall) {
         // Painted render / weatherboard: fine horizontal shadow lines, mottled
         // tone, rain streaks, and splash-back grime at the base only.
@@ -396,20 +428,25 @@ Surface makeSurface(float m, vec3 P, float foot, float dayW) {
         s.height = 0.0035 * (tone - 0.5) - 0.0045 * jointLine;
         s.rough = 0.88;
     } else if (m == kMatLeaf) {
-        // Foliage: clumps of leaf at two scales, a darker core between the
-        // clumps and a speckle of lighter sunlit tips. The relief gives the
-        // leaf mass depth up close; the vertex shading carries it further out.
-        float big = vnoise(P.xz * 0.65 + vec2(P.y * 0.42, 3.1));
-        float mid = vnoise(P.xz * 2.6 + vec2(P.y * 1.7, 7.3));
-        float fine = vnoise(P.xz * 7.5 + P.y * 4.0);
-        float gFine = octaveRes(foot, 7.5);
-        s.albedo *= 0.66 + 0.34 * big + 0.32 * mid;
-        s.albedo *= mix(1.0, 0.80 + 0.44 * fine, gFine);
-        s.albedo = mix(s.albedo, s.albedo * 1.26 + vec3(0.012, 0.016, 0.004),
-                       smoothstep(0.66, 0.94, fine) * 0.45 * gFine);
-        s.height = 0.030 * (big - 0.5) + 0.016 * (mid - 0.5)
-                 + 0.008 * (fine - 0.5) * gFine;
-        s.rough = 0.90;
+        // Foliage: each leaf card already carries its own tint and a crown-
+        // blended normal from the vertex stage. The shader adds structure
+        // below the card scale: clumps of leaf, dark pockets between clusters,
+        // and a speckle of lighter sunlit tips, so a canopy built from
+        // separate cards still reads as one rough leafy surface at distance.
+        float big = vnoise(P.xz * 0.85 + vec2(P.y * 0.50, 3.1));
+        float mid = vnoise(P.xz * 3.4 + vec2(P.y * 2.1, 7.3));
+        float fine = vnoise(P.xz * 11.0 + P.y * 5.6 + 1.7);
+        float gMid = octaveRes(foot, 3.4);
+        float gFine = octaveRes(foot, 11.0);
+        s.albedo *= 0.76 + 0.36 * big + 0.26 * (mid - 0.5) * gMid;
+        float gap = smoothstep(0.30, 0.72, mid);
+        s.albedo *= mix(0.66, 1.12, gap);
+        s.albedo *= mix(1.0, 0.76 + 0.52 * fine, gFine);
+        s.albedo = mix(s.albedo, s.albedo * 1.34 + vec3(0.020, 0.022, 0.004),
+                       smoothstep(0.66, 0.95, fine) * 0.42 * gFine);
+        // Waxy leaves keep a faint gloss; the shaded core stays matte.
+        s.height = 0.014 * (mid - 0.5) * gMid + 0.005 * (fine - 0.5) * gFine;
+        s.rough = mix(0.62, 0.84, 1.0 - gap) + 0.08 * fine;
     } else if (m == kMatCable) {
         // Rubber/PVC sheath: dark dielectric, fairly rough.
         s.rough = 0.68;
@@ -623,9 +660,11 @@ void main() {
 
     vec3 col = diffuse + specSun + specEnv + s.emission;
     if (m == kMatLeaf) {
-        // Thin blades glow when the low sun is behind them.
-        float back = pow(clamp(dot(V, -L), 0.0, 1.0), 3.0);
-        col += albedo * sunT * sunIrr * back * (0.22 + 0.18 * shadow) * sunVis;
+        // Thin blades glow when the low sun is behind them, shifting toward a
+        // yellower green as light passes through the leaf.
+        float back = pow(clamp(dot(V, -L), 0.0, 1.0), 2.4);
+        col += albedo * sunT * vec3(1.10, 1.06, 0.62) * sunIrr * back
+             * (0.30 + 0.26 * shadow) * sunVis;
     }
     col += ambient * albedo * (1.0 - metal) * (0.55 + 0.45 * NoV);
 

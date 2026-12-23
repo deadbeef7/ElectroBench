@@ -313,6 +313,7 @@ static const float kMatSteel = 14.0f;
 static const float kMatKerb = 15.0f;
 static const float kMatConcrete = 16.0f;
 static const float kMatPaving = 17.0f;   // concrete slab footways
+static const float kMatBark = 18.0f;     // tree trunks and limbs
 static const Vec3 kConcreteGrey{0.016f, 0.016f, 0.018f};
 static const Vec3 kPoleMetal{0.175f, 0.186f, 0.204f};
 
@@ -1724,68 +1725,196 @@ static void AddWheelieBin(float x, float z, const Vec3 &body, unsigned int seed,
     AddCylinder({x + lean * 0.24f, 0.12f, z + s}, {x + lean * 0.29f, 0.12f, z + s},
                 0.10f, 0.10f, 10, {0.030f, 0.030f, 0.032f}, kMatCable);
 }
-// A broadleaf street or garden tree: a flared trunk buried below grade, a dark
-// mulch mound at the foot, several limbs forking up into the crown and an
-// irregular crown of overlapping lumpy leaf masses in mixed greens.
+// A broadleaf street or garden tree. Smooth ellipsoid blobs read as rubber
+// under sunlight, so the crown is built from foliage instead: a flared, crooked
+// trunk, bent main limbs with secondary branches, and hundreds of small leaf
+// cards spread over overlapping lobes. Every card is a pointed four-vertex
+// leaf with its own green tint and a shading normal bent toward the crown, so
+// the canopy lights as one soft mass while the silhouette stays ragged.
+static float TreeRand(unsigned int &s) {
+  s = s * 1664525u + 1013904223u;
+  return (float)((s >> 8) & 0x00ffffffu) / 16777216.0f;
+}
+
+static Vec3 TreeRandUnit(unsigned int &s) {
+  float z = TreeRand(s) * 2.0f - 1.0f;
+  float a = TreeRand(s) * 6.2831853f;
+  float r = std::sqrt(std::max(0.0f, 1.0f - z * z));
+  return {r * std::cos(a), z, r * std::sin(a)};
+}
+
+static Vec3 RotateAbout(const Vec3 &v, const Vec3 &axis, float ang) {
+  const float c = std::cos(ang), sn = std::sin(ang);
+  return Vec3Add(Vec3Add(Vec3Scale(v, c), Vec3Scale(Vec3Cross(axis, v), sn)),
+                 Vec3Scale(axis, Vec3Dot(axis, v) * (1.0f - c)));
+}
+
+static void AddLeafCard(const Vec3 &base, const Vec3 &tip, const Vec3 &side,
+                        float halfW, const Vec3 &color, const Vec3 &shadeN) {
+  const Vec3 axis = Vec3Sub(tip, base);
+  const Vec3 shoulder = Vec3Add(base, Vec3Scale(axis, 0.42f));
+  const Vec3 s1 = Vec3Add(shoulder, Vec3Scale(side, halfW));
+  const Vec3 s2 = Vec3Add(shoulder, Vec3Scale(side, -halfW));
+  unsigned int s = (unsigned int)gVerts.size();
+  PushVert(base, shadeN, color, kMatLeaf);
+  PushVert(s1, shadeN, color, kMatLeaf);
+  PushVert(tip, shadeN, color, kMatLeaf);
+  PushVert(s2, shadeN, color, kMatLeaf);
+  gIdx.push_back(s); gIdx.push_back(s + 1); gIdx.push_back(s + 2);
+  gIdx.push_back(s); gIdx.push_back(s + 2); gIdx.push_back(s + 3);
+}
+
+static void AddLeafSpray(const Vec3 &c, const Vec3 &out, float R,
+                         const Vec3 &leafCol, float shade, int leaves,
+                         unsigned int &rs) {
+  for (int i = 0; i < leaves; i++) {
+    const Vec3 base = Vec3Add(c, Vec3Scale(TreeRandUnit(rs), R * 0.40f));
+    Vec3 dir = Vec3Add(
+        Vec3Add(Vec3Scale(out, 0.55f), Vec3Scale(TreeRandUnit(rs), 0.85f)),
+        Vec3{0.0f, -0.16f - 0.22f * TreeRand(rs), 0.0f});
+    dir = Vec3Norm(dir);
+    const float len = R * (0.60f + 0.62f * TreeRand(rs));
+    const Vec3 tip = Vec3Add(base, Vec3Scale(dir, len));
+    Vec3 side = Vec3PerpTo(dir);
+    side = RotateAbout(side, dir, TreeRand(rs) * 6.2831853f);
+    const float halfW = len * (0.15f + 0.085f * TreeRand(rs));
+    const Vec3 leafN = Vec3Cross(dir, side);
+    const Vec3 shadeN =
+        Vec3Norm(Vec3Add(Vec3Scale(leafN, 0.45f), Vec3Scale(out, 0.70f)));
+    float tone = (0.72f + 0.54f * TreeRand(rs)) * shade;
+    Vec3 col = Vec3Scale(leafCol, tone);
+    const float pick = TreeRand(rs);
+    if (pick < 0.05f)
+      col = Vec3Add(Vec3Scale(col, 0.55f), Vec3{0.052f, 0.036f, 0.010f});
+    else if (pick < 0.15f)
+      col = Vec3Add(Vec3Scale(col, 0.86f), Vec3{0.020f, 0.012f, 0.0f});
+    col.x *= 0.86f + 0.30f * TreeRand(rs);
+    AddLeafCard(base, tip, side, halfW, col, shadeN);
+  }
+}
+
+static void AddFoliageLobe(const Vec3 &c, float rx, float ry, int sprays,
+                           float cardR, const Vec3 &leafCol, unsigned int &rs,
+                           bool near) {
+  // A recessed dark mass inside the lobe: gaps between the cards then read as
+  // shade deep in the crown instead of showing sky through the tree.
+  AddLump(c, {rx * 0.54f, ry * 0.54f, rx * 0.54f}, near ? 8 : 6, near ? 5 : 4,
+          Vec3Scale(leafCol, 0.40f), kMatLeaf, (unsigned int)rs ^ 0x9e37u,
+          0.20f, 0.50f);
+  const float kGolden = 2.39996323f;
+  for (int k = 0; k < sprays; k++) {
+    const float t = ((float)k + 0.5f) / (float)sprays;
+    const float y = 1.0f - 2.0f * t;
+    const float rr = std::sqrt(std::max(0.0f, 1.0f - y * y));
+    const float a = (float)k * kGolden + TreeRand(rs) * 0.60f;
+    Vec3 dir{rr * std::cos(a), y, rr * std::sin(a)};
+    dir = Vec3Norm(Vec3Add(dir, Vec3Scale(TreeRandUnit(rs), 0.24f)));
+    const float rf = 1.0f - 0.36f * TreeRand(rs);
+    const Vec3 p{c.x + dir.x * rx * rf, c.y + dir.y * ry * rf,
+                 c.z + dir.z * rx * rf};
+    // Outer and upper leaves catch more sun; stray tone per spray keeps the
+    // canopy from reading as one flat green sheet.
+    const float upShade = 0.80f + 0.30f * (0.5f + 0.5f * dir.y);
+    const float stray = 0.88f + 0.24f * TreeRand(rs);
+    const int leaves = near ? 5 + (int)(TreeRand(rs) * 3.0f)
+                            : 3 + (int)(TreeRand(rs) * 3.0f);
+    AddLeafSpray(p, dir, cardR * (0.84f + 0.38f * TreeRand(rs)), leafCol,
+                 upShade * stray, leaves, rs);
+  }
+}
+
 static void AddTree(float cx, float cz, float th, float spread, float g,
                     unsigned int seed, bool near) {
-  Vec3 leaf{0.072f * g + 0.038f, 0.112f * g + 0.046f, 0.056f * g + 0.028f};
-  const Vec3 bark{0.092f, 0.076f, 0.062f};
-  const Vec3 barkDark{0.056f, 0.047f, 0.040f};
-  const float crownBase = th * 0.34f;
-  const float crownH = th * 0.66f;
-  float leanX = (Hash01(seed + 11u) - 0.5f) * 0.5f;
-  float leanZ = (Hash01(seed + 23u) - 0.5f) * 0.5f;
-  // Trunk and root flare: both start below y = 0 so the tree grows out of the
-  // ground instead of resting on it.
-  AddCylinder({cx, -0.30f, cz}, {cx, 0.30f, cz}, spread * 0.19f + 0.10f,
-              spread * 0.115f + 0.04f, 8, barkDark, kMatWood);
-  Vec3 fork{cx + leanX, crownBase * 0.86f, cz + leanZ};
-  AddCylinder({cx, 0.20f, cz}, fork, spread * 0.105f + 0.03f, spread * 0.062f,
-              7, bark, kMatWood);
+  unsigned int rs = seed * 2654435761u + 0x2545f491u;
+  // Per-tree habit: some narrow and upright, some broad and spreading.
+  const float habit = TreeRand(rs);
+  const float crownW =
+      spread * (habit < 0.30f ? 0.82f : (habit > 0.72f ? 1.16f : 1.0f));
+  const float crownBase = th * (0.32f + 0.06f * TreeRand(rs));
+  const float crownH = th * (0.60f + 0.05f * TreeRand(rs));
+  const float crownTop = crownBase + crownH;
+  const Vec3 bark{0.118f, 0.100f, 0.082f};
+  const Vec3 barkDark{0.070f, 0.060f, 0.050f};
+  const float hue = Hash01(seed + 71u);
+  const Vec3 leafCol{0.048f + 0.048f * g + 0.030f * hue, 0.080f + 0.060f * g,
+                     0.028f + 0.020f * g + 0.012f * hue};
+  const float leanX = (TreeRand(rs) - 0.5f) * 0.55f;
+  const float leanZ = (TreeRand(rs) - 0.5f) * 0.55f;
+  const float twist = TreeRand(rs) * 6.2831853f;
+  const float kTwoPi = 6.2831853f;
+  const float trunkR = spread * 0.085f + 0.055f;
+  // Flared root collar, then a gently crooked trunk.
+  AddCylinder({cx, -0.32f, cz}, {cx, 0.32f, cz}, spread * 0.17f + 0.10f,
+              trunkR * 1.10f, 10, barkDark, kMatBark);
+  const Vec3 p1{cx + leanX * 0.35f + (TreeRand(rs) - 0.5f) * 0.10f,
+                crownBase * 0.52f,
+                cz + leanZ * 0.35f + (TreeRand(rs) - 0.5f) * 0.10f};
+  const Vec3 fork{cx + leanX, crownBase * 0.94f, cz + leanZ};
+  AddCylinder({cx, 0.26f, cz}, p1, trunkR * 1.02f, trunkR * 0.84f, 9, bark,
+              kMatBark);
+  AddCylinder(p1, fork, trunkR * 0.84f, trunkR * 0.72f, 8, bark, kMatBark);
   // Mulch / soil mound blends the root flare into the lawn.
-  AddLump({cx, 0.02f, cz}, {spread * 0.36f, 0.085f, spread * 0.36f}, 8, 3,
+  AddLump({cx, 0.02f, cz}, {spread * 0.34f, 0.085f, spread * 0.34f}, 8, 3,
           {0.060f, 0.058f, 0.042f}, kMatGround, seed + 3u, 0.22f, 0.0f);
-  const int limbs = near ? 5 : 4;
+
+  struct Lobe { Vec3 c; float r, ry; };
+  Lobe lobes[14];
+  int lobeCount = 0;
+  const float cardR = near ? 0.36f + 0.07f * spread : 0.95f + 0.12f * spread;
+  const int limbs = near ? 5 + (int)(TreeRand(rs) * 3.0f)
+                         : 4 + (int)(TreeRand(rs) * 2.0f);
   for (int k = 0; k < limbs; k++) {
-    float a = 6.2831853f * ((float)k / (float)limbs) +
-              0.6f * Hash01(seed + 31u + (unsigned int)k);
-    float reach = spread * (0.34f + 0.26f * Hash01(seed + 41u + (unsigned int)k * 7u));
-    float rise = crownH * (0.20f + 0.26f * Hash01(seed + 53u + (unsigned int)k * 11u));
-    Vec3 lb{fork.x, crownBase * (0.72f + 0.08f * Hash01(seed + 61u + (unsigned int)k)), fork.z};
-    Vec3 lt{fork.x + std::cos(a) * reach, fork.y - 0.3f + rise,
-            fork.z + std::sin(a) * reach};
-    AddCylinder(lb, lt, spread * 0.060f, spread * 0.022f, 5, bark, kMatWood);
+    const float a = twist + kTwoPi * (float)k / (float)limbs +
+                    0.42f * (TreeRand(rs) - 0.5f);
+    const float reach = crownW * (0.46f + 0.26f * TreeRand(rs));
+    const float rise = crownH * (0.30f + 0.28f * TreeRand(rs));
+    const Vec3 lb{fork.x, fork.y - 0.10f * (float)k, fork.z};
+    const Vec3 lt{fork.x + std::cos(a) * reach, fork.y + rise,
+                  fork.z + std::sin(a) * reach};
+    const Vec3 lm =
+        Vec3Add(Vec3Scale(Vec3Add(lb, lt), 0.5f),
+                Vec3{(TreeRand(rs) - 0.5f) * reach * 0.16f, rise * 0.10f,
+                     (TreeRand(rs) - 0.5f) * reach * 0.16f});
+    AddCylinder(lb, lm, trunkR * 0.58f, trunkR * 0.34f, 7, bark, kMatBark);
+    AddCylinder(lm, lt, trunkR * 0.34f, trunkR * 0.15f, 6, bark, kMatBark);
+    // One side branch forks off each limb and disappears into the foliage.
+    const float a2 =
+        a + (k & 1 ? 1.0f : -1.0f) * (0.55f + 0.5f * TreeRand(rs));
+    const Vec3 sb = Vec3Add(lb, Vec3Scale(Vec3Sub(lt, lb), 0.48f));
+    const float sreach = crownW * (0.25f + 0.16f * TreeRand(rs));
+    const Vec3 st{sb.x + std::cos(a2) * sreach,
+                  sb.y + crownH * (0.18f + 0.12f * TreeRand(rs)),
+                  sb.z + std::sin(a2) * sreach};
+    AddCylinder(sb, st, trunkR * 0.24f, trunkR * 0.07f, 5, bark, kMatBark);
+    const float lr = crownW * (0.42f + 0.16f * TreeRand(rs));
+    const float lry = crownH * (0.24f + 0.08f * TreeRand(rs));
+    Vec3 lc{lt.x, lt.y + lr * 0.18f, lt.z};
+    if (lc.y > crownTop - lry * 0.70f) lc.y = crownTop - lry * 0.70f;
+    if (lobeCount < 12) lobes[lobeCount++] = {lc, lr, lry};
   }
-  // Crown: one big core mass, a ring of smaller lobes at uneven heights and a
-  // pair of low hanging lobes that break the outline.
-  int segs = near ? 10 : 8, rings = near ? 6 : 5;
-  float top = crownBase + crownH * 0.60f;
-  float coreR = spread * 0.82f;
-  AddLump({cx + leanX * 0.6f, top, cz + leanZ * 0.6f},
-          {coreR, crownH * 0.38f, coreR}, segs, rings, Vec3Scale(leaf, 0.92f),
-          kMatLeaf, seed + 101u, 0.18f, 0.26f);
-  const int lobes = near ? 7 : 5;
-  for (int k = 0; k < lobes; k++) {
-    float a = 6.2831853f * ((float)k / (float)lobes) +
-              0.45f * Hash01(seed + 201u + (unsigned int)k);
-    float rr = spread * (0.42f + 0.24f * Hash01(seed + 211u + (unsigned int)k * 3u));
-    float dist = spread * (0.44f + 0.22f * Hash01(seed + 223u + (unsigned int)k * 5u));
-    float ly = top + crownH * (Hash01(seed + 233u + (unsigned int)k * 7u) - 0.58f) * 0.55f;
-    float gvar = 0.86f + 0.30f * Hash01(seed + 241u + (unsigned int)k * 9u);
-    AddLump({cx + std::cos(a) * dist, ly, cz + std::sin(a) * dist},
-            {rr, rr * (0.78f + 0.24f * Hash01(seed + 251u + (unsigned int)k)), rr},
-            std::max(segs - 2, 6), std::max(rings - 1, 4), Vec3Scale(leaf, gvar),
-            kMatLeaf, seed + 301u + (unsigned int)k * 17u, 0.22f, 0.32f);
+  // A top crown lobe and a few low skirt lobes break the lollipop outline.
+  lobes[lobeCount++] = {{fork.x + leanX * 0.4f,
+                         crownBase + crownH * (0.68f + 0.06f * TreeRand(rs)),
+                         fork.z + leanZ * 0.4f},
+                        crownW * (0.46f + 0.10f * TreeRand(rs)),
+                        crownH * (0.26f + 0.05f * TreeRand(rs))};
+  const int skirt = near ? 2 : 1;
+  for (int k = 0; k < skirt && lobeCount < 14; k++) {
+    const float a = twist + 1.9f +
+                    kTwoPi * ((float)k + 0.37f) / (float)skirt +
+                    0.5f * (TreeRand(rs) - 0.5f);
+    const float d = crownW * (0.44f + 0.22f * TreeRand(rs));
+    const float lr = crownW * (0.30f + 0.10f * TreeRand(rs));
+    lobes[lobeCount++] = {{fork.x + std::cos(a) * d,
+                           crownBase + crownH * (0.16f + 0.10f * TreeRand(rs)),
+                           fork.z + std::sin(a) * d},
+                          lr, lr * 0.85f};
   }
-  for (int k = 0; k < 2; k++) {
-    float a = 1.7f + 2.9f * Hash01(seed + 401u + (unsigned int)k * 13u);
-    float rr = spread * (0.30f + 0.14f * Hash01(seed + 411u + (unsigned int)k));
-    AddLump({cx + std::cos(a) * spread * 0.58f,
-             crownBase + crownH * (0.18f + 0.12f * Hash01(seed + 421u + (unsigned int)k)),
-             cz + std::sin(a) * spread * 0.58f},
-            {rr, rr * 0.82f, rr}, 7, 4, Vec3Scale(leaf, 0.80f), kMatLeaf,
-            seed + 431u + (unsigned int)k * 19u, 0.24f, 0.36f);
+  for (int k = 0; k < lobeCount; k++) {
+    const Lobe &L = lobes[k];
+    int sprays = near ? 46 : 15;
+    sprays = (int)((float)sprays * (0.82f + 0.34f * (L.r / crownW)));
+    AddFoliageLobe(L.c, L.r, L.ry, sprays, cardR, leafCol, rs, near);
   }
 }
 
