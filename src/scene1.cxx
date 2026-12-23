@@ -744,6 +744,84 @@ static Mesh BuildAudienceSeats() {
   return UploadMesh(v);
 }
 
+// ---- impact splash resources -------------------------------------------
+// The splash crown shaders (shaders/ps14/splash_crown_*.glsl) are shared with
+// scene 2. They sample a tileable foam texture: three noise channels holding
+// billows, torn lace and fine vertical fibres.
+static const int kFoamSize = 256;
+
+static float SplashHash01(int x, int y, int seed) {
+  unsigned int h = (unsigned int)(x * 374761393u + y * 668265263u + seed * 1442695041u);
+  h = (h ^ (h >> 13)) * 1274126177u;
+  h = h ^ (h >> 16);
+  return (h & 0x7fffffffu) / (float)0x7fffffffu;
+}
+
+static float SplashValueNoise(float u, float v, int seed) {
+  int xi = (int)std::floor(u), yi = (int)std::floor(v);
+  float xf = u - (float)xi, yf = v - (float)yi;
+  float u2 = xf * xf * (3.0f - 2.0f * xf);
+  float v2 = yf * yf * (3.0f - 2.0f * yf);
+  float a = SplashHash01(xi, yi, seed), b = SplashHash01(xi + 1, yi, seed);
+  float c = SplashHash01(xi, yi + 1, seed), d = SplashHash01(xi + 1, yi + 1, seed);
+  return a + (b - a) * u2 + (c - a) * v2 + (a - b - c + d) * u2 * v2;
+}
+
+static float SplashMod(float x, float m) {
+  float t = x / m;
+  return (t - std::floor(t)) * m;
+}
+
+static float SplashTileableFbm(float u, float v, int octaves, float baseFreq, int seed) {
+  float sum = 0.0f, amp = 0.5f, freq = baseFreq;
+  for (int o = 0; o < octaves; o++) {
+    float x = u * freq, y = v * freq;
+    float n00 = SplashValueNoise(x, y, seed);
+    float n10 = SplashValueNoise(x - freq, y, seed);
+    float n01 = SplashValueNoise(x, y - freq, seed);
+    float n11 = SplashValueNoise(x - freq, y - freq, seed);
+    float bx = SplashMod(x, freq), by = SplashMod(y, freq);
+    float nx = n00 + (n10 - n00) * bx;
+    float ny = n01 + (n11 - n01) * bx;
+    float n = nx + (ny - nx) * by;
+    sum += n * amp;
+    amp *= 0.5f;
+    freq *= 2.0f;
+  }
+  return sum;
+}
+
+static GLuint CreateFoamTexture() {
+  std::vector<unsigned char> px(kFoamSize * kFoamSize * 4);
+  for (int y = 0; y < kFoamSize; y++) {
+    for (int x = 0; x < kFoamSize; x++) {
+      float u = x / (float)kFoamSize, v = y / (float)kFoamSize;
+      float billow = SplashTileableFbm(u, v, 5, 7.0f, 303);
+      float ridge = SplashTileableFbm(u, v, 4, 5.0f, 404);
+      ridge = 1.0f - std::fabs(2.0f * ridge - 1.0f);   // thin torn lace
+      float fibre = SplashTileableFbm(u * 0.32f, v, 5, 9.0f, 505);
+      auto byte = [](float val) {
+        return (unsigned char)std::lround(std::fmin(1.0f, std::fmax(0.0f, val)) * 255.0f);
+      };
+      px[(y * kFoamSize + x) * 4 + 0] = byte(billow);
+      px[(y * kFoamSize + x) * 4 + 1] = byte(ridge);
+      px[(y * kFoamSize + x) * 4 + 2] = byte(fibre);
+      px[(y * kFoamSize + x) * 4 + 3] = 255;
+    }
+  }
+  GLuint tex = 0;
+  glGenTextures(1, &tex);
+  glBindTexture(GL_TEXTURE_2D, tex);
+  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, kFoamSize, kFoamSize, 0, GL_RGBA,
+               GL_UNSIGNED_BYTE, px.data());
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+  glGenerateMipmap(GL_TEXTURE_2D);
+  return tex;
+}
+
 // ------------------------------------------------------------------- state
 static SDL_Window *gWindow = nullptr;
 static SDL_GLContext gContext = nullptr;
@@ -755,12 +833,15 @@ static postproc::Pipeline gPost;
 static postproc::Settings gPostSettings;
 
 static Program gGunProg, gFloorProg, gWallProg, gBeamProg, gEmissiveProg,
-    gRingProg, gShadowProg, gHudProg;
+    gRingProg, gShadowProg, gHudProg, gSplashCrownProg;
 
 static GunMesh gGun;
 static GLuint gGunInstanceVbo = 0; // matrix + explosion factor per gun
 static Mesh gFloor, gWall, gRingBand, gBeamCyl;
 static Mesh gSeatMesh;
+static GLuint gSplashCrownVao = 0, gSplashCrownVbo = 0, gSplashCrownEbo = 0;
+static int gSplashCrownIndexCount = 0;
+static GLuint gFoamTex = 0;
 static GLuint gFontTex = 0;
 static GLuint gShadowFbo = 0, gShadowTex = 0;
 static GLuint gReflectFbo = 0, gReflectTex = 0, gReflectDepth = 0;
@@ -999,48 +1080,83 @@ static float GunHash(int index) {
   return x - std::floor(x);
 }
 
-static GunPose GunPoseAt(int index, float t) {
-  const GunInstance &g = gGuns[index];
-  float y = kGunYMin + std::fmod(g.y0 + kConveyorSpeed * t, kGunYSpan);
-  float theta = g.angle0 + g.turnSign * kHelixTurnRate * t;
-  GunPose p;
-  p.pos = V3(std::cos(theta) * g.radius, y - kGunCentreY, std::sin(theta) * g.radius);
-  p.yaw = theta + g.turnSign * (kPi * 0.5f) + g.yawOffset;
-  p.roll = g.roll;
-  // Explode inside any scanner ring: full separation in the inner 0.45 m,
-  // easing back together over the next 0.90 m of travel.
-  float e = 0.0f;
-  for (int i = 0; i < kScannerRings; i++) {
-    float d = std::fabs(y - kScannerRingY[i]);
-    float k = 1.0f - SmoothStep01((d - 0.45f) / 0.90f);
-    if (k > e) e = k;
-  }
-  p.explode = std::min(std::max(e, 0.0f), 1.0f);
+// One weapon's place and time in the end-of-scene collapse.
+struct GunImpact {
+  float releaseT; // when the weapon lets go of the helix
+  float tHit;     // seconds of fall
+  float time;     // releaseT + tHit: when it hits the water
+  float yRel;     // height of the model origin at release
+  float x, z;     // where it hits the basin
+  float speed;    // impact speed in m/s
+  float seed;     // stable splash seed for this weapon
+};
 
-  // End of the show: the weapons let go of the helix one by one, tumble down
-  // and burst into their parts where they hit the flooded basin.
+static GunImpact GunImpactAt(int index) {
+  const GunInstance &g = gGuns[index];
   const float h1 = GunHash(index * 3 + 1);
   const float h2 = GunHash(index * 3 + 2);
   const float h3 = GunHash(index * 3 + 3);
-  float fallT = t - (kCollapseStart + kCollapseStagger * h1);
-  if (fallT > 0.0f) {
-    const float h = std::max(p.pos.y - kWaterLevel, 0.4f);
-    const float tHit = std::sqrt(2.0f * h / kCollapseGravity);
-    const float ft = std::min(fallT, tHit);
-    p.pos.y -= 0.5f * kCollapseGravity * ft * ft;
-    if (p.pos.y < kWaterLevel) p.pos.y = kWaterLevel;
-    // Tumble as it drops: roll end over end, drift a little in yaw.
-    const float spin = (h2 < 0.5f ? -1.0f : 1.0f) * (2.6f + 2.0f * h3);
-    p.roll += spin * ft;
-    p.yaw += (h3 - 0.5f) * 2.2f * ft;
-    if (fallT >= tHit) {
-      const float after = fallT - tHit;
-      // Burst on impact: the five parts separate, and the wreck sinks a
-      // little into the water.
-      const float burst = SmoothStep01(after / 0.10f);
-      if (burst > p.explode) p.explode = burst;
-      p.pos.y = kWaterLevel - 0.075f * SmoothStep01(after / 0.45f);
+  GunImpact im;
+  im.releaseT = kCollapseStart + kCollapseStagger * h1;
+  const float yConv = kGunYMin +
+      std::fmod(g.y0 + kConveyorSpeed * im.releaseT, kGunYSpan);
+  im.yRel = yConv - kGunCentreY;
+  const float h = std::max(im.yRel - kWaterLevel, 0.4f);
+  im.tHit = std::sqrt(2.0f * h / kCollapseGravity);
+  im.time = im.releaseT + im.tHit;
+  const float thetaHit = g.angle0 + g.turnSign * kHelixTurnRate * im.time;
+  im.x = std::cos(thetaHit) * g.radius;
+  im.z = std::sin(thetaHit) * g.radius;
+  im.speed = kCollapseGravity * im.tHit;
+  im.seed = h2 * 11.3f + h3 * 7.1f + (float)index * 0.37f;
+  return im;
+}
+
+static GunPose GunPoseAt(int index, float t) {
+  const GunInstance &g = gGuns[index];
+  const GunImpact im = GunImpactAt(index);
+  // Explode inside any scanner ring: full separation in the inner 0.45 m,
+  // easing back together over the next 0.90 m of travel.
+  auto ringExplode = [](float y) {
+    float e = 0.0f;
+    for (int i = 0; i < kScannerRings; i++) {
+      float d = std::fabs(y - kScannerRingY[i]);
+      float k = 1.0f - SmoothStep01((d - 0.45f) / 0.90f);
+      if (k > e) e = k;
     }
+    return std::min(std::max(e, 0.0f), 1.0f);
+  };
+  const float theta = g.angle0 + g.turnSign * kHelixTurnRate * t;
+  GunPose p;
+  if (t <= im.releaseT) {
+    float y = kGunYMin + std::fmod(g.y0 + kConveyorSpeed * t, kGunYSpan);
+    p.pos = V3(std::cos(theta) * g.radius, y - kGunCentreY, std::sin(theta) * g.radius);
+    p.yaw = theta + g.turnSign * (kPi * 0.5f) + g.yawOffset;
+    p.roll = g.roll;
+    p.explode = ringExplode(y);
+    return p;
+  }
+  // End of the show: the weapon lets go of the helix, tumbles down and
+  // bursts into its parts where it hits the flooded basin.
+  const float fallT = t - im.releaseT;
+  const float ft = std::min(fallT, im.tHit);
+  const float h2 = GunHash(index * 3 + 2);
+  const float h3 = GunHash(index * 3 + 3);
+  float y = im.yRel - 0.5f * kCollapseGravity * ft * ft;
+  if (y < kWaterLevel) y = kWaterLevel;
+  p.pos = V3(std::cos(theta) * g.radius, y, std::sin(theta) * g.radius);
+  // Tumble as it drops: roll end over end, drift a little in yaw.
+  const float spin = (h2 < 0.5f ? -1.0f : 1.0f) * (2.6f + 2.0f * h3);
+  p.yaw = theta + g.turnSign * (kPi * 0.5f) + g.yawOffset + (h3 - 0.5f) * 2.2f * ft;
+  p.roll = g.roll + spin * ft;
+  p.explode = ringExplode(im.yRel + kGunCentreY);
+  if (fallT >= im.tHit) {
+    const float after = fallT - im.tHit;
+    // Burst on impact: the five parts separate, and the wreck sinks a
+    // little into the water.
+    const float burst = SmoothStep01(after / 0.10f);
+    if (burst > p.explode) p.explode = burst;
+    p.pos.y = kWaterLevel - 0.075f * SmoothStep01(after / 0.45f);
   }
   return p;
 }
@@ -1206,6 +1322,87 @@ static void DrawBeamHalo(const Mat4 &viewProj) {
   glBindVertexArray(0);
   glDepthMask(GL_TRUE);
   glDisable(GL_BLEND);
+  glEnable(GL_CULL_FACE);
+}
+
+// Small water splash where each weapon hits the basin at the end of the show.
+// The crown and its jet come from the scene 2 splash shaders, scaled down to
+// the size of a weapon.
+static void DrawGunSplashes(const Mat4 &viewProj, float t) {
+  bool any = false;
+  for (int i = 0; i < (int)gGuns.size(); i++) {
+    const GunImpact im = GunImpactAt(i);
+    const float age = t - im.time;
+    if (age > 0.0f && age < 1.05f) { any = true; break; }
+  }
+  if (!any) return;
+
+  glUseProgram(gSplashCrownProg.handle);
+  gSplashCrownProg.m4("uViewProj", viewProj);
+  gSplashCrownProg.v3("uEyePos", gCam.eye);
+  gSplashCrownProg.v3("uSunDir", V3Norm(gFrameState.keyDir));
+  gSplashCrownProg.f1("uTime", t);
+  glActiveTexture(GL_TEXTURE0);
+  glBindTexture(GL_TEXTURE_2D, gFoamTex);
+
+  // Water is a thin sheet: draw both sides, blend, do not hide what is behind.
+  glDisable(GL_CULL_FACE);
+  glDepthMask(GL_FALSE);
+  glEnable(GL_BLEND);
+  glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+  glBindVertexArray(gSplashCrownVao);
+
+  const float life = 1.05f;
+  const float ySurf = kWaterLevel;
+  for (int i = 0; i < (int)gGuns.size(); i++) {
+    const GunImpact im = GunImpactAt(i);
+    const float age = t - im.time;
+    if (age < 0.0f || age > life) continue;
+    const float k = age / life;
+    // Shorter falls hit slower, so their splash is smaller.
+    const float strength = std::min(0.85f, 0.50f + 0.010f * im.speed);
+    const float size = 0.80f + 0.25f * std::min(im.speed / 35.0f, 1.0f);
+
+    gSplashCrownProg.v3("uCenter", V3(im.x, ySurf, im.z));
+    gSplashCrownProg.f1("uSeed", im.seed);
+    gSplashCrownProg.f1("uFoot", 0.0f);
+    // No ball to keep water out of: a zero-radius sphere far below the basin.
+    glUniform4f(gSplashCrownProg.loc("uBall"), im.x, -100.0f, im.z, 0.0f);
+
+    // Crown: a small bowl of water rises fast, then drops back.
+    const float rise = SmoothStep01(k / 0.14f) * (1.0f - SmoothStep01((k - 0.34f) / 0.60f));
+    if (rise > 0.001f) {
+      const float baseR = (0.22f + 0.34f * std::sqrt(k)) * size;
+      const float height = (0.30f + 0.011f * im.speed) * strength * size;
+      const float alpha = strength * 0.90f * (1.0f - SmoothStep01((k - 0.72f) / 0.28f));
+      gSplashCrownProg.f1("uRadius", baseR);
+      gSplashCrownProg.f1("uHeight", height);
+      gSplashCrownProg.f1("uRise", rise);
+      gSplashCrownProg.f1("uAlpha", alpha);
+      gSplashCrownProg.f1("uJet", 0.0f);
+      glDrawElements(GL_TRIANGLES, gSplashCrownIndexCount, GL_UNSIGNED_INT, nullptr);
+    }
+
+    // Jet: a thin central spout that follows a beat later.
+    const float jAge = age - 0.18f;
+    const float jLife = 0.80f;
+    if (jAge > 0.0f && jAge < jLife) {
+      const float jk = jAge / jLife;
+      const float jRise = SmoothStep01(jk / 0.30f) * (1.0f - SmoothStep01((jk - 0.45f) / 0.55f));
+      const float baseR = (0.22f + 0.34f * std::sqrt(k)) * size;
+      const float height = (0.30f + 0.011f * im.speed) * strength * size;
+      gSplashCrownProg.f1("uRadius", baseR * 0.58f);
+      gSplashCrownProg.f1("uHeight", height * 1.35f);
+      gSplashCrownProg.f1("uRise", jRise);
+      gSplashCrownProg.f1("uAlpha", strength * 0.85f * (1.0f - 0.55f * jk));
+      gSplashCrownProg.f1("uJet", 1.0f);
+      glDrawElements(GL_TRIANGLES, gSplashCrownIndexCount, GL_UNSIGNED_INT, nullptr);
+    }
+  }
+
+  glBindVertexArray(0);
+  glDisable(GL_BLEND);
+  glDepthMask(GL_TRUE);
   glEnable(GL_CULL_FACE);
 }
 
@@ -1375,6 +1572,43 @@ static void Setup() {
                             resolveAssetPath("shaders/range/shadow_frag.glsl").c_str());
   gHudProg = LinkProgram(resolveAssetPath("shaders/ps14/hud_vert.glsl").c_str(),
                          resolveAssetPath("shaders/range/hud_frag.glsl").c_str());
+
+  // Impact splashes reuse the scene 2 splash crown shaders.
+  gSplashCrownProg = LinkProgram(resolveAssetPath("shaders/ps14/splash_crown_vert.glsl").c_str(),
+                                 resolveAssetPath("shaders/ps14/splash_crown_frag.glsl").c_str());
+  gFoamTex = CreateFoamTexture();
+  {
+    const int kSeg = 96, kBand = 14;
+    std::vector<float> grid;
+    std::vector<unsigned int> idx;
+    for (int b = 0; b <= kBand; b++)
+      for (int sIdx = 0; sIdx <= kSeg; sIdx++) {
+        grid.push_back((float)sIdx / (float)kSeg);
+        grid.push_back((float)b / (float)kBand);
+      }
+    for (int b = 0; b < kBand; b++)
+      for (int sIdx = 0; sIdx < kSeg; sIdx++) {
+        unsigned int i0 = (unsigned int)(b * (kSeg + 1) + sIdx);
+        idx.push_back(i0); idx.push_back(i0 + kSeg + 1); idx.push_back(i0 + 1);
+        idx.push_back(i0 + 1); idx.push_back(i0 + kSeg + 1); idx.push_back(i0 + kSeg + 2);
+      }
+    gSplashCrownIndexCount = (int)idx.size();
+    glGenVertexArrays(1, &gSplashCrownVao);
+    glGenBuffers(1, &gSplashCrownVbo);
+    glBindVertexArray(gSplashCrownVao);
+    glBindBuffer(GL_ARRAY_BUFFER, gSplashCrownVbo);
+    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(grid.size() * sizeof(float)),
+                 grid.data(), GL_STATIC_DRAW);
+    glGenBuffers(1, &gSplashCrownEbo);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, gSplashCrownEbo);
+    glBufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)(idx.size() * sizeof(unsigned int)),
+                 idx.data(), GL_STATIC_DRAW);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 2 * sizeof(float), (void *)0);
+    glBindVertexArray(0);
+  }
+  glUseProgram(gSplashCrownProg.handle);
+  glUniform1i(gSplashCrownProg.loc("uFoamTex"), 0);
 
   CreateShadowTarget();
   CreateReflectionTarget(gWindowWidth / 2, gWindowHeight / 2);
@@ -1643,7 +1877,8 @@ static void RenderScene() {
   UploadFrameUniforms(gGunProg);
   DrawGuns(gCam.viewProj, false);
 
-  // additive beam halo last: no depth write
+  // impact splashes on the basin, then the additive beam halo (no depth write)
+  DrawGunSplashes(gCam.viewProj, t);
   DrawBeamHalo(gCam.viewProj);
 
   glBindVertexArray(0);
