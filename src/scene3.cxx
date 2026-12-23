@@ -313,7 +313,7 @@ static const float kMatSteel = 14.0f;
 static const float kMatKerb = 15.0f;
 static const float kMatConcrete = 16.0f;
 static const float kMatPaving = 17.0f;   // concrete slab footways
-static const Vec3 kConcreteGrey{0.270f, 0.274f, 0.280f};
+static const Vec3 kConcreteGrey{0.016f, 0.016f, 0.018f};
 
 static const Vec3 kWoodDark{0.165f, 0.115f, 0.085f};  
 static const Vec3 kWoodOld{0.230f, 0.180f, 0.140f};   
@@ -322,7 +322,7 @@ static const Vec3 kCable{0.055f, 0.050f, 0.055f};
 static const Vec3 kCableOld{0.085f, 0.075f, 0.070f};
 static const Vec3 kMetal{0.190f, 0.195f, 0.200f};   
 static const Vec3 kSteelGalv{0.252f, 0.261f, 0.273f}; 
-static const Vec3 kSteelArm{0.265f, 0.272f, 0.282f};  
+static const Vec3 kSteelArm{0.014f, 0.014f, 0.016f};  
 static const Vec3 kSteelPlate{0.560f, 0.545f, 0.505f};
 static const Vec3 kGravel{0.158f, 0.156f, 0.153f};  
 static const float kRoadX = 2.6f;    
@@ -1922,8 +1922,8 @@ static void BuildCrossStreet(const std::vector<PoleSpec> &lineA,
     }
   }
 
-  for (int i = 0; i <= 8; i++) {
-    float z = -56.0f + 14.0f * i;
+  for (int i = 0; i <= 10; i++) {
+    float z = -56.0f + 11.2f * i;
     if (std::fabs(z) < 10.0f) continue;   // leave the junction mouth clear
     nearLine.push_back({-6.0f, z, 12.0f, (i % 3) != 1, i == 2,
                         0.09f * ((i * 7) % 3 - 1), 0.07f * ((i * 5) % 3 - 1)});
@@ -2146,7 +2146,7 @@ static void BuildSceneGeometry() {
   AddPylon(48.0f, 140.0f, 26.0f);
   AddPylon(-60.0f, 172.0f, 31.0f);
   std::vector<PoleSpec> lineB;
-  for (int i = 0; i < 6; i++)
+  for (int i = 0; i < 12; i++)
     lineB.push_back({8.6f, 6.0f + 15.5f * i, 11.5f, i != 2 && i != 5, i == 1,
                      0.09f * ((i * 11) % 3 - 1), 0.07f * ((i * 3) % 3 - 1)});
   for (const PoleSpec &p : lineB) AddPole(p, true);
@@ -2627,16 +2627,36 @@ static void RenderResults() {
   glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
   char big[96], timeLine[128], hint[96];
+  char frameLine[160], gpuLine[128];
   std::snprintf(big, sizeof(big), "SCORE : %.0f", gResultsScore);
   std::snprintf(timeLine, sizeof(timeLine), "Time : %.1fs   Average FPS : %.1f",
                 gResultsElapsed, gResultsFps);
   std::snprintf(hint, sizeof(hint), "Scene 3 score");
+  // The average alone hides the stutter: repeat the run's spread and what the
+  // GPU actually spent on a frame next to it.
+  std::snprintf(frameLine, sizeof(frameLine),
+                "1%% low %.1f FPS   p99 %.2f ms   p99.9 %.2f ms", gStats.LowFps(),
+                gStats.PercentileMs(0.99), gStats.PercentileMs(0.999));
+  if (gGpu.Samples() > 0)
+    std::snprintf(gpuLine, sizeof(gpuLine), "GPU %.2f ms average over %lld frames",
+                  gGpu.AverageMs(), gGpu.Samples());
+  else
+    std::snprintf(gpuLine, sizeof(gpuLine), "GPU timing unavailable on this driver");
 
   float cx = 0.5f * (float)gWindowWidth;
   float cy = 0.5f * (float)gWindowHeight;
   RenderText(cx - (float)std::strlen(big) * 8.0f * 2.0f, cy - 42.0f, big, 4.0f);
   RenderText(cx - (float)std::strlen(timeLine) * 8.0f, cy + 30.0f, timeLine);
   RenderText(cx - (float)std::strlen(hint) * 8.0f, cy + 64.0f, hint);
+  // Narrow windows take a smaller face rather than running off the edge.
+  const float frameScale = std::min(
+      2.0f, ((float)gWindowWidth - 40.0f) / (8.0f * (float)std::strlen(frameLine)));
+  RenderText(cx - 4.0f * frameScale * (float)std::strlen(frameLine), cy + 98.0f,
+             frameLine, frameScale);
+  const float gpuScale = std::min(
+      2.0f, ((float)gWindowWidth - 40.0f) / (8.0f * (float)std::strlen(gpuLine)));
+  RenderText(cx - 4.0f * gpuScale * (float)std::strlen(gpuLine), cy + 132.0f,
+             gpuLine, gpuScale);
 }
 
 // -------------------------------------------------------------- render passes

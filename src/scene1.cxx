@@ -1652,16 +1652,38 @@ static void RenderResults() {
   glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
   char big[96], timeLine[128], hint[96];
+  char frameLine[160], gpuLine[128];
   std::snprintf(big, sizeof(big), "SCORE : %.0f", gResultsScore);
   std::snprintf(timeLine, sizeof(timeLine),
                 "Time : %.1fs   Average FPS : %.1f", gResultsElapsed, gResultsFps);
   std::snprintf(hint, sizeof(hint), "Scene 1 - Armory of the Abyss");
+  // The average alone hides the stutter: repeat the run's spread and what the
+  // GPU actually spent on a frame next to it.
+  std::snprintf(frameLine, sizeof(frameLine),
+                "1%% low %.1f FPS   p99 %.2f ms   p99.9 %.2f ms", gStats.LowFps(),
+                gStats.PercentileMs(0.99), gStats.PercentileMs(0.999));
+  if (gGpu.Samples() > 0)
+    std::snprintf(gpuLine, sizeof(gpuLine), "GPU %.2f ms average over %lld frames",
+                  gGpu.AverageMs(), gGpu.Samples());
+  else
+    std::snprintf(gpuLine, sizeof(gpuLine), "GPU timing unavailable on this driver");
 
   const float cx = 0.5f * (float)gWindowWidth;
   const float cy = 0.5f * (float)gWindowHeight;
   RenderText(cx - TextWidth(big, 6.0f) * 0.5f, cy - 40.0f, big, 6.0f);
   RenderText(cx - TextWidth(timeLine, 2.0f) * 0.5f, cy + 28.0f, timeLine, 2.0f);
   RenderText(cx - TextWidth(hint, 2.0f) * 0.5f, cy + 58.0f, hint, 2.0f);
+  // Narrow windows take a smaller face rather than running off the edge.
+  const float frameScale = std::min(
+      2.0f, ((float)gWindowWidth - 40.0f) /
+                std::max(TextWidth(frameLine, 1.0f), 1.0f));
+  RenderText(cx - TextWidth(frameLine, frameScale) * 0.5f, cy + 92.0f,
+             frameLine, frameScale);
+  const float gpuScale = std::min(
+      2.0f, ((float)gWindowWidth - 40.0f) /
+                std::max(TextWidth(gpuLine, 1.0f), 1.0f));
+  RenderText(cx - TextWidth(gpuLine, gpuScale) * 0.5f, cy + 126.0f,
+             gpuLine, gpuScale);
 }
 
 // -------------------------------------------------------- visual-test support
