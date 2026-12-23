@@ -43,7 +43,7 @@ Macro inspection: tracking a single disassembled receiver through the scanner ri
 
 ![Scene 1 — macro inspection](docs/screenshots/abyss_macro.png)
 
-The end of the drop: back at the flooded mirror basin, with the whole spiral and the amber galleries reflected in the rain-speckled water.
+The end of the show: back at the flooded mirror basin, with the fallen weapons, their small splashes and the amber galleries reflected in the rain-speckled water.
 
 ![Scene 1 — flooded mirror basin](docs/screenshots/abyss_basin.png)
 
