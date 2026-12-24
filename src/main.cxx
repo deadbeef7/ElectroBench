@@ -323,7 +323,7 @@ static void RenderResults(bool savedFlash) {
   ResultsRow rows[3] = {
       {"Scene 1  Abyss", gFusedOgScore, gFusedOgFps,
        gFusedOgScore > 0.0, 1.00f, 0.62f, 0.28f},
-      {"Scene 2  Ocean", gFusedTideScore, gFusedTideFps,
+      {"Scene 2  Dusk", gFusedTideScore, gFusedTideFps,
        gFusedTideRan, 0.36f, 0.76f, 1.00f},
       {"Scene 3  Lain", gFusedPoleScore, gFusedPoleFps,
        gFusedPoleRan, 0.95f, 0.78f, 0.46f},
