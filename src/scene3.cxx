@@ -1788,10 +1788,11 @@ static void AddLeafSpray(const Vec3 &c, const Vec3 &out, float R,
 
 static void AddFoliageLobe(const Vec3 &c, float rx, float ry, int sprays,
                            float cardR, const Vec3 &leafCol, unsigned int &rs,
-                           bool near) {
+                           bool nearTree) {
   // A recessed dark mass inside the lobe: gaps between the cards then read as
   // shade deep in the crown instead of showing sky through the tree.
-  AddLump(c, {rx * 0.54f, ry * 0.54f, rx * 0.54f}, near ? 8 : 6, near ? 5 : 4,
+  AddLump(c, {rx * 0.54f, ry * 0.54f, rx * 0.54f}, nearTree ? 8 : 6,
+          nearTree ? 5 : 4,
           Vec3Scale(leafCol, 0.40f), kMatLeaf, (unsigned int)rs ^ 0x9e37u,
           0.20f, 0.50f);
   const float kGolden = 2.39996323f;
@@ -1809,15 +1810,15 @@ static void AddFoliageLobe(const Vec3 &c, float rx, float ry, int sprays,
     // canopy from reading as one flat green sheet.
     const float upShade = 0.80f + 0.30f * (0.5f + 0.5f * dir.y);
     const float stray = 0.88f + 0.24f * TreeRand(rs);
-    const int leaves = near ? 5 + (int)(TreeRand(rs) * 3.0f)
-                            : 3 + (int)(TreeRand(rs) * 3.0f);
+    const int leaves = nearTree ? 5 + (int)(TreeRand(rs) * 3.0f)
+                                : 3 + (int)(TreeRand(rs) * 3.0f);
     AddLeafSpray(p, dir, cardR * (0.84f + 0.38f * TreeRand(rs)), leafCol,
                  upShade * stray, leaves, rs);
   }
 }
 
 static void AddTree(float cx, float cz, float th, float spread, float g,
-                    unsigned int seed, bool near) {
+                    unsigned int seed, bool nearTree) {
   unsigned int rs = seed * 2654435761u + 0x2545f491u;
   // Per-tree habit: some narrow and upright, some broad and spreading.
   const float habit = TreeRand(rs);
@@ -1853,9 +1854,10 @@ static void AddTree(float cx, float cz, float th, float spread, float g,
   struct Lobe { Vec3 c; float r, ry; };
   Lobe lobes[14];
   int lobeCount = 0;
-  const float cardR = near ? 0.36f + 0.07f * spread : 0.95f + 0.12f * spread;
-  const int limbs = near ? 5 + (int)(TreeRand(rs) * 3.0f)
-                         : 4 + (int)(TreeRand(rs) * 2.0f);
+  const float cardR =
+      nearTree ? 0.36f + 0.07f * spread : 0.95f + 0.12f * spread;
+  const int limbs = nearTree ? 5 + (int)(TreeRand(rs) * 3.0f)
+                             : 4 + (int)(TreeRand(rs) * 2.0f);
   for (int k = 0; k < limbs; k++) {
     const float a = twist + kTwoPi * (float)k / (float)limbs +
                     0.42f * (TreeRand(rs) - 0.5f);
@@ -1891,7 +1893,7 @@ static void AddTree(float cx, float cz, float th, float spread, float g,
                          fork.z + leanZ * 0.4f},
                         crownW * (0.46f + 0.10f * TreeRand(rs)),
                         crownH * (0.26f + 0.05f * TreeRand(rs))};
-  const int skirt = near ? 2 : 1;
+  const int skirt = nearTree ? 2 : 1;
   for (int k = 0; k < skirt && lobeCount < 14; k++) {
     const float a = twist + 1.9f +
                     kTwoPi * ((float)k + 0.37f) / (float)skirt +
@@ -1905,9 +1907,9 @@ static void AddTree(float cx, float cz, float th, float spread, float g,
   }
   for (int k = 0; k < lobeCount; k++) {
     const Lobe &L = lobes[k];
-    int sprays = near ? 46 : 15;
+    int sprays = nearTree ? 46 : 15;
     sprays = (int)((float)sprays * (0.82f + 0.34f * (L.r / crownW)));
-    AddFoliageLobe(L.c, L.r, L.ry, sprays, cardR, leafCol, rs, near);
+    AddFoliageLobe(L.c, L.r, L.ry, sprays, cardR, leafCol, rs, nearTree);
   }
 }
 
