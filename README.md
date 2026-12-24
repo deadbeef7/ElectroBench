@@ -210,6 +210,10 @@ Scene selection flags: `--og-only` runs just the Armory of the Abyss,
 `--scene-only` runs just the ocean scene,
 `--pole-only` runs just the power-line scene.
 
+Run `ElectroBench --help` (or `-h`) to print every option, environment variable,
+control and example. On Windows the `-mwindows` builds attach to the calling cmd
+console, so their console output shows in cmd as well.
+
 # Windows (MSYS2)
 
 On Windows the easiest route is [MSYS2](https://www.msys2.org/), which provides gcc, cmake and prebuilt SDL2/GLEW/GLU packages. The single binary builds and runs unmodified.

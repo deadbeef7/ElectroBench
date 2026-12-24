@@ -23,6 +23,12 @@
 #ifndef SDL_GL_SAMPLES
 #define SDL_GL_SAMPLES SDL_GL_MULTISAMPLESAMPLES
 #endif
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
 
 SDL_Window *window;
 SDL_GLContext glContext;
@@ -466,11 +472,139 @@ static void RunResultsScreen(const char *autoSavePath) {
   }
 }
 
+// ------------------------------------------------------------------ console
+// Windows -mwindows builds are GUI-subsystem programs: launched from cmd they
+// have no console and printf/fprintf go nowhere. Attach to the parent console
+// and point stdout/stderr at it, unless a stream was redirected to a file or
+// pipe (then the inherited handle is kept and redirection still works).
+#if defined(_WIN32)
+static bool StreamIsRedirected(HANDLE h) {
+  if (h == NULL || h == INVALID_HANDLE_VALUE) return false;
+  const DWORD type = GetFileType(h);
+  return type == FILE_TYPE_DISK || type == FILE_TYPE_PIPE;
+}
+
+static void EnsureConsoleOutput() {
+  if (GetConsoleWindow() != NULL) return;  // already has a console
+  const bool outRedirected = StreamIsRedirected(GetStdHandle(STD_OUTPUT_HANDLE));
+  const bool errRedirected = StreamIsRedirected(GetStdHandle(STD_ERROR_HANDLE));
+  if (outRedirected && errRedirected) return;
+  if (!AttachConsole(ATTACH_PARENT_PROCESS)) return;  // no parent console
+  if (!outRedirected) std::freopen("CONOUT$", "w", stdout);
+  if (!errRedirected) std::freopen("CONOUT$", "w", stderr);
+}
+#else
+static void EnsureConsoleOutput() {}
+#endif
+
+// --------------------------------------------------------------------- help
+static void PrintHelp(FILE *out) {
+  std::fputs(
+"ElectroBench - a three-scene OpenGL 3.3 benchmark for old and modern PCs.\n"
+"\n"
+"USAGE\n"
+"  ElectroBench [options]\n"
+"\n"
+"  Run from the repository root (or a folder with shaders/ and assets/) so the\n"
+"  shaders and models are found; the current folder wins over the executable\n"
+"  folder when it contains shaders/. With no options ElectroBench runs all\n"
+"  three scenes in order at 1280x720 borderless fullscreen, prints per-scene\n"
+"  results, then shows the fused results card.\n"
+"\n"
+"SCENES\n"
+"  1  Armory of the Abyss   60 s  264 MP5s in a helical core above a flooded mirror basin\n"
+"  2  Dusk Ocean            45 s  ocean, sky reflections and cloud light transport\n"
+"  3  Lain                  45 s  power-line corridor under a sun that lowers to an afterglow\n"
+"\n"
+"OPTIONS\n"
+"  Help\n"
+"    -h, --help             Show this help text and exit.\n"
+"\n"
+"  Scene selection\n"
+"    (no flag)              Run scenes 1, 2 and 3, then show the fused results card.\n"
+"    --og-only              Run only scene 1 (Armory of the Abyss), then exit.\n"
+"    --scene-only           Run only scene 2 (Dusk Ocean), then exit.\n"
+"    --pole-only            Run only scene 3 (Lain), then exit.\n"
+"\n"
+"  Window\n"
+"    --windowed             Run in a normal window, not borderless fullscreen.\n"
+"                           --screenshot and --width turn this on for you.\n"
+"    --width N              Set the scene window width to N pixels; the scene\n"
+"                           height follows its 16:9 aspect ratio. Also sets the\n"
+"                           results card width.\n"
+"    --height N             Set the results card window height to N pixels.\n"
+"\n"
+"  Screenshots and capture\n"
+"    --screenshot FILE      Write a frame straight from the framebuffer at the\n"
+"                           shot time (PPM, P6) and stop after the last shot.\n"
+"                           Scene 1 also accepts a % in FILE for the shot index.\n"
+"    --shot-time S          Time in seconds for the single --screenshot shot\n"
+"                           (default 3). Scenes start at 0 s unless --start-time.\n"
+"    --shot-times T1,T2,... Comma-separated times: write several frames in one\n"
+"                           run at those scene times, then stop.\n"
+"    --start-time T         Scene 1 only: start the scene clock at T seconds\n"
+"                           (jumps ahead, e.g. for a still capture).\n"
+"    --results-only         Do not run the scenes: draw the results card with\n"
+"                           fixed sample scores. With --screenshot FILE it is\n"
+"                           written to FILE as PNG, else to electrobench-results.png.\n"
+"    --dump-env             Scene 2 only: write the sky cubemap faces once as\n"
+"                           /tmp/env_<face>.ppm (faces x X y Y z Z).\n"
+"    --dump-shadow-map FILE Scene 3 only: write the sun shadow map once as a\n"
+"                           16-bit PGM and print the sun and world box values.\n"
+"\n"
+"  Output and diagnostics\n"
+"    --timings              Print a live per-second frame-time line while a\n"
+"                           scene runs (in addition to the end statistics).\n"
+"    --trace-assets         Print every resolved asset path as it loads.\n"
+"\n"
+"  Every run prints the version, the resolved shader paths, the display mode,\n"
+"  the renderer, each scene's time / average FPS / score, frame-time\n"
+"  statistics (1% low, p99, p99.9, GPU timer when the driver has it) and the\n"
+"  fused scores.\n"
+"\n"
+"ENVIRONMENT VARIABLES\n"
+"  ELECTROBENCH_MSAA=N      HDR antialiasing sample count: 4 selects hardware\n"
+"                           MSAA. Default (unset) uses custom 2x SSAA (4 samples\n"
+"                           per pixel).\n"
+"\n"
+"CONTROLS\n"
+"  ESC                      Quit the current scene, or close the results card.\n"
+"  S                        On the results card: save electrobench-results.png.\n"
+"  The results card closes by itself after a few seconds.\n"
+"\n"
+"SCORE\n"
+"  score = average FPS squared x 2. The fused results card shows the\n"
+"  average of the scene scores.\n"
+"\n"
+"EXIT STATUS\n"
+"  0  Finished normally (also when ESC quit during scene 1).\n"
+"  1  Failure: bad option value, SDL/GL setup failed, or no OpenGL 3.3 core\n"
+"     context on this device.\n"
+"\n"
+"WINDOWS CMD OUTPUT\n"
+"  The -mwindows builds attach to the calling cmd console so these lines show\n"
+"  in cmd. Redirecting (ElectroBench.exe --help > file.txt) still works.\n"
+"\n"
+"EXAMPLES\n"
+"  ElectroBench\n"
+"  ElectroBench --windowed\n"
+"  ElectroBench --og-only --screenshot shot.ppm --shot-time 6\n"
+"  ElectroBench --scene-only --width 960 --screenshot frame.ppm --shot-times 6,20,38\n"
+"  ElectroBench --pole-only --width 1280 --screenshot shot.ppm --shot-times 6,30,36\n"
+"  ElectroBench --results-only --screenshot results.png\n"
+"  ElectroBench --help\n",
+      out);
+}
+
 // --------------------------------------------------------------------- main
 int main(int argc, char **argv) {
+  EnsureConsoleOutput();
+  bool helpRequested = false;
   for (int i = 1; i < argc; i++) {
     std::string arg = argv[i];
-    if (arg == "--screenshot" && i + 1 < argc) {
+    if (arg == "--help" || arg == "-h") {
+      helpRequested = true;
+    } else if (arg == "--screenshot" && i + 1 < argc) {
       gShotPath = argv[++i];
       gWindowedMode = true;
     } else if (arg == "--windowed") {
@@ -495,6 +629,12 @@ int main(int argc, char **argv) {
     } else if (arg == "--results-only") {
       gResultsOnly = true;
     }
+  }
+
+  if (helpRequested) {
+    PrintHelp(stdout);
+    std::fflush(stdout);
+    return 0;
   }
 
   if (GunSceneParseArgs(argc, argv) != EXIT_SUCCESS) return EXIT_FAILURE;
