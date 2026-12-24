@@ -105,31 +105,6 @@ their own six maps for what they are, base colour (sRGB), tangent-space normal, 
 (parallax), ambient occlusion and roughness. The MP5 A2 model is CC BY 4.0 by Gintoki1234; see
 `assets/MP5_CREDITS.txt` for the attribution and the changes made for this project.
 
-- **The Helical Conveyor Core** — 264 weapons rise at 0.42 m/s on two counter-rotating helical
-  strands (5 windings, opposite rotation direction and handedness) while the whole core turns
-  around the central beam. The shaft wall is real geometry: twelve deep pilasters and a gallery
-  ledge every eight metres, board-formed concrete with pours, tie holes, water streaks, damp lower
-  courses and warm amber reveal strips tucked under each gallery in the recessed panels.
-- **Dynamic Exploded-Assembly Zones** — five horizontal laser-scanner rings (10, 22, 33.75, 46
-  and 56 m) are the gates. A weapon approaching a ring eases open (full separation within 0.45 m,
-  snapping back over the next 0.90 m), each of its five parts sliding apart — stock back, barrel
-  group forward, fore-end up, magazine down — with a slight twist, then closing again. All 264
-  guns are still five instanced draws: the per-part shift/yaw is a uniform on each part batch and
-  the explosion factor is a per-instance attribute that the shadow pass shares, so the separated
-  parts cast separated shadows.
-- **The Flooded Mirror Basin** — the floor at the foot of the shaft is a shallow film of
-  rain-pocked water over wet black concrete, with slab joints, puddles, concentric rain-impact
-  rings on a jittered grid, wind chop and glints. A half-resolution **planar reflection pass**
-  (mirrored about the water plane, drawn with the exploded guns, beam core and scanner rings)
-  is sampled through the rippled normal with a Fresnel mix, so grazing views go near-perfect mirror
-  and the whole ascending spiral, the beam and the amber galleries appear upside down in the basin.
-- **The 60 s script** — 0:00–0:15 *Reflection Sweep*: eye 14 cm above the water, skimming the
-  basin at 78° FOV while turning 103° and looking up at the low helix. 0:15–0:40 *Helix Ascent*:
-  spirals upward through the core and the weapon rings as they explode in the gates. 0:40–0:52
-  *Macro Inspection*: pulls into a close tracking shot of one disassembled receiver inside the
-  middle gate. 0:52–1:00 *Drop*: pulls out, tips down and plunges back to the basin, ending low
-  over the water again.
-
 Every frame is lit, shadowed, reflected and graded by hand-written GLSL 3.30 with HDR bloom, ACES
 tone mapping and custom 2x SSAA (4 samples per pixel; `ELECTROBENCH_MSAA=4` selects hardware MSAA instead).
 
