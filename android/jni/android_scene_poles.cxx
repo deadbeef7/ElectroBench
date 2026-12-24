@@ -188,13 +188,26 @@ static Program LinkProgram(const char *vsPath, const char *fsPath) {
 static const char *const gName = "ElectroBench - Scene 2 (Lain)";
 static const int WIDTH = 1280, HEIGHT = 720;
 static const float kGroundY = 0.0f;
-// Fixed sun. It used to creep down with simulated time, so the shadows (and the
-// sun disk in the sky) drifted on their own while the camera dollied. The
-// corridor is graded and lit for one late-afternoon angle, so it stays put.
-static Vec3 SunDir() {
-  const Vec3 s{0.30f, 0.20f, 0.93f};
-  return Vec3Norm(s);
+static double gSimTime = 0.0;
+
+// The sun's path across the 45 s run, matching the PC scene: it starts as an
+// afternoon sun high on the right of the corridor, swings down and left to a
+// low sunset position, and stays low just above the horizon while the sky turns
+// orange. Shadows follow it because the light matrix is rebuilt each frame.
+static Vec3 SunDirAt(float t) {
+  auto seg = [](float a, float b, float x) {
+    float f = (x - a) / (b - a);
+    if (f < 0.0f) f = 0.0f;
+    if (f > 1.0f) f = 1.0f;
+    return f * f * (3.0f - 2.0f * f);
+  };
+  const float azDeg = -18.0f + (10.0f - (-18.0f)) * seg(3.0f, 29.0f, t);
+  const float elevDeg = 24.0f + (2.5f - 24.0f) * seg(4.0f, 27.0f, t);
+  const float az = azDeg * 3.14159265f / 180.0f;
+  const float el = elevDeg * 3.14159265f / 180.0f;
+  return Vec3Norm({std::sin(az) * std::cos(el), std::sin(el), std::cos(az) * std::cos(el)});
 }
+static Vec3 SunDir() { return SunDirAt((float)gSimTime); }
 // The cross street's centreline, measured along the corridor. It sits in the
 // gap between the 6th and 7th poles of both main lines, so no pole ends up
 // standing in the junction itself.
@@ -238,7 +251,6 @@ static int gWindowWidth = WIDTH, gWindowHeight = HEIGHT;
 static int gFrame = 0, gFps = 0, gFrameAccum = 0;
 static double gFpsTimer = 0.0;
 static double gStartTime = 0.0;
-static double gSimTime = 0.0;      
 static bool gQuit = false;
 static bool gFusedDone = false;
 static bool gStandaloneScene = false;
@@ -2313,8 +2325,7 @@ static void CreateSunShadowResources() {
 }
 
 static void BuildSunShadowMap() {
-  if (!gSunShadowReady || !gSunShadowProg.handle || gSunShadowBuilt) return;
-  gSunShadowBuilt = true;
+  if (!gSunShadowReady || !gSunShadowProg.handle) return;
   UpdateSunLightMatrix(SunDir());
 
   glDisable(GL_BLEND);
@@ -2542,6 +2553,8 @@ static void DrawGrid(const Mat4 &view, const Vec3 &eye, double timeSec) {
   glUniform1f(gObjProg.loc("uShadowEnabled"), gSunShadowReady ? 1.0f : 0.0f);
   glUniform1f(gObjProg.loc("uShadowBias"), gSunShadowBias);
   glUniform1f(gObjProg.loc("uShadowNoffset"), 0.02f);
+  // The sun arcs, so rebuild the shadow map and its light matrix each frame.
+  BuildSunShadowMap();
   glUniformMatrix4fv(gObjProg.loc("uLightVP"), 1, GL_FALSE, gSunLightVP.data());
   // Two sampler types left on the default unit 0 is an INVALID_OPERATION at
   // draw time (the program has both a samplerCube and a sampler2D), which makes
