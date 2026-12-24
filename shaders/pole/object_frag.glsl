@@ -267,13 +267,15 @@ Surface makeSurface(float m, vec3 P, float foot, float dayW) {
                         * (1.0 - smoothstep(0.70, 0.86, patchZone));
         s.albedo = mix(s.albedo, s.albedo * 0.60, patchMask * 0.80);
 
-        // Long hairline cracks, stretched along the carriageway.
+        // Long hairline cracks, stretched along the carriageway. Albedo only:
+        // a height step at the crack edge tilts the normal, and the damp road
+        // then catches the sky as a bright line along every crack.
         float crackN = abs(vnoise(vec2(P.x * 2.9 + sin(P.z * 0.7) * 1.3,
                                       P.z * 0.22)) - 0.5);
         float crackMask = smoothstep(0.38, 0.62, vnoise(P.xz * 0.13 + 31.0))
                         * (1.0 - smoothstep(0.018, 0.055, foot));
-        float crack = (1.0 - smoothstep(0.0, 0.020, crackN)) * crackMask;
-        s.albedo *= 1.0 - 0.60 * crack;
+        float crack = (1.0 - smoothstep(0.0, 0.012, crackN)) * crackMask;
+        s.albedo *= 1.0 - 0.72 * crack;
 
         float joint = 1.0 - 0.10 * exp(-pow(fract(P.z * 0.238) / 0.05, 2.0));
         s.albedo *= joint;
@@ -299,11 +301,12 @@ Surface makeSurface(float m, vec3 P, float foot, float dayW) {
 
         s.rough = mix(0.88, 0.24, damp) * mix(1.0, 0.76, patchMask);
         s.f0 = mix(vec3(0.035), vec3(0.014), damp);   // wet = water interface
-        // Coarse aggregate, cracks and the tar patch; flattened where wet.
+        // Coarse aggregate and the tar patch; flattened where wet. Cracks stay
+        // out of the height field so they never glow.
         s.height = (0.0032 * (n - 0.5)
                   + 0.0020 * (nLong - 0.5) * gLong
                   + 0.0016 * (vnoise(P.xz * 11.0) - 0.5) * gRoad
-                  - 0.0065 * crack + 0.0040 * patchMask)
+                  + 0.0040 * patchMask)
                  * mix(1.0, 0.15, damp);
     } else if (m == kMatLine) {
         float wear = octaveRes(foot, 6.0);
@@ -391,7 +394,8 @@ Surface makeSurface(float m, vec3 P, float foot, float dayW) {
         float cement = vnoise(vec2(P.x * 3.1, P.z * 0.85));
         float weather = vnoise(vec2(P.z * 0.6, P.y * 3.0));
         s.albedo *= 0.82 + 0.26 * cement + 0.12 * (weather - 0.5);
-        // Cast kerb sections meet at a joint every 1.25 m.
+        // Cast kerb sections meet at a joint every 1.25 m. The joint is a
+        // dark seam only; no height step, so its edge cannot catch the sky.
         float kseg = abs(fract(P.z * 0.8) - 0.5) * 2.0;
         float kjoint = 1.0 - smoothstep(0.02, 0.08, kseg);
         s.albedo *= 1.0 - 0.50 * kjoint;
@@ -401,7 +405,7 @@ Surface makeSurface(float m, vec3 P, float foot, float dayW) {
             s.albedo = mix(s.albedo, s.albedo * 1.70 + vec3(0.020),
                            stones * gKerb * 0.70);
         }
-        s.height = 0.0026 * (cement - 0.5) - 0.0050 * kjoint
+        s.height = 0.0026 * (cement - 0.5)
                  + 0.0011 * (smoothstep(0.62, 0.86, agg) - 0.3) * gKerb;
         float gz = 1.0 - clamp(P.y / 0.16, 0.0, 1.0);
         s.albedo = mix(s.albedo, vec3(0.115, 0.100, 0.080),
@@ -412,20 +416,22 @@ Surface makeSurface(float m, vec3 P, float foot, float dayW) {
         s.f0 = mix(vec3(0.04), vec3(0.020), wet);
     } else if (m == kMatPaving) {
         // Concrete slab footway: joint grid, mottled cement, moss in the joints.
+        // The joints are dark, narrow seams with no height step, so the slab
+        // edges stay dark instead of catching the low sun as bright lines.
         float jx = abs(fract(P.x * 1.15 + 0.5) - 0.5) * 2.0;
         float jz = abs(fract(P.z * 0.85) - 0.5) * 2.0;
         float joint = min(jx, jz);
-        float jointLine = 1.0 - smoothstep(0.0, 0.085, joint);
+        float jointLine = 1.0 - smoothstep(0.0, 0.055, joint);
         float tone = vnoise(P.xz * 0.8 + 4.0);
         float stain = vnoise(P.xz * 2.4 + 9.0);
         float gAgg = octaveRes(foot, 38.0);
         float agg = gAgg > 0.02 ? vnoise(P.xz * 38.0) : 0.5;
         s.albedo *= 0.80 + 0.26 * tone + 0.12 * (stain - 0.5);
         s.albedo = mix(s.albedo, s.albedo * 1.06 + 0.015, (agg - 0.5) * 0.6 * gAgg);
-        s.albedo = mix(s.albedo, vec3(0.072, 0.086, 0.052), jointLine * 0.55);
+        s.albedo = mix(s.albedo, vec3(0.040, 0.048, 0.030), jointLine * 0.75);
         s.albedo = mix(s.albedo, s.albedo * 0.72 + vec3(0.012, 0.010, 0.008),
                        smoothstep(0.60, 0.95, stain) * 0.45);
-        s.height = 0.0035 * (tone - 0.5) - 0.0045 * jointLine;
+        s.height = 0.0035 * (tone - 0.5);
         s.rough = 0.88;
     } else if (m == kMatLeaf) {
         // Foliage: each leaf card already carries its own tint and a crown-
