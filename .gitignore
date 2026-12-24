@@ -12,6 +12,7 @@ build-*/
 *.ppm
 scratch_*.py
 __pycache__/
+dist/
 
 # Audit/dev scripts (untracked per request)
 scripts/

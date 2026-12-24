@@ -24,6 +24,8 @@
 
 #include "../lib/asset_path.hxx"
 #include "../lib/framestats.hxx"
+#include "../lib/hardware.hxx"
+#include "../lib/runreport.hxx"
 #include "post.hxx"
 
 extern bool gWindowedMode;
@@ -194,16 +196,7 @@ static void Mat4LookAt(Mat4 &m, const Vec3 &eye, const Vec3 &center, const Vec3 
 
 // --------------------------------------------------------------- file helpers
 static char *ReadTextFile(const char *filename) {
-  FILE *f = std::fopen(filename, "rb");
-  if (!f) return nullptr;
-  std::fseek(f, 0, SEEK_END);
-  long size = std::ftell(f);
-  std::fseek(f, 0, SEEK_SET);
-  char *buf = (char *)std::malloc((size_t)size + 1);
-  size_t rd = std::fread(buf, 1, (size_t)size, f);
-  buf[rd] = '\0';
-  std::fclose(f);
-  return buf;
+  return readAssetTextMalloc(filename);
 }
 
 static double NowSeconds() {
@@ -1659,6 +1652,15 @@ static void RenderResults() {
       2.0f, ((float)gWindowWidth - 40.0f) / (8.0f * (float)std::strlen(gpuLine)));
   RenderText(cx - 4.0f * gpuScale * (float)std::strlen(gpuLine), cy + 132.0f,
              gpuLine, gpuScale);
+  if (runreport::compareValid()) {
+    char cmp[160];
+    runreport::formatCompare(cmp, sizeof(cmp));
+    const float cmpScale = std::min(
+        2.0f, ((float)gWindowWidth - 40.0f) /
+                  std::max(8.0f * (float)std::strlen(cmp), 1.0f));
+    RenderText(cx - 4.0f * cmpScale * (float)std::strlen(cmp), cy + 166.0f, cmp,
+               cmpScale);
+  }
 }
 
 static void WriteScreenshotPPM(const char *path);
@@ -1776,6 +1778,9 @@ static void RenderScene() {
                   gGpu.AverageMs(),
                   1000.0 / (fps > 0.0 ? fps : 1.0) - gGpu.AverageMs());
     std::fflush(stdout);
+    runreport::recordSceneResult(1, score, fps, gStats, gGpu, gWindowWidth,
+                                 gWindowHeight);
+    if (gStandaloneScene) runreport::finalizeRun("scene2", score);
     gFusedTideScore = score;
     gFusedTideFps = fps;
     gResultsElapsed = elapsed;
@@ -1921,7 +1926,15 @@ int RunOceanScene(bool *gaveUpOut) {
     return EXIT_FAILURE;
   }
 
-  std::printf("Renderer: %s | %s\n", glGetString(GL_RENDERER), glGetString(GL_VERSION));
+  {
+    const char *gpuRenderer = (const char *)glGetString(GL_RENDERER);
+    const char *gpuVendor = (const char *)glGetString(GL_VENDOR);
+    const char *gpuVersion = (const char *)glGetString(GL_VERSION);
+    hardware::recordGpu(gpuRenderer, gpuVendor, gpuVersion);
+    std::printf("GPU: %s | %s | %s\n", gpuRenderer ? gpuRenderer : "(unknown)",
+                gpuVendor ? gpuVendor : "(unknown)",
+                gpuVersion ? gpuVersion : "(unknown)");
+  }
 
   Setup();
 

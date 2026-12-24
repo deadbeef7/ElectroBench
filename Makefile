@@ -34,7 +34,19 @@ else
     OBJDIR := $(BUILD)
 endif
 
-OBJS := $(OBJDIR)/main.o $(OBJDIR)/scene1.o $(OBJDIR)/scene2.o $(OBJDIR)/scene3.o
+# Shaders and assets are packed into the executable, so the binary runs on its
+# own without the shaders/ and assets/ folders (see lib/embedded_assets.hxx).
+# tools/embed_assets.cxx writes the blob, the lookup table and an assembly
+# stub into build/embedded_assets/; the stub becomes $(OBJDIR)/embedded_assets.o.
+EMBED_DIR := $(BUILD)/embedded_assets
+EMBED_TOOL = $(BUILD)/embed_assets$(if $(filter windows,$(PLATFORM)),.exe,)
+EMBED_STAMP := $(EMBED_DIR)/embedded_assets.stamp
+EMBED_INC := $(EMBED_DIR)/embedded_assets_table.inc
+EMBED_ASM := $(EMBED_DIR)/embedded_assets.S
+ASSET_SOURCES := $(wildcard shaders/*/*) $(wildcard assets/*)
+
+OBJS := $(OBJDIR)/main.o $(OBJDIR)/scene1.o $(OBJDIR)/scene2.o $(OBJDIR)/scene3.o \
+        $(OBJDIR)/embedded_assets.o
 
 BIN = $(BUILD)/ElectroBench$(STATIC_SUFFIX)
 
@@ -161,10 +173,29 @@ $(OBJDIR):
 	mkdir -p $@
 
 # ------------------------------------------------------------
+# Embedded shaders and assets
+# ------------------------------------------------------------
+
+$(EMBED_TOOL): tools/embed_assets.cxx | $(OBJDIR)
+	$(CXX) -std=c++17 -O2 $< -o $@
+
+$(EMBED_STAMP): $(EMBED_TOOL) $(ASSET_SOURCES)
+	@mkdir -p $(EMBED_DIR)
+	./$(EMBED_TOOL) $(EMBED_DIR) $(PLATFORM)
+	@touch $@
+
+$(EMBED_INC): $(EMBED_STAMP) ;
+
+$(EMBED_ASM): $(EMBED_STAMP) ;
+
+$(OBJDIR)/embedded_assets.o: $(EMBED_ASM) $(EMBED_STAMP) | $(OBJDIR)
+	$(CXX) -c $(EMBED_ASM) -o $@
+
+# ------------------------------------------------------------
 # ElectroBench (the single binary: scenes 1-3)
 # ------------------------------------------------------------
 
-$(OBJDIR)/main.o: src/main.cxx src/font_atlas.hxx | $(OBJDIR)
+$(OBJDIR)/main.o: src/main.cxx src/font_atlas.hxx $(EMBED_STAMP) | $(OBJDIR)
 	$(CXX) $(CPPFLAGS) $(PKG_CFLAGS) $(GLEW_CFLAGS) $(CXXFLAGS) -c $< -o $@
 
 # The GL 3.3 scenes all include src/post.hxx (the shared HDR camera
@@ -172,13 +203,13 @@ $(OBJDIR)/main.o: src/main.cxx src/font_atlas.hxx | $(OBJDIR)
 # the pipeline's shaders relinks the executable from stale objects and the
 # scenes keep running the previous revision of the composite - which looks
 # exactly like the change having no effect.
-$(OBJDIR)/scene1.o: src/scene1.cxx src/font_atlas.hxx src/post.hxx | $(OBJDIR)
+$(OBJDIR)/scene1.o: src/scene1.cxx src/font_atlas.hxx src/post.hxx $(EMBED_STAMP) | $(OBJDIR)
 	$(CXX) $(CPPFLAGS) $(PKG_CFLAGS) $(GLEW_CFLAGS) $(CXXFLAGS) -c $< -o $@
 
-$(OBJDIR)/scene2.o: src/scene2.cxx src/font_atlas.hxx src/post.hxx | $(OBJDIR)
+$(OBJDIR)/scene2.o: src/scene2.cxx src/font_atlas.hxx src/post.hxx $(EMBED_STAMP) | $(OBJDIR)
 	$(CXX) $(CPPFLAGS) $(PKG_CFLAGS) $(GLEW_CFLAGS) $(CXXFLAGS) -c $< -o $@
 
-$(OBJDIR)/scene3.o: src/scene3.cxx src/font_atlas.hxx src/post.hxx | $(OBJDIR)
+$(OBJDIR)/scene3.o: src/scene3.cxx src/font_atlas.hxx src/post.hxx $(EMBED_STAMP) | $(OBJDIR)
 	$(CXX) $(CPPFLAGS) $(PKG_CFLAGS) $(GLEW_CFLAGS) $(CXXFLAGS) -c $< -o $@
 
 $(BIN): $(OBJS) | $(OBJDIR)
@@ -207,6 +238,22 @@ clean: clean-obsolete
 .PHONY: run
 run: $(BIN)
 	./$(BIN)
+
+# ------------------------------------------------------------
+# AppImage (Linux x86_64, self-contained; assets are embedded)
+# ------------------------------------------------------------
+
+.PHONY: appimage
+appimage: $(BIN)
+	./packaging/build-appimage.sh
+
+# ------------------------------------------------------------
+# Windows portable ZIP (MSYS2 shell, self-contained; assets are embedded)
+# ------------------------------------------------------------
+
+.PHONY: windows-zip
+windows-zip:
+	./packaging/build-windows.sh
 
 # ------------------------------------------------------------
 # Info

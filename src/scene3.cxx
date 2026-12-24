@@ -27,6 +27,8 @@
 
 #include "../lib/asset_path.hxx"
 #include "../lib/framestats.hxx"
+#include "../lib/hardware.hxx"
+#include "../lib/runreport.hxx"
 #include "post.hxx"
 
 extern bool gWindowedMode;
@@ -136,24 +138,15 @@ static GLuint CompileShader(GLenum type, const char *src, const char *name) {
 }
 
 static Program LinkProgram(const char *vsPath, const char *fsPath) {
-  FILE *f = std::fopen(vsPath, "rb");
-  if (!f) { std::fprintf(stderr, "pole scene: cannot open %s\n", vsPath); return {}; }
-  std::string vs;
-  {
-    char buf[8192];
-    size_t n;
-    while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0) vs.append(buf, n);
+  std::string vs, fs;
+  if (!readAssetText(vsPath, vs)) {
+    std::fprintf(stderr, "pole scene: cannot open %s\n", vsPath);
+    return {};
   }
-  std::fclose(f);
-  f = std::fopen(fsPath, "rb");
-  if (!f) { std::fprintf(stderr, "pole scene: cannot open %s\n", fsPath); return {}; }
-  std::string fs;
-  {
-    char buf[8192];
-    size_t n;
-    while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0) fs.append(buf, n);
+  if (!readAssetText(fsPath, fs)) {
+    std::fprintf(stderr, "pole scene: cannot open %s\n", fsPath);
+    return {};
   }
-  std::fclose(f);
 
   Program p;
   p.handle = glCreateProgram();
@@ -2793,6 +2786,15 @@ static void RenderResults() {
       2.0f, ((float)gWindowWidth - 40.0f) / (8.0f * (float)std::strlen(gpuLine)));
   RenderText(cx - 4.0f * gpuScale * (float)std::strlen(gpuLine), cy + 132.0f,
              gpuLine, gpuScale);
+  if (runreport::compareValid()) {
+    char cmp[160];
+    runreport::formatCompare(cmp, sizeof(cmp));
+    const float cmpScale = std::min(
+        2.0f, ((float)gWindowWidth - 40.0f) /
+                  std::max(8.0f * (float)std::strlen(cmp), 1.0f));
+    RenderText(cx - 4.0f * cmpScale * (float)std::strlen(cmp), cy + 166.0f, cmp,
+               cmpScale);
+  }
 }
 
 // -------------------------------------------------------------- render passes
@@ -3277,6 +3279,9 @@ static void RenderScene() {
                   gGpu.AverageMs(),
                   1000.0 / (fps > 0.0 ? fps : 1.0) - gGpu.AverageMs());
     std::fflush(stdout);
+    runreport::recordSceneResult(2, score, fps, gStats, gGpu, gWindowWidth,
+                                 gWindowHeight);
+    if (gStandaloneScene) runreport::finalizeRun("scene3", score);
     gFusedPoleScore = score;
     gFusedPoleFps = fps;
     gResultsElapsed = elapsed;
@@ -3500,7 +3505,15 @@ int RunPoleScene(bool *gaveUpOut) {
     return EXIT_FAILURE;
   }
 
-  std::printf("Renderer: %s | %s\n", glGetString(GL_RENDERER), glGetString(GL_VERSION));
+  {
+    const char *gpuRenderer = (const char *)glGetString(GL_RENDERER);
+    const char *gpuVendor = (const char *)glGetString(GL_VENDOR);
+    const char *gpuVersion = (const char *)glGetString(GL_VERSION);
+    hardware::recordGpu(gpuRenderer, gpuVendor, gpuVersion);
+    std::printf("GPU: %s | %s | %s\n", gpuRenderer ? gpuRenderer : "(unknown)",
+                gpuVendor ? gpuVendor : "(unknown)",
+                gpuVersion ? gpuVersion : "(unknown)");
+  }
 
   Setup();
 

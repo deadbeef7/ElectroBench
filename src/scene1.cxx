@@ -22,6 +22,8 @@
 
 #include "../lib/asset_path.hxx"
 #include "../lib/framestats.hxx"
+#include "../lib/hardware.hxx"
+#include "../lib/runreport.hxx"
 #include "post.hxx"
 
 extern bool gWindowedMode;
@@ -37,6 +39,9 @@ enum LodePNGColorType { LCT_GREY = 0, LCT_RGB = 2, LCT_PALETTE = 3,
 unsigned lodepng_decode_file(unsigned char **out, unsigned *w, unsigned *h,
                              const char *filename, LodePNGColorType colorType,
                              unsigned bitdepth);
+unsigned lodepng_decode_memory(unsigned char **out, unsigned *w, unsigned *h,
+                               const unsigned char *in, size_t insize,
+                               LodePNGColorType colorType, unsigned bitdepth);
 
 // ------------------------------------------------------------------ constants
 #define NAME "ElectroBench - Scene 1 (Armory of the Abyss)"
@@ -169,16 +174,7 @@ static void Mat4Model(Mat4 &m, const Vec3 &pos, float yaw, float roll,
 
 // ------------------------------------------------------------------- helpers
 static char *ReadTextFile(const char *filename) {
-  FILE *f = std::fopen(filename, "rb");
-  if (!f) return nullptr;
-  std::fseek(f, 0, SEEK_END);
-  long size = std::ftell(f);
-  std::fseek(f, 0, SEEK_SET);
-  char *buf = (char *)std::malloc((size_t)size + 1);
-  size_t rd = std::fread(buf, 1, (size_t)size, f);
-  buf[rd] = '\0';
-  std::fclose(f);
-  return buf;
+  return readAssetTextMalloc(filename);
 }
 
 static double NowSeconds() {
@@ -250,9 +246,15 @@ static Program LinkProgram(const char *vsPath, const char *fsPath) {
 
 // ---------------------------------------------------------------- textures
 static GLuint LoadPngTexture(const char *path, bool srgb) {
+  std::vector<unsigned char> bytes;
+  if (!readAssetBinary(path, bytes)) {
+    std::fprintf(stderr, "Cannot read texture %s\n", path);
+    std::exit(EXIT_FAILURE);
+  }
   unsigned char *rgba = nullptr;
   unsigned w = 0, h = 0;
-  unsigned err = lodepng_decode_file(&rgba, &w, &h, path, LCT_RGBA, 8);
+  unsigned err = lodepng_decode_memory(&rgba, &w, &h, bytes.data(), bytes.size(),
+                                       LCT_RGBA, 8);
   if (err != 0 || !rgba) {
     std::fprintf(stderr, "Cannot decode texture %s (%u)\n", path, err);
     std::exit(EXIT_FAILURE);
@@ -324,8 +326,8 @@ struct GunMesh {
 };
 
 static GunMesh LoadGunMesh(const char *path, float targetLength) {
-  FILE *f = std::fopen(path, "rb");
-  if (!f) {
+  std::string content;
+  if (!readAssetText(path, content)) {
     std::fprintf(stderr, "Cannot open OBJ %s\n", path);
     std::exit(EXIT_FAILURE);
   }
@@ -348,7 +350,17 @@ static GunMesh LoadGunMesh(const char *path, float targetLength) {
   };
 
   char line[1024];
-  while (std::fgets(line, sizeof(line), f)) {
+  // The OBJ comes from disk or the embedded copy; walk it line by line.
+  const char *cursor = content.c_str();
+  while (*cursor) {
+    size_t len = 0;
+    while (cursor[len] && cursor[len] != '\n' && len + 1 < sizeof(line)) len++;
+    std::memcpy(line, cursor, len);
+    line[len] = '\0';
+    const char *next = cursor + len;
+    while (*next && *next != '\n') next++;
+    if (*next == '\n') next++;
+    cursor = next;
     if (line[0] == 'v' && line[1] == ' ') {
       float x, y, z;
       if (std::sscanf(line, "v %f %f %f", &x, &y, &z) == 3) positions.push_back(V3(x, y, z));
@@ -393,7 +405,6 @@ static GunMesh LoadGunMesh(const char *path, float targetLength) {
       }
     }
   }
-  std::fclose(f);
 
   if (positions.empty() || tris.empty()) {
     std::fprintf(stderr, "OBJ %s has no usable geometry\n", path);
@@ -1849,6 +1860,9 @@ static void RenderScene() {
                   gGpu.AverageMs(),
                   1000.0 / (fps > 0.0 ? fps : 1.0) - gGpu.AverageMs());
     std::fflush(stdout);
+    runreport::recordSceneResult(0, score, fps, gStats, gGpu, gWindowWidth,
+                                 gWindowHeight);
+    if (gStandaloneScene) runreport::finalizeRun("scene1", score);
     gFusedOgScore = score;
     gFusedOgFps = fps;
     gResultsElapsed = elapsed;
@@ -1954,6 +1968,13 @@ static void RenderResults() {
                 std::max(TextWidth(gpuLine, 1.0f), 1.0f));
   RenderText(cx - TextWidth(gpuLine, gpuScale) * 0.5f, cy + 126.0f,
              gpuLine, gpuScale);
+  if (runreport::compareValid()) {
+    char cmp[160];
+    runreport::formatCompare(cmp, sizeof(cmp));
+    const float cmpScale = std::min(
+        2.0f, ((float)gWindowWidth - 40.0f) / std::max(TextWidth(cmp, 1.0f), 1.0f));
+    RenderText(cx - TextWidth(cmp, cmpScale) * 0.5f, cy + 166.0f, cmp, cmpScale);
+  }
 }
 
 // -------------------------------------------------------- visual-test support
@@ -2106,7 +2127,15 @@ int RunGunScene(bool *gaveUpOut) {
     std::fprintf(stderr, "glewInit failed: %s\n", glewGetErrorString(glewError));
     return EXIT_FAILURE;
   }
-  std::printf("Renderer: %s | %s\n", glGetString(GL_RENDERER), glGetString(GL_VERSION));
+  {
+    const char *gpuRenderer = (const char *)glGetString(GL_RENDERER);
+    const char *gpuVendor = (const char *)glGetString(GL_VENDOR);
+    const char *gpuVersion = (const char *)glGetString(GL_VERSION);
+    hardware::recordGpu(gpuRenderer, gpuVendor, gpuVersion);
+    std::printf("GPU: %s | %s | %s\n", gpuRenderer ? gpuRenderer : "(unknown)",
+                gpuVendor ? gpuVendor : "(unknown)",
+                gpuVersion ? gpuVersion : "(unknown)");
+  }
 
   Setup();
 

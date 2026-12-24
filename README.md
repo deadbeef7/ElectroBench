@@ -80,6 +80,11 @@ The one binary lands in `build/` :
 ./build/ElectroBench.exe      # Windows (MSYS2)
 ```
 
+The binary is self-contained: `tools/embed_assets.cxx` packs every shader and asset into
+it at build time (`build/embedded_assets/`), so `ElectroBench` runs without the `shaders/`
+and `assets/` folders. A copy on disk still wins when one exists (the current folder,
+then the executable's folder), so shader and asset edits need no rebuild.
+
 ## Static build
 
 Pass `STATIC=1` to link everything statically (`-static -static-libgcc -static-libstdc++` + static
@@ -95,6 +100,36 @@ static build also defines `GLEW_STATIC` and uses the static GLEW archive, so its
 `-static-libgcc -static-libstdc++ -lopengl32 -lglu32 -lSDL2main -lSDL2 -mwindows` (plus the
 `pkg-config --static` dependency flags) — no DLLs are needed next to the exe. The static build keeps
 its objects under `build/static/`, separate from the normal DLL-linked objects.
+The static script (`static-build-x86-mingw32.sh`) packs the shaders and assets into the
+exe the same way as the Makefile.
+
+## AppImage (Linux)
+
+```sh
+make appimage            # -> dist/ElectroBench-x86_64.AppImage
+```
+
+`packaging/build-appimage.sh` builds the binary, copies it with the needed shared
+libraries (SDL2, GLEW, ...) into an AppDir with `AppRun`, the `.desktop` file and the
+icon, and runs `appimagetool` (downloaded to `~/.cache/electrobench/` on first use and
+extracted, so FUSE is not needed). Shaders and assets are already inside the binary,
+so the AppImage is one self-contained file. `SKIP_BUILD=1` packages an already-built
+`build/ElectroBench`.
+
+## Windows portable ZIP
+
+```sh
+./packaging/build-windows.sh   # or: make windows-zip  (in an MSYS2 MinGW shell)
+```
+
+`packaging/build-windows.sh` builds `build/ElectroBench.exe`, copies it with the needed
+MinGW DLLs (SDL2, GLEW, ...) and `LICENSE.txt` into `dist/ElectroBench-windows-<arch>/`,
+and zips it to `dist/ElectroBench-windows-<arch>.zip` (`x64` or `x86`). Shaders and
+assets are already inside the exe, so the folder runs on a PC without MSYS2 and without
+`shaders/` or `assets/`. `SKIP_BUILD=1` packages an already-built exe; `STATIC=1` builds
+`make STATIC=1` and zips the static `ElectroBench-static.exe` with no DLLs at all.
+The GitHub Actions workflow `.github/workflows/windows.yml` builds this ZIP and uploads
+it as an artifact on every push and pull request.
 
 # Scene 1 — Armory of the Abyss (264 MP5s)
 
@@ -164,12 +199,38 @@ p99/p99.9 frame times are reported alongside it. The GPU figures come from
 wall-clock frame time shows whether a scene is CPU- or GPU-bound. Drivers without
 timer queries simply omit the GPU line.
 
+# Hardware info, history and JSON
+
+On start ElectroBench prints the CPU name, thread count, RAM and OS
+(`Hardware: CPU ... (8 threads) | RAM 16.0 GB | OS ...`). Each scene prints the GPU
+renderer, vendor and driver version as soon as its OpenGL context is up
+(`GPU: ... | ... | ...`) and the values are stored for the JSON export.
+
+Every finished run (all scenes, or a single-scene run) is appended to a history file in
+the per-user data folder (`~/.local/share/deadbeef7/ElectroBench/history.tsv` on Linux,
+`%APPDATA%\deadbeef7\ElectroBench\history.tsv` on Windows; the console prints the
+path). The new run is compared with the previous run of the same mode and resolution,
+and the change is printed in the console and shown on the results card:
+
+```
+History: previous scene 3 run 22 on 2026-12-24 10:04 -> now 21 (-4.1%)
+History: saved to /home/user/.local/share/deadbeef7/ElectroBench/history.tsv
+```
+
+`--json FILE` writes the finished run to FILE as JSON: version, timestamp, mode,
+average score, resolution, hardware (CPU, threads, RAM, OS, GPU renderer/vendor/driver),
+per-scene score/FPS/frame time statistics (1% low, p99, p99.9, GPU ms) and the
+previous-run score with the percent change.
+
 # The results screen
 
 When all scenes have finished, the benchmark shows a results card: the average score,
-a **bar per scene** scaled to the fastest one, each scene's score and average FPS, and
-a one-line explanation of the formula. Press `S` to write the card to
-`electrobench-results.png` (useful for sharing a run), or `ESC` to exit.
+a **bar per scene** scaled to the fastest one, each scene's score and average FPS, the
+change from the previous run (`vs last run: +5.2%`), and a one-line explanation of the
+formula. Below the bars is a **frame-time graph per scene** (frame time over the run,
+colored like its bar, with the average as a white line and a 0..3x-average scale so
+hitches show). Press `S` to write the card to `electrobench-results.png` (useful for
+sharing a run), or `ESC` to exit.
 
 `--results-only --width 1280 --height 720 --screenshot FILE` renders the card once
 with sample scores and writes it to FILE without running the scenes or waiting for a

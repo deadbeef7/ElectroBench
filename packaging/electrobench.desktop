@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=ElectroBench
+GenericName=PC Benchmark
+Comment=Three-scene OpenGL 3.3 benchmark: Armory of the Abyss, Dusk Ocean and Lain
+Exec=ElectroBench
+Icon=electrobench
+Categories=System;Monitor;
+Terminal=false

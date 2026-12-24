@@ -26,6 +26,12 @@ pacman -U --noconfirm mingw-w64-i686-glew-2.2.0-3-any.pkg.tar.zst
 
 mkdir -p build/static
 
+# Pack shaders/ and assets/ into the exe (see tools/embed_assets.cxx). The
+# generator is a host tool, so it is built without -Dmain=SDL_main.
+g++ -std=c++17 -O2 tools/embed_assets.cxx -o build/embed_assets.exe
+./build/embed_assets.exe build/embedded_assets windows
+g++ -c build/embedded_assets/embedded_assets.S -o build/static/embedded_assets.o
+
 CFLAGS="-Ilib -IC:/msys64/mingw32/include/SDL2 -Dmain=SDL_main -DGLEW_STATIC -D_WIN32_WINNT=0x0501 -std=c++17 -O2 -m32"
 
 g++ $CFLAGS -c src/main.cxx   -o build/static/main.o
@@ -37,7 +43,7 @@ g++ -std=c++17 -O2 -m32 \
     -D_WIN32_WINNT=0x0501 \
     -static -static-libgcc -static-libstdc++ \
     build/static/main.o build/static/scene1.o build/static/scene2.o \
-    build/static/scene3.o \
+    build/static/scene3.o build/static/embedded_assets.o \
     -o build/ElectroBench-static.exe \
     -lmingw32 -mwindows -lSDL2main -lSDL2 -lm \
     -lkernel32 -luser32 -lgdi32 -lwinmm -limm32 -lole32 -loleaut32 \

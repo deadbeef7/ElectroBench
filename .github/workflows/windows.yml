@@ -1,0 +1,52 @@
+name: Windows build
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: >-
+            make
+            zip
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-SDL2
+            mingw-w64-x86_64-glew
+            mingw-w64-x86_64-pkgconf
+
+      - name: Build the single ElectroBench binary (assets embedded)
+        run: make
+
+      - name: Package the portable Windows ZIP
+        run: SKIP_BUILD=1 ./packaging/build-windows.sh
+
+      - name: Check the exe runs outside the repository (embedded assets)
+        run: |
+          rm -rf /tmp/ebcheck
+          mkdir -p /tmp/ebcheck
+          cp dist/ElectroBench-windows-x64/ElectroBench.exe dist/ElectroBench-windows-x64/*.dll /tmp/ebcheck/
+          cd /tmp/ebcheck
+          ./ElectroBench.exe --help > help.txt
+          grep -q "HISTORY AND JSON" help.txt
+
+      - name: Upload the portable ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: ElectroBench-windows-x64
+          path: dist/ElectroBench-windows-x64.zip

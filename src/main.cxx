@@ -7,6 +7,8 @@
 // OpenGL 2.1 compatibility context after the three scenes have finished.
 
 #include "../lib/asset_path.hxx"
+#include "../lib/hardware.hxx"
+#include "../lib/runreport.hxx"
 #include "../lib/util.hxx" // owns the lodepng definitions the scenes decode with
 #include "font_atlas.hxx"
 
@@ -251,6 +253,51 @@ struct ResultsRow {
   float r, g, b;
 };
 
+// One mini graph for the results card: frame time over the scene run, packed
+// into one vertical bar per pixel column (the mean frame time of that slice).
+// The white line marks the average; the top is 3x the average so a few hitches
+// stay visible without flattening everything else.
+static void DrawFrameGraph(float x, float y, float w, float h,
+                           const std::vector<float> &frames, float cr, float cg,
+                           float cb) {
+  FillRect(x, y, w, h, 0.055f, 0.070f, 0.100f, 1.0f);
+  if (frames.empty() || w < 2.0f || h < 2.0f) return;
+  double sum = 0.0;
+  for (float f : frames) sum += f;
+  const double avgMs = (sum / (double)frames.size()) * 1000.0;
+  double ymax = avgMs * 3.0;
+  if (ymax < 1.0) ymax = 1.0;
+  const int cols = (int)w;
+  const size_t n = frames.size();
+  for (int c = 0; c < cols; c++) {
+    size_t a = (size_t)((double)c * (double)n / (double)cols);
+    size_t b = (size_t)((double)(c + 1) * (double)n / (double)cols);
+    if (b <= a) b = a + 1;
+    if (b > n) b = n;
+    if (a >= n) break;
+    double slice = 0.0;
+    size_t cnt = 0;
+    for (size_t k = a; k < b; k++) {
+      slice += frames[k];
+      cnt++;
+    }
+    if (cnt == 0) continue;
+    double frac = ((slice / (double)cnt) * 1000.0) / ymax;
+    if (frac > 1.0) frac = 1.0;
+    if (frac < 0.0) frac = 0.0;
+    float bh = (float)(frac * h);
+    if (bh < 0.5f) bh = 0.5f;
+    FillRect(x + (float)c, y + h - bh, 1.0f, bh, cr, cg, cb, 0.85f);
+  }
+  double avgFrac = avgMs / ymax;
+  if (avgFrac > 1.0) avgFrac = 1.0;
+  FillRect(x, y + h - (float)(avgFrac * h), w, 1.0f, 1.0f, 1.0f, 1.0f, 0.30f);
+  char lbl[48];
+  std::snprintf(lbl, sizeof(lbl), "0..%.0f ms", ymax);
+  glColor4f(0.45f, 0.55f, 0.65f, 0.9f);
+  HudTextScaled(x + 5.0f, y + 4.0f, lbl, 1.0f);
+}
+
 static void RenderResults(bool savedFlash) {
   glUseProgram(0);
   glMatrixMode(GL_PROJECTION);
@@ -310,7 +357,7 @@ static void RenderResults(bool savedFlash) {
   // The card is laid out as one centred block: title, score, two explanation
   // lines, the three score rows, then the key hint. Keeping the block centred
   // keeps the margins balanced at any window height.
-  const float blockH = 356.0f;
+  const float blockH = 500.0f;
   const float top = cy - 0.5f * blockH;
 
   glColor4f(0.44f, 0.58f, 0.68f, 1.0f);
@@ -318,15 +365,25 @@ static void RenderResults(bool savedFlash) {
                 "ELECTROBENCH", 3.0f);
   glColor4f(0.72f, 0.93f, 1.0f, 1.0f);
   const float bigScale = FittedScale(big, 5.0f, 0.88f * (float)gWinW);
-  HudTextScaled(cx - HudTextWidth(big, bigScale) * 0.5f, top + 42.0f, big,
+  HudTextScaled(cx - HudTextWidth(big, bigScale) * 0.5f, top + 40.0f, big,
                 bigScale);
+
+  if (runreport::compareValid()) {
+    char cmp[160];
+    runreport::formatCompare(cmp, sizeof(cmp));
+    const bool up = runreport::compareDeltaPct() >= 0.0;
+    glColor4f(up ? 0.50f : 0.95f, up ? 0.88f : 0.52f, up ? 0.58f : 0.52f, 1.0f);
+    const float cmpScale = FittedScale(cmp, 1.7f, 0.88f * (float)gWinW);
+    HudTextScaled(cx - HudTextWidth(cmp, cmpScale) * 0.5f, top + 92.0f, cmp,
+                  cmpScale);
+  }
 
   glColor4f(0.48f, 0.60f, 0.70f, 1.0f);
   const float explainScale = FittedScale(explain, 1.3f, 0.90f * (float)gWinW);
   const float explain2Scale = FittedScale(explain2, 1.3f, 0.90f * (float)gWinW);
-  HudTextScaled(cx - HudTextWidth(explain, explainScale) * 0.5f, top + 104.0f,
+  HudTextScaled(cx - HudTextWidth(explain, explainScale) * 0.5f, top + 118.0f,
                 explain, explainScale);
-  HudTextScaled(cx - HudTextWidth(explain2, explain2Scale) * 0.5f, top + 128.0f,
+  HudTextScaled(cx - HudTextWidth(explain2, explain2Scale) * 0.5f, top + 142.0f,
                 explain2, explain2Scale);
 
   const float labelX = cx - 398.0f;
@@ -338,7 +395,7 @@ static void RenderResults(bool savedFlash) {
   // between the glyph line (8 texels * 1.6) and the bar.
   const float rowTextDy = 2.5f;
   for (int i = 0; i < 3; i++) {
-    const float y = top + 170.0f + (float)i * 46.0f;
+    const float y = top + 180.0f + (float)i * 46.0f;
     const ResultsRow &row = rows[i];
     glColor4f(0.60f, 0.72f, 0.82f, 1.0f);
     if (row.ran) HudTextScaled(labelX, y + rowTextDy, row.label, 1.6f);
@@ -358,13 +415,46 @@ static void RenderResults(bool savedFlash) {
     }
   }
 
+  // Frame-time graphs: one panel per scene, colored like its row. The data is
+  // the raw per-frame time series each scene handed over when it finished.
+  {
+    const float cardW = 796.0f;
+    const float gap = 18.0f;
+    const float panelW = (cardW - 2.0f * gap) / 3.0f;
+    const float panelY = top + 330.0f;
+    const float panelH = 92.0f;
+    for (int i = 0; i < 3; i++) {
+      const float px = cx - 0.5f * cardW + (float)i * (panelW + gap);
+      const ResultsRow &row = rows[i];
+      const std::vector<float> &series = runreport::frameSeries()[i];
+      char title[96];
+      if (row.ran && !series.empty()) {
+        std::snprintf(title, sizeof(title), "%s  %.1f ms avg", row.label,
+                      row.fps > 0.0 ? 1000.0 / row.fps : 0.0);
+      } else {
+        std::snprintf(title, sizeof(title), "%s  frame time", row.label);
+      }
+      glColor4f(row.ran ? 0.74f : 0.40f, row.ran ? 0.82f : 0.44f,
+                row.ran ? 0.90f : 0.50f, 1.0f);
+      const float tScale = FittedScale(title, 1.25f, panelW);
+      HudTextScaled(px, top + 308.0f, title, tScale);
+      if (row.ran && !series.empty()) {
+        DrawFrameGraph(px, panelY, panelW, panelH, series, row.r, row.g, row.b);
+      } else {
+        FillRect(px, panelY, panelW, panelH, 0.055f, 0.070f, 0.100f, 1.0f);
+        glColor4f(0.38f, 0.42f, 0.48f, 1.0f);
+        HudTextScaled(px + 8.0f, panelY + 8.0f, "no frame data", 1.2f);
+      }
+    }
+  }
+
   glColor4f(savedFlash ? 0.55f : 0.38f, savedFlash ? 0.90f : 0.48f,
              savedFlash ? 0.55f : 0.55f, 1.0f);
-  HudTextScaled(cx - HudTextWidth(hint, 1.6f) * 0.5f, top + 320.0f, hint, 1.6f);
+  HudTextScaled(cx - HudTextWidth(hint, 1.6f) * 0.5f, top + 448.0f, hint, 1.6f);
   if (savedFlash) {
     glColor4f(0.55f, 0.90f, 0.60f, 1.0f);
     HudTextScaled(cx - HudTextWidth("electrobench-results.png written", 1.4f) * 0.5f,
-                  top + 346.0f, "electrobench-results.png written", 1.4f);
+                  top + 472.0f, "electrobench-results.png written", 1.4f);
   }
 
   glEnable(GL_DEPTH_TEST);
@@ -553,6 +643,9 @@ static void PrintHelp(FILE *out) {
 "                           16-bit PGM and print the sun and world box values.\n"
 "\n"
 "  Output and diagnostics\n"
+"    --json FILE            Write this run's results to FILE as JSON: scores,\n"
+"                           frame-time statistics, hardware info and the\n"
+"                           change from the previous run.\n"
 "    --timings              Print a live per-second frame-time line while a\n"
 "                           scene runs (in addition to the end statistics).\n"
 "    --trace-assets         Print every resolved asset path as it loads.\n"
@@ -575,6 +668,23 @@ static void PrintHelp(FILE *out) {
 "SCORE\n"
 "  score = average FPS squared x 2. The fused results card shows the\n"
 "  average of the scene scores.\n"
+"\n"
+"ASSETS\n"
+"  Shaders and assets are packed into the executable, so it runs without the\n"
+"  shaders/ and assets/ folders. A shaders/ or assets/ folder in the current\n"
+"  folder or next to the exe still takes priority, so edits need no rebuild.\n"
+"\n"
+"HARDWARE\n"
+"  On start ElectroBench prints the CPU, thread count, RAM and OS. The GPU\n"
+"  renderer, vendor and driver version print when the first GL context is up.\n"
+"  All of it goes into the --json file.\n"
+"\n"
+"HISTORY AND JSON\n"
+"  Each finished run (all scenes, or a single-scene run) is saved to the\n"
+"  per-user data folder as history.tsv (the console prints the path) and is\n"
+"  compared with the previous run of the same mode and resolution. The\n"
+"  console and the results card show the change, e.g. \"vs last run: +5.2%\".\n"
+"  The results card also draws a frame-time graph for each scene.\n"
 "\n"
 "EXIT STATUS\n"
 "  0  Finished normally (also when ESC quit during scene 1).\n"
@@ -628,6 +738,8 @@ int main(int argc, char **argv) {
       gTimingsVerbose = true;
     } else if (arg == "--results-only") {
       gResultsOnly = true;
+    } else if (arg == "--json" && i + 1 < argc) {
+      runreport::jsonPath() = argv[++i];
     }
   }
 
@@ -651,6 +763,7 @@ int main(int argc, char **argv) {
   }
 
   std::printf("ElectroBench version 0.9 build aghhh IDK HOW MUCH BUILDS (Release) (2026-11-30)\n");
+  hardware::printStartup(stdout);
   {
     static const char *kKey[] = {
         "shaders/range/uzi_frag.glsl", "shaders/ps14/sea_frag.glsl",
@@ -661,8 +774,9 @@ int main(int argc, char **argv) {
     SDL_free(b);
     for (int i = 0; i < 3; i++) {
       const std::string resolved = resolveAssetPath(kKey[i]);
-      std::printf("  %-32s %7ld bytes  %s\n", kKey[i], assetSizeOf(resolved),
-                  resolved.c_str());
+      const char *where = assetFileExists(resolved) ? resolved.c_str()
+                                                    : "(embedded in executable)";
+      std::printf("  %-32s %7ld bytes  %s\n", kKey[i], assetSizeOf(resolved), where);
     }
   }
   if (assetTraceSelected())
@@ -680,6 +794,7 @@ int main(int argc, char **argv) {
     gFusedPoleRan = true;
     gFusedPoleScore = 907.0;
     gFusedPoleFps = 24.3;
+    runreport::seedSampleForLayout();
     RunResultsScreen(gShotPath != nullptr ? gShotPath
                                          : "electrobench-results.png");
     SDL_Quit();
@@ -746,6 +861,19 @@ int main(int argc, char **argv) {
               "Power lines : %.0f\n",
               gFusedOgScore, gFusedTideScore, gFusedPoleScore);
   std::fflush(stdout);
+  {
+    double fusedScore = 0.0;
+    int fusedRan = 0;
+    for (int i = 0; i < 3; i++) {
+      if (!runreport::results()[i].ran) continue;
+      fusedScore += runreport::results()[i].score;
+      fusedRan++;
+    }
+    if (fusedRan > 0) {
+      fusedScore /= fusedRan;
+      runreport::finalizeRun("all", fusedScore);
+    }
+  }
 
   RunResultsScreen(nullptr);
   SDL_Quit();
