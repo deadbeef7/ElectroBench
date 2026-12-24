@@ -135,21 +135,6 @@ void main() {
     col += uBeamColor * spec * (0.06 + 0.45 * damp) * beamAtten;
     col += uGlowAmb * fres * 0.06 * (0.4 + 0.6 * damp);
 
-    // Warm architectural reveal strips: a straight slot tucked under every
-    // gallery lip and a low amber band just above the flood line, each set in
-    // the recessed concrete panels between the pilasters. They read as sodium
-    // practicals and reflect in the basin as broken amber arcs.
-    vec3 warm = vec3(1.0, 0.50, 0.20);
-    float gyStrip = fract((y - 0.20) / 8.0);
-    float galleryStrip = smoothstep(0.052, 0.060, gyStrip) *
-                         (1.0 - smoothstep(0.066, 0.076, gyStrip));
-    float baseStrip = smoothstep(0.50, 0.54, y) * (1.0 - smoothstep(0.60, 0.64, y));
-    // Only the bay surfaces (radius near kShaftRadius): the projecting ribs
-    // stay dark, so the strip never traces the rib silhouette.
-    float bay = smoothstep(10.78, 10.94, rdist);
-    float stripMask = max(galleryStrip, baseStrip * 0.85) * bay;
-    col += warm * stripMask * 1.8 * (0.45 + 0.55 * cavity);
-
     // A whisper of cold haze so the far side of the shaft separates in depth.
     if (!refl) {
         float fog = 1.0 - exp(-max(0.0, bd - 6.0) * 0.060);
