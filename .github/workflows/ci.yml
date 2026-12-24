@@ -10,21 +10,84 @@ permissions:
 
 jobs:
   build-and-run:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+    name: Build and run (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install dependencies
+      - name: Install dependencies (Linux)
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y make libsdl2-dev libglew-dev libglu1-mesa-dev libgl1-mesa-dev libgl1-mesa-dri xvfb mesa-utils
+          sudo apt-get install -y make g++ libsdl2-dev libglew-dev libglu1-mesa-dev libgl1-mesa-dev libgl1-mesa-dri xvfb mesa-utils
+
+      - name: Install dependencies (Windows / MSYS2)
+        if: runner.os == 'Windows'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: >-
+            make
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-SDL2
+            mingw-w64-x86_64-glew
+            mingw-w64-x86_64-pkgconf
+
+      - name: Install dependencies (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          brew install make pkg-config sdl2 glew
 
       - name: Build the single ElectroBench binary
-        run: make
+        shell: ${{ runner.os == 'Windows' && 'msys2 {0}' || 'bash' }}
+        run: |
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            eval "$(/opt/homebrew/bin/brew shellenv 2>/dev/null || /usr/local/bin/brew shellenv)"
+            gmake
+          else
+            make
+          fi
 
-      - name: Headless runtime smoke test (45 s ocean scene on llvmpipe)
+      - name: Headless runtime smoke test (Linux, llvmpipe)
+        if: runner.os == 'Linux'
         run: |
           LIBGL_ALWAYS_SOFTWARE=1 timeout 240 xvfb-run -a -s "-screen 0 1366x768x24" ./build/ElectroBench --scene-only 2>&1 | tee run.log
           grep -q "Benchmark Results" run.log
-          cat run.log
+          tail -n 20 run.log
+
+      - name: Run the binary (--help, Windows)
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        run: |
+          ./build/ElectroBench.exe --help > help.txt
+          grep -q "HISTORY AND JSON" help.txt
+          echo "Windows binary runs (--help OK)"
+
+      - name: Headless render smoke test (Windows, GL 2.1 results card)
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        run: |
+          ./build/ElectroBench.exe --results-only --width 640 --height 480 --screenshot /tmp/results.png
+          test -s /tmp/results.png
+          echo "Windows render smoke test OK (screenshot written)"
+
+      - name: Run the binary (--help, macOS)
+        if: runner.os == 'macOS'
+        run: |
+          ./build/ElectroBench --help > help.txt
+          grep -q "HISTORY AND JSON" help.txt
+          echo "macOS binary runs (--help OK)"
+
+      - name: Headless render smoke test (macOS, GL 3.3)
+        if: runner.os == 'macOS'
+        run: |
+          ./build/ElectroBench --og-only --width 640 --screenshot /tmp/shot.ppm --shot-time 1
+          test -s /tmp/shot.ppm
+          echo "macOS render smoke test OK (screenshot written)"
