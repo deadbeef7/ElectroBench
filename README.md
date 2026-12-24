@@ -63,24 +63,6 @@ As the sun stays low, the whole sky turns orange and the clouds drift:
 
 ![ElectroBench scene 3, orange afterglow](docs/screenshots/lain_lines_afterglow.png)
 
-# Scores
-
-- Toshiba P200 with overclocked ATI GPU (650 MHz core, 560 MHz memory):
-
-<img width="1440" height="900" alt="electrobench-results" src="https://github.com/user-attachments/assets/6cdb7981-75a5-4746-aea3-8e02773341fc" />
-
-- Lenovo ThinkCentre G-something with Intel HD 4400:
-
-<img width="1280" height="1024" alt="electrobench-results" src="https://github.com/user-attachments/assets/ca79c720-89cf-49a3-8b3e-4184553446b7" />
-
-- HP EliteOne 800 with Intel HD 4600:
-
-<img width="1920" height="1080" alt="electrobench-results" src="https://github.com/user-attachments/assets/318b4489-30ea-4d46-a449-60757dec76ea" />
-
-- HP ProBook 800 G6 with Intel UHD 620
-
-<img width="1366" height="768" alt="electrobench-results" src="https://github.com/user-attachments/assets/6508a599-ee5f-4f37-a96a-cb8258e29a54" />
-
 # How to build ?
 
 Dependencies : `make`, `g++`, SDL2, GLEW, GLU (+ dev headers). On Debian/Ubuntu that is
