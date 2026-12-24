@@ -686,64 +686,6 @@ static Mesh BuildBeamCylinder(int segments) {
   return UploadMesh(v);
 }
 
-static void AppendDiagonalBox(std::vector<float> &v, const Vec3 &c,
-                              const Vec3 &half, float yaw) {
-  const Vec3 ex = V3(std::cos(yaw), 0.0f, std::sin(yaw));
-  const Vec3 ey = V3(0.0f, 1.0f, 0.0f);
-  const Vec3 ez = V3(-std::sin(yaw), 0.0f, std::cos(yaw));
-  auto world = [&](const Vec3 &l) {
-    return V3Add(V3Scale(ex, l.x), V3Add(V3Scale(ey, l.y), V3Scale(ez, l.z)));
-  };
-  auto face = [&](const Vec3 &ln, const Vec3 &lu, const Vec3 &lw,
-                  float hn, float hu, float hw) {
-    const Vec3 n = world(ln), u = world(lu), w = world(lw);
-    const Vec3 p[4] = {
-        V3Add(c, V3Add(V3Scale(n, hn), V3Add(V3Scale(u, -hu), V3Scale(w, -hw)))),
-        V3Add(c, V3Add(V3Scale(n, hn), V3Add(V3Scale(u, hu), V3Scale(w, -hw)))),
-        V3Add(c, V3Add(V3Scale(n, hn), V3Add(V3Scale(u, hu), V3Scale(w, hw)))),
-        V3Add(c, V3Add(V3Scale(n, hn), V3Add(V3Scale(u, -hu), V3Scale(w, hw))))};
-    const float uv[4][2] = {{0.0f, 0.0f}, {1.0f, 0.0f}, {1.0f, 1.0f}, {0.0f, 1.0f}};
-    const int tri[6] = {0, 1, 2, 0, 2, 3};
-    for (int k = 0; k < 6; k++) {
-      const int i = tri[k];
-      v.push_back(p[i].x); v.push_back(p[i].y); v.push_back(p[i].z);
-      v.push_back(n.x); v.push_back(n.y); v.push_back(n.z);
-      v.push_back(uv[i][0]); v.push_back(uv[i][1]);
-    }
-  };
-  face(V3(1, 0, 0), V3(0, 1, 0), V3(0, 0, 1), half.x, half.y, half.z);
-  face(V3(-1, 0, 0), V3(0, 0, 1), V3(0, 1, 0), half.x, half.z, half.y);
-  face(V3(0, 1, 0), V3(0, 0, 1), V3(1, 0, 0), half.y, half.z, half.x);
-  face(V3(0, -1, 0), V3(1, 0, 0), V3(0, 0, 1), half.y, half.x, half.z);
-  face(V3(0, 0, 1), V3(1, 0, 0), V3(0, 1, 0), half.z, half.x, half.y);
-  face(V3(0, 0, -1), V3(0, 1, 0), V3(1, 0, 0), half.z, half.y, half.x);
-}
-
-// Four rings of floating cinema seats round the gallery, facing the pit as if
-// an audience had turned up to watch the weapons demo.
-static Mesh BuildAudienceSeats() {
-  std::vector<float> v;
-  const float levels[4] = {9.05f, 17.05f, 25.05f, 33.05f};
-  for (float ly : levels) {
-    for (int bay = 0; bay < 12; bay++) {
-      const float a = ((float)bay + 0.5f) * (2.0f * kPi / 12.0f);
-      const Vec3 out = V3(std::cos(a), 0.0f, std::sin(a));
-      const float yaw = a - kPi * 0.5f;
-      for (int row = 0; row < 2; row++) {
-        const float r = row == 0 ? 9.75f : 10.45f;
-        const Vec3 c = V3(std::cos(a) * r, ly, std::sin(a) * r);
-        const Vec3 back = V3Add(c, V3Scale(out, 0.22f));
-        const Vec3 cush = V3Add(c, V3Scale(out, -0.10f));
-        AppendDiagonalBox(v, V3Add(back, V3(0.0f, 0.52f, 0.0f)),
-                          V3(0.30f, 0.52f, 0.075f), yaw);
-        AppendDiagonalBox(v, V3Add(cush, V3(0.0f, 0.14f, 0.0f)),
-                          V3(0.30f, 0.075f, 0.30f), yaw);
-      }
-    }
-  }
-  return UploadMesh(v);
-}
-
 // ---- impact splash resources -------------------------------------------
 // The splash crown shaders (shaders/ps14/splash_crown_*.glsl) are shared with
 // scene 2. They sample a tileable foam texture: three noise channels holding
@@ -838,7 +780,6 @@ static Program gGunProg, gFloorProg, gWallProg, gBeamProg, gEmissiveProg,
 static GunMesh gGun;
 static GLuint gGunInstanceVbo = 0; // matrix + explosion factor per gun
 static Mesh gFloor, gWall, gRingBand, gBeamCyl;
-static Mesh gSeatMesh;
 static GLuint gSplashCrownVao = 0, gSplashCrownVbo = 0, gSplashCrownEbo = 0;
 static int gSplashCrownIndexCount = 0;
 static GLuint gFoamTex = 0;
@@ -1543,7 +1484,6 @@ static void Setup() {
   gWall = BuildShaftWall(kShaftHeight, 168, 192);
   gRingBand = BuildRingBand(128);
   gBeamCyl = BuildBeamCylinder(64);
-  gSeatMesh = BuildAudienceSeats();
 
   glGenVertexArrays(1, &gHudVao);
   glGenBuffers(1, &gHudVbo);
@@ -1661,27 +1601,6 @@ static void Setup() {
   std::fflush(stdout);
 }
 
-// In-scene show dressing: an audience of floating cinema seats round the pit.
-static void DrawSpectacle(const Mat4 &viewProj, bool reflection) {
-  glDisable(GL_CULL_FACE);
-
-  // Seats: world-space mesh, one draw.
-  glUseProgram(gEmissiveProg.handle);
-  UploadFrameUniforms(gEmissiveProg);
-  gEmissiveProg.m4("uViewProj", viewProj);
-  {
-    Mat4 id;
-    Mat4Identity(id);
-    gEmissiveProg.m4("uModel", id);
-  }
-  gEmissiveProg.v3("uColor", V3(0.42f, 0.075f, 0.085f));
-  gEmissiveProg.f1("uIntensity", reflection ? 0.85f : 1.0f);
-  glBindVertexArray(gSeatMesh.vao);
-  glDrawArrays(GL_TRIANGLES, 0, gSeatMesh.vertexCount);
-  glBindVertexArray(0);
-  glEnable(GL_CULL_FACE);
-}
-
 // -------------------------------------------------------------------- frame
 static void UpdateCamera(float t) {
   Vec3 eye, target;
@@ -1774,7 +1693,6 @@ static void RenderReflection() {
 
   DrawBeamCore(reflectVP);
   DrawScannerRings(reflectVP);
-  DrawSpectacle(reflectVP, true);
   DrawGunSplashes(reflectVP, (float)gSimTime);
 
   glBindVertexArray(0);
@@ -1871,7 +1789,6 @@ static void RenderScene() {
   // scanner rings and the central beam
   DrawScannerRings(gCam.viewProj);
   DrawBeamCore(gCam.viewProj);
-  DrawSpectacle(gCam.viewProj, false);
 
   // the 264 weapons
   glUseProgram(gGunProg.handle);
