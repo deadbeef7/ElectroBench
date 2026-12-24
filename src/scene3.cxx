@@ -140,11 +140,17 @@ static GLuint CompileShader(GLenum type, const char *src, const char *name) {
 static Program LinkProgram(const char *vsPath, const char *fsPath) {
   std::string vs, fs;
   if (!readAssetText(vsPath, vs)) {
-    std::fprintf(stderr, "pole scene: cannot open %s\n", vsPath);
+    std::fprintf(stderr,
+                 "pole scene: cannot read shader %s: not on disk and not packed "
+                 "into this executable (%zu assets packed)\n",
+                 vsPath, embeddedAssetCount());
     return {};
   }
   if (!readAssetText(fsPath, fs)) {
-    std::fprintf(stderr, "pole scene: cannot open %s\n", fsPath);
+    std::fprintf(stderr,
+                 "pole scene: cannot read shader %s: not on disk and not packed "
+                 "into this executable (%zu assets packed)\n",
+                 fsPath, embeddedAssetCount());
     return {};
   }
 

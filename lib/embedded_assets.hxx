@@ -23,6 +23,19 @@ extern "C" const unsigned char electrobench_embedded_blob[];
 
 #include "../build/embedded_assets/embedded_assets_table.inc"
 
+// Number of files and total bytes packed into the executable (printed at
+// startup and used in "not packed" error messages).
+inline size_t embeddedAssetCount() { return kEmbeddedAssetCount; }
+inline unsigned long long embeddedAssetBytes() {
+  unsigned long long total = 0;
+  for (size_t i = 0; i < kEmbeddedAssetCount; i++) {
+    const unsigned long long end =
+        kEmbeddedAssets[i].offset + kEmbeddedAssets[i].size;
+    if (end > total) total = end;
+  }
+  return total;
+}
+
 // Looks a logical path ("shaders/range/uzi_frag.glsl", "assets/MP5.obj") up
 // in the embedded table. Backslashes and a leading "./" are accepted.
 inline const EmbeddedAsset *findEmbeddedAsset(const std::string &logicalPath) {

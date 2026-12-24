@@ -12,13 +12,82 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <set>
 #include <string>
 #include <vector>
 
 namespace fs = std::filesystem;
+
+struct PackedEntry {
+  std::string path;
+  unsigned long long offset;
+  unsigned long long size;
+};
+
+struct MissingAsset {
+  std::string path;
+  std::string where;
+};
+
+static bool hasAssetExtension(const std::string &p) {
+  static const char *kExt[] = {".glsl", ".obj", ".png", ".mtl"};
+  for (const char *ext : kExt) {
+    const size_t n = std::strlen(ext);
+    if (p.size() > n && p.compare(p.size() - n, n, ext) == 0) return true;
+  }
+  return false;
+}
+
+// Cross-check: every shaders/... or assets/... path that the source code names
+// as a string literal must be in the packed set. Without this check a missing
+// shader is skipped silently: the exe builds fine and then fails at runtime on
+// a PC that has no shaders/ folder.
+static std::vector<MissingAsset> findMissingReferences(
+    const std::vector<PackedEntry> &entries) {
+  std::set<std::string> packed;
+  for (const PackedEntry &e : entries) packed.insert(e.path);
+  std::vector<std::string> sources;
+  for (const char *dir : {"src", "lib"}) {
+    std::error_code ec;
+    if (!fs::is_directory(dir, ec)) continue;
+    for (const auto &entry : fs::recursive_directory_iterator(dir, ec)) {
+      if (!entry.is_regular_file()) continue;
+      const std::string ext = entry.path().extension().string();
+      if (ext == ".cxx" || ext == ".cpp" || ext == ".hxx" || ext == ".h")
+        sources.push_back(entry.path().generic_string());
+    }
+  }
+  std::sort(sources.begin(), sources.end());
+  std::vector<MissingAsset> missing;
+  std::set<std::string> seen;
+  for (const std::string &file : sources) {
+    std::ifstream in(file);
+    if (!in) continue;
+    std::string line;
+    int lineNo = 0;
+    while (std::getline(in, line)) {
+      lineNo++;
+      size_t pos = 0;
+      while ((pos = line.find('"', pos)) != std::string::npos) {
+        const size_t end = line.find('"', pos + 1);
+        if (end == std::string::npos) break;
+        const std::string lit = line.substr(pos + 1, end - pos - 1);
+        pos = end + 1;
+        const bool assetRoot =
+            lit.rfind("shaders/", 0) == 0 || lit.rfind("assets/", 0) == 0;
+        if (!assetRoot || !hasAssetExtension(lit)) continue;
+        if (lit.find_first_of(" \t%") != std::string::npos) continue;
+        if (packed.count(lit) || !seen.insert(lit).second) continue;
+        missing.push_back({lit, file + ":" + std::to_string(lineNo)});
+      }
+    }
+  }
+  return missing;
+}
 
 int main(int argc, char **argv) {
   const std::string outDir = argc > 1 ? argv[1] : "build/embedded_assets";
@@ -31,11 +100,7 @@ int main(int argc, char **argv) {
     return 1;
   }
 
-  struct Entry {
-    std::string path;
-    unsigned long long offset;
-    unsigned long long size;
-  };
+  typedef PackedEntry Entry;
   std::vector<Entry> entries;
   const std::string binPath = outDir + "/embedded_assets.bin";
   std::ofstream blob(binPath, std::ios::binary);
@@ -77,6 +142,35 @@ int main(int argc, char **argv) {
   blob.close();
   if (!blob) {
     std::fprintf(stderr, "embed_assets: write failed for %s\n", binPath.c_str());
+    return 1;
+  }
+
+  const std::vector<MissingAsset> missing = findMissingReferences(entries);
+  if (!missing.empty()) {
+    std::fprintf(stderr,
+                 "embed_assets: %zu file(s) named by the source are missing from "
+                 "shaders/ or assets/:\n",
+                 missing.size());
+    for (const MissingAsset &m : missing) {
+      std::fprintf(stderr, "  %s  (named in %s)\n", m.path.c_str(),
+                   m.where.c_str());
+      const size_t slash = m.path.find_last_of('/');
+      const std::string folder = slash == std::string::npos ? "." : m.path.substr(0, slash);
+      std::string present;
+      std::error_code ec;
+      if (fs::is_directory(folder, ec)) {
+        for (const auto &entry : fs::directory_iterator(folder, ec)) {
+          if (!entry.is_regular_file()) continue;
+          if (!present.empty()) present += ", ";
+          present += entry.path().filename().generic_string();
+        }
+      }
+      std::fprintf(stderr, "    %s/ has: %s\n", folder.c_str(),
+                   present.empty() ? "(nothing)" : present.c_str());
+    }
+    std::fprintf(stderr,
+                 "embed_assets: put the missing file(s) in the tree (check "
+                 "`git status` / `git ls-files --missing`), then rebuild.\n");
     return 1;
   }
 

@@ -237,7 +237,12 @@ static Program LinkProgram(const char *vsPath, const char *fsPath) {
   char *vs = ReadTextFile(vsPath);
   char *fs = ReadTextFile(fsPath);
   if (!vs || !fs) {
-    std::fprintf(stderr, "Cannot read shaders %s / %s (run from the repo root)\n", vsPath, fsPath);
+    const char *bad = !vs ? vsPath : fsPath;
+    std::fprintf(stderr,
+                 "Cannot read shader %s: not on disk and not packed into this "
+                 "executable (%zu assets packed).\n"
+                 "Rebuild with make so tools/embed_assets packs shaders/ and assets/.\n",
+                 bad, embeddedAssetCount());
     std::exit(EXIT_FAILURE);
   }
   GLuint v = CompileShader(GL_VERTEX_SHADER, vs, vsPath);

@@ -778,6 +778,8 @@ int main(int argc, char **argv) {
                                                     : "(embedded in executable)";
       std::printf("  %-32s %7ld bytes  %s\n", kKey[i], assetSizeOf(resolved), where);
     }
+    std::printf("  %zu files (%llu bytes) packed into this executable\n",
+                embeddedAssetCount(), embeddedAssetBytes());
   }
   if (assetTraceSelected())
     std::printf("Assets: (--trace-assets) every resolved path is printed as it loads\n");
