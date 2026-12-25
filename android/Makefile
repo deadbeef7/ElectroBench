@@ -27,15 +27,14 @@ ZIPALIGN ?= $(BUILD_TOOLS)/zipalign
 APKSIGNER ?= $(BUILD_TOOLS)/apksigner
 STRIP := $(TOOLCHAIN)/bin/llvm-strip
 READELF := $(TOOLCHAIN)/bin/llvm-readelf
-KEYTOOL ?= keytool
 
 API := 24
 MIN_SDK := 24
 TARGET_SDK := 34
 
 # Bump together with the fastlane changelog and the F-Droid recipe's Builds entry.
-VERSION_CODE ?= 1
-VERSION_NAME ?= 0.5
+VERSION_CODE ?= 2
+VERSION_NAME ?= 0.9
 
 ABIS := arm64-v8a armeabi-v7a x86_64
 
@@ -56,7 +55,13 @@ ifneq ($(wildcard $(CXX_arm64-v8a) $(CXX_armeabi-v7a) $(CXX_x86_64) $(AAPT2) $(A
 $(shell python3 $(ROOT)/buildtools/invalidate_stale_package.py $(APK) "assets/")
 endif
 endif
-KEYSTORE := $(BUILD)/debug.keystore
+# One signing identity for every APK this makefile produces: the key lives in
+# the repository so every build, now and later, carries the same signature and
+# Android installs it as an update of the last one. Override on the command
+# line to sign with a different key.
+KEYSTORE ?= $(ROOT)/android/release.keystore
+KEYSTORE_ALIAS ?= electrobench
+KEYSTORE_PASS ?= electrobench
 STAGE := $(BUILD)/apk
 
 # Per-ABI compiler and architecture flags. The toolchain wrappers encode the API
@@ -214,18 +219,8 @@ $(BUILD)/res/mipmap-%/ic_launcher.png: $(ROOT)/android/make_android_icon.py $(RO
 	@rm -rf $(STALE_RES)
 	python3 $< $@ --size $(ICON_SIZE_$*)
 
-# ----------------------------------------------------------------------- debug
-# A throwaway signing identity. 
-$(KEYSTORE):
-	@mkdir -p $(BUILD)
-	@if [ -f $@ ]; then \
-	    echo "reusing signing identity $@"; \
-	else \
-	    $(KEYTOOL) -genkeypair -keystore $@ -storepass android -keypass android \
-	        -alias androiddebugkey -dname "CN=ElectroBench Debug,O=ElectroBench,C=US" \
-	        -keyalg RSA -keysize 2048 -validity 10000; \
-	fi
-
+# ------------------------------------------------------------- signing identity
+# The repository's release key signs every build (see KEYSTORE above). 
 # -------------------------------------------------------------------------- APK
 # Staging, aapt2 and zipalign in one rule; signing is separate so the store path
 # can stop before it.
@@ -253,9 +248,9 @@ $(UNSIGNED): $(ALIGNED)
 	@echo "unsigned APK: $@ ($$(stat -c%s $@) bytes)"
 
 $(APK): $(ALIGNED) $(KEYSTORE)
-	$(APKSIGNER) sign --ks $(KEYSTORE) --ks-pass pass:android --key-pass pass:android \
-	    --ks-key-alias androiddebugkey --min-sdk-version $(MIN_SDK) \
-	    --v4-signing-enabled false --out $@ $(ALIGNED)
+	$(APKSIGNER) sign --ks $(KEYSTORE) --ks-pass pass:$(KEYSTORE_PASS) \
+	    --key-pass pass:$(KEYSTORE_PASS) --ks-key-alias $(KEYSTORE_ALIAS) \
+	    --min-sdk-version $(MIN_SDK) --v4-signing-enabled false --out $@ $(ALIGNED)
 	@echo "APK: $@ ($$(stat -c%s $@) bytes)"
 
 doctor:

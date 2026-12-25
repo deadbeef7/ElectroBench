@@ -43,9 +43,14 @@ prints which paths and binaries were resolved.
 | `doctor`   | resolved toolchain paths                         | build problems          |
 
 Both targets run the same staging → `aapt2 link` → `zipalign` step; the signed
-target then signs the result with a throwaway debug key
-(`build-android/debug.keystore`). The unsigned target stops before signing
-because a store (F-Droid) signs the APK with its own key.
+target then signs the result with the project's release key,
+`android/release.keystore` (alias `electrobench`, store and key password
+`electrobench`). The key is checked in so every APK this repository builds
+carries the same signature and installs as an update of the one before it.
+The password is public, so treat these APKs as community builds.
+`KEYSTORE`, `KEYSTORE_ALIAS` and `KEYSTORE_PASS` can be overridden on the make
+command line to sign with a different key. The unsigned target stops before
+signing because a store (F-Droid) signs the APK with its own key.
 
 ## Versioning
 

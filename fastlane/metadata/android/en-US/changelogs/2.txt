@@ -1,0 +1,4 @@
+Version 0.9. Scene 1 gets far and distant metal balls on the water. Scene 2
+(sun arcing, turning shadows) now has the desktop scene's realistic trees with
+leaf cards, garden trees, lumpy hedges, fence footings, vending machine pads
+and wheelie bins. Every APK is signed with one persistent project key.
