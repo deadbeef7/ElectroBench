@@ -169,8 +169,9 @@ static void EnsureFontAtlasTexture() {
                GL_UNSIGNED_BYTE, px.data());
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+  const GLint wrapMode = GLEW_VERSION_1_2 ? GL_CLAMP_TO_EDGE : GL_CLAMP;
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, wrapMode);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, wrapMode);
   gFontAtlasTexInit = true;
 }
 
@@ -290,7 +291,10 @@ static void DrawFrameGraph(float x, float y, float w, float h,
 }
 
 static void RenderResults(bool savedFlash, const char *savedFile) {
-  glUseProgram(0);
+  // Windows CI runs on the built-in GDI OpenGL 1.1 driver. Skip the calls
+  // that need GL 1.2/1.3/2.0 there so the card still renders instead of
+  // calling a null entry point.
+  if (GLEW_VERSION_2_0) glUseProgram(0);
   glMatrixMode(GL_PROJECTION);
   glPushMatrix();
   glLoadIdentity();
@@ -302,7 +306,7 @@ static void RenderResults(bool savedFlash, const char *savedFile) {
   glDisable(GL_DEPTH_TEST);
   glDisable(GL_LIGHTING);
 
-  glActiveTexture(GL_TEXTURE0);
+  if (GLEW_VERSION_1_3) glActiveTexture(GL_TEXTURE0);
   glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
   glEnable(GL_BLEND);
   glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -483,6 +487,12 @@ static void OpenResultsWindow() {
     std::exit(EXIT_FAILURE);
   }
   glContext = SDL_GL_CreateContext(window);
+  if (!glContext) {
+    // GDI generic OpenGL on Windows only offers 1.1, which ignores the 2.1
+    // request. Retry with SDL's default attributes so the card can still draw.
+    SDL_GL_ResetAttributes();
+    glContext = SDL_GL_CreateContext(window);
+  }
   if (!glContext) {
     std::fprintf(stderr, "Results context could not be created! SDL Error: %s\n",
                  SDL_GetError());
