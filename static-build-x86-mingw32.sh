@@ -13,16 +13,31 @@
 #   * -Wl,--nxcompat -Wl,--dynamicbase need ASLR support; XP ignores the
 #     dynamicbase flag gracefully, so both are kept for hardening on newer
 #     Windows.
-#   * GLEW is built statically from source (glew.c) so no import lib version
-#     mismatch can sneak in; if the package ships glew32s.lib that works too.
+#   * SDL2 is installed from the official GitHub MinGW zip (2.32.10), not
+#     pacman: the MSYS2 mingw32 repository no longer ships mingw-w64-i686-SDL2.
 #
 # Usage (MSYS2 MinGW32 shell):
 #   ./static-build-x86-mingw32.sh
 set -e
 
-pacman -S --needed mingw-w64-i686-toolchain mingw-w64-i686-SDL2
+pacman -S --needed mingw-w64-i686-toolchain unzip
 wget -nc https://repo.msys2.org/mingw/mingw32/mingw-w64-i686-glew-2.2.0-3-any.pkg.tar.zst
 pacman -U --noconfirm mingw-w64-i686-glew-2.2.0-3-any.pkg.tar.zst
+
+# SDL2 is no longer in the MSYS2 mingw32 repository, so take the official
+# MinGW development zip from GitHub and unpack it into the MSYS2 mingw32
+# prefix (/mingw32 = C:/msys64/mingw32): headers in include/SDL2, the static
+# and import libraries in lib/, and the sdl2-config script in bin/.
+SDL2_VERSION=2.32.10
+SDL2_ZIP=SDL2-devel-${SDL2_VERSION}-mingw.zip
+SDL2_DIR=build/sdl2-devel
+wget -nc "https://github.com/libsdl-org/SDL/releases/download/release-${SDL2_VERSION}/${SDL2_ZIP}"
+rm -rf "$SDL2_DIR"
+mkdir -p "$SDL2_DIR"
+unzip -q "$SDL2_ZIP" -d "$SDL2_DIR"
+cp -R "$SDL2_DIR/SDL2-${SDL2_VERSION}/i686-w64-mingw32/include/." /mingw32/include/
+cp -R "$SDL2_DIR/SDL2-${SDL2_VERSION}/i686-w64-mingw32/lib/." /mingw32/lib/
+cp -R "$SDL2_DIR/SDL2-${SDL2_VERSION}/i686-w64-mingw32/bin/." /mingw32/bin/
 
 mkdir -p build/static
 
