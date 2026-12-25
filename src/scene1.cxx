@@ -880,7 +880,10 @@ static void SweepAscentCamera(float t, Vec3 &eye, Vec3 &target, float &fov) {
     float u = std::min(std::max(t / 15.0f, 0.0f), 1.0f);
     float eu = SmoothStep01(u);
     float a = 3.60f - 1.80f * eu;
-    float r = 6.0f - 1.0f * eu;
+    // Skim below the outer weapon ring (radii 3.55..4.65) instead of outside
+    // it: the low MP5s pass closer overhead. Ends at r = 4.2, where the helix
+    // ascent picks the camera up.
+    float r = 4.5f - 0.3f * eu;
     eye = V3(std::cos(a) * r, kWaterLevel + 0.14f + 0.02f * std::sin(t * 1.3f),
              std::sin(a) * r);
     float ta = a + 0.75f;
@@ -896,7 +899,7 @@ static void SweepAscentCamera(float t, Vec3 &eye, Vec3 &target, float &fov) {
   float u = std::min(std::max((t - 15.0f) / 25.0f, 0.0f), 1.0f);
   float e = SmoothStep01(u);
   float a = 1.80f + (t - 15.0f) * 0.58f;
-  float r = 5.0f - 4.0f * e;
+  float r = 4.2f - 3.2f * e; // starts at the sweep's r = 4.2
   float y = 0.27f + 31.4f * e;
   eye = V3(std::cos(a) * r, y, std::sin(a) * r);
   float e2 = e * e, e4 = e2 * e2, e8 = e4 * e4, e16 = e8 * e8;
@@ -936,7 +939,10 @@ static void DropCamera(float t, Vec3 &eye, Vec3 &target, float &fov) {
   // the central beam: pull out across the shaft first, then tip the nose down
   // at the basin once there is room.
   float a = 0.0874f + (t - 51.0f) * 0.55f;
-  float r = 2.3f + 3.7f * SmoothStep01(u);
+  // Pull out to just under the outer weapon ring (r = 4.4), not past it as
+  // before (6.0), so the closing frames stay close to the MP5s and their
+  // wrecks in the basin.
+  float r = 2.3f + 2.1f * SmoothStep01(u);
   float y = 37.0f - (37.0f - 0.75f) * fall;
   eye = V3(std::cos(a) * r, y, std::sin(a) * r);
   float tiltDown = SmoothStep01((t - 52.2f) / 1.2f);
