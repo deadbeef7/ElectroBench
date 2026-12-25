@@ -29,6 +29,7 @@
 #include "../lib/framestats.hxx"
 #include "../lib/hardware.hxx"
 #include "../lib/runreport.hxx"
+#include "../lib/benchpause.hxx"
 #include "post.hxx"
 
 extern bool gWindowedMode;
@@ -2758,6 +2759,34 @@ static void RenderHUD() {
   RenderText(16.0f, 16.0f, line1);
 }
 
+static void DrawPauseMenu() {
+  benchpause::DrawMenu(gWindowWidth, gWindowHeight,
+                       [](float x, float y, const char *text, float scale) {
+                         RenderText(x, y, text, scale);
+                       });
+}
+
+// Pause menu Restart: start the scene clock, statistics and GPU timer over
+// from zero without rebuilding the GL scene.
+static void RestartBenchmark() {
+  gStartTime = benchpause::EffectiveNow();
+  gFpsTimer = gStartTime;
+  gSimTime = 0.0;
+  gResultsShown = false;
+  gFusedDone = false;
+  gFps = 0;
+  gFrame = 0;
+  gFrameAccum = 0;
+  gStats.Reset();
+  gGpu.lastMs = 0.0;
+  gGpu.totalMs = 0.0;
+  gGpu.samples = 0;
+  gGpu.head = 0;
+  gGpu.pending = 0;
+  std::printf("Benchmark restarted\n");
+  std::fflush(stdout);
+}
+
 static void RenderResults() {
   glViewport(0, 0, gWindowWidth, gWindowHeight);
   glClearColor(0.09f, 0.045f, 0.02f, 1.0f);
@@ -3180,7 +3209,10 @@ static void RenderSkyEnv(const Vec3 &eye, double timeSec) {
 static void WriteScreenshotPPM(const char *path);
 
 static void RenderScene() {
-  double now = NowSeconds();
+  // Paused time (menu open, including the focus-loss pause) is removed from
+  // the clock, so the scene holds its frame and the run keeps its time.
+  const double now = benchpause::Clock(NowSeconds());
+  const bool paused = benchpause::state().menu;
 
   if (gResultsShown) {
     RenderResults();
@@ -3201,12 +3233,12 @@ static void RenderScene() {
   double dt = rawDt;
   lastFrame = now;
   if (dt > 0.1) dt = 0.1; // clamp hitches
-  gSimTime += dt;
+  if (!paused) gSimTime += dt;
 
   // A screenshot run can name an absolute scene time; jump the clock forward
   // to it, so a capture at e.g. 30 s does not depend on how many frames the
   // host managed to draw before it.
-  if (!gShotTimes.empty() && gNextShot < gShotTimes.size() &&
+  if (!paused && !gShotTimes.empty() && gNextShot < gShotTimes.size() &&
       gSimTime < (double)gShotTimes[gNextShot]) {
     gSimTime = (double)gShotTimes[gNextShot];
   }
@@ -3245,8 +3277,12 @@ static void RenderScene() {
   gGpu.End();
   gGpu.Collect();
   RenderHUD();
+  if (paused) DrawPauseMenu();
+  if (benchpause::TakeCapture()) {
+    benchpause::SaveCapture("electrobench-capture", gWindowWidth, gWindowHeight);
+  }
 
-  if (gScreenshotPath && gNextShot < gShotTimes.size() &&
+  if (!paused && gScreenshotPath && gNextShot < gShotTimes.size() &&
       gSimTime >= (double)gShotTimes[gNextShot]) {
     WriteScreenshotPPM(gScreenshotPath);
     gNextShot++;
@@ -3257,6 +3293,8 @@ static void RenderScene() {
   }
 
   SDL_GL_SwapWindow(gWindow);
+
+  if (paused) return; // statistics and timers only count running frames
 
   gFrame++;
   gFrameAccum++;
@@ -3301,9 +3339,11 @@ static void RenderScene() {
 }
 
 static void ProcessKeys(const SDL_Event &event) {
-  if (event.key.keysym.sym == SDLK_ESCAPE) {
-    gQuit = true;
+  if (gResultsShown) {
+    if (event.key.keysym.sym == SDLK_ESCAPE) gQuit = true;
+    return;
   }
+  benchpause::OnKeyDown(event.key.keysym.sym);
 }
 
 static void ChangeSize(int w, int h) {
@@ -3528,6 +3568,7 @@ int RunPoleScene(bool *gaveUpOut) {
   gStartTime = NowSeconds();
   gFpsTimer = gStartTime;
   gSimTime = 0.0;
+  benchpause::ResetAll();
 
   SDL_Event event;
   while (!gQuit && !gFusedDone) {
@@ -3539,9 +3580,13 @@ int RunPoleScene(bool *gaveUpOut) {
       } else if (event.type == SDL_WINDOWEVENT) {
         if (event.window.event == SDL_WINDOWEVENT_RESIZED) {
           ChangeSize(event.window.data1, event.window.data2);
+        } else if (event.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
+          if (!gResultsShown) benchpause::OnFocusLost();
         }
       }
     }
+    if (benchpause::TakeRestart()) RestartBenchmark();
+    if (benchpause::TakeQuit()) gQuit = true;
     RenderScene();
   }
 

@@ -26,6 +26,7 @@
 #include "../lib/framestats.hxx"
 #include "../lib/hardware.hxx"
 #include "../lib/runreport.hxx"
+#include "../lib/benchpause.hxx"
 #include "post.hxx"
 
 extern bool gWindowedMode;
@@ -1621,6 +1622,35 @@ static void RenderHUD() {
   RenderText(16.0f, 16.0f, line1);
 }
 
+static void DrawPauseMenu() {
+  benchpause::DrawMenu(gWindowWidth, gWindowHeight,
+                       [](float x, float y, const char *text, float scale) {
+                         RenderText(x, y, text, scale);
+                       });
+}
+
+// Pause menu Restart: start the scene clock, statistics and GPU timer over
+// from zero without rebuilding the GL scene.
+static void RestartBenchmark() {
+  gStartTime = benchpause::EffectiveNow();
+  gFpsTimer = gStartTime;
+  gSceneTime = 0.0;
+  gResultsShown = false;
+  gFusedDone = false;
+  gFps = 0;
+  gSmoothFps = 0.0;
+  gFrame = 0;
+  gFrameAccum = 0;
+  gStats.Reset();
+  gGpu.lastMs = 0.0;
+  gGpu.totalMs = 0.0;
+  gGpu.samples = 0;
+  gGpu.head = 0;
+  gGpu.pending = 0;
+  std::printf("Benchmark restarted\n");
+  std::fflush(stdout);
+}
+
 static void RenderResults() {
   glViewport(0, 0, gWindowWidth, gWindowHeight);
   glClearColor(0.012f, 0.012f, 0.022f, 1.0f);
@@ -1671,7 +1701,10 @@ static void RenderResults() {
 static void WriteScreenshotPPM(const char *path);
 
 static void RenderScene() {
-  double now = NowSeconds();
+  // Paused time (menu open, including the focus-loss pause) is removed from
+  // the clock, so the scene holds its frame and the run keeps its time.
+  const double now = benchpause::Clock(NowSeconds());
+  const bool paused = benchpause::state().menu;
 
   // ---- results screen: scene cleared, score on the window, then exit ----
   if (gResultsShown) {
@@ -1736,18 +1769,24 @@ static void RenderScene() {
   gGpu.End();
   gGpu.Collect();
   RenderHUD();
+  if (paused) DrawPauseMenu();
+  if (benchpause::TakeCapture()) {
+    benchpause::SaveCapture("electrobench-capture", gWindowWidth, gWindowHeight);
+  }
 
-    if (gScreenshotPath && gNextShot < gShotTimes.size() &&
-        now - gStartTime >= (double)gShotTimes[gNextShot]) {
-      WriteScreenshotPPM(gScreenshotPath);
-      gNextShot++;
-      if (gNextShot >= gShotTimes.size()) {
-        SDL_Quit();
-        std::exit(0);
-      }
+  if (!paused && gScreenshotPath && gNextShot < gShotTimes.size() &&
+      now - gStartTime >= (double)gShotTimes[gNextShot]) {
+    WriteScreenshotPPM(gScreenshotPath);
+    gNextShot++;
+    if (gNextShot >= gShotTimes.size()) {
+      SDL_Quit();
+      std::exit(0);
     }
+  }
 
     SDL_GL_SwapWindow(gWindow);
+
+  if (paused) return; // statistics and timers only count running frames
 
   // ---- fps + benchmark timer ----
   gFrame++;
@@ -1797,9 +1836,11 @@ static void RenderScene() {
 }
 
 static void ProcessKeys(const SDL_Event &event) {
-  if (event.key.keysym.sym == SDLK_ESCAPE) {
-    gQuit = true;
+  if (gResultsShown) {
+    if (event.key.keysym.sym == SDLK_ESCAPE) gQuit = true;
+    return;
   }
+  benchpause::OnKeyDown(event.key.keysym.sym);
 }
 
 static void ChangeSize(int w, int h) {
@@ -1945,6 +1986,7 @@ int RunOceanScene(bool *gaveUpOut) {
 
   gStartTime = NowSeconds();
   gFpsTimer = gStartTime;
+  benchpause::ResetAll();
 
   SDL_Event event;
   while (!gQuit && !gFusedDone) {
@@ -1956,9 +1998,13 @@ int RunOceanScene(bool *gaveUpOut) {
       } else if (event.type == SDL_WINDOWEVENT) {
         if (event.window.event == SDL_WINDOWEVENT_RESIZED) {
           ChangeSize(event.window.data1, event.window.data2);
+        } else if (event.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
+          if (!gResultsShown) benchpause::OnFocusLost();
         }
       }
     }
+    if (benchpause::TakeRestart()) RestartBenchmark();
+    if (benchpause::TakeQuit()) gQuit = true;
     RenderScene();
   }
 

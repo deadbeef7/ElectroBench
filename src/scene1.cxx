@@ -24,6 +24,7 @@
 #include "../lib/framestats.hxx"
 #include "../lib/hardware.hxx"
 #include "../lib/runreport.hxx"
+#include "../lib/benchpause.hxx"
 #include "post.hxx"
 
 extern bool gWindowedMode;
@@ -868,6 +869,9 @@ static framestats::GpuTimer gGpu;
 
 static void RenderHUD();
 static void RenderResults();
+static void RenderText(float x, float y, const char *text, float scale);
+static void DrawPauseMenu();
+static void RestartBenchmark();
 static void WriteScreenshotPPM(const char *path);
 
 // 60 s camera script for the Armory of the Abyss:
@@ -1724,7 +1728,10 @@ static void RenderReflection() {
 }
 
 static void RenderScene() {
-  double now = NowSeconds();
+  // Paused time (menu open, including the focus-loss pause) is removed from
+  // the clock, so the scene holds its frame and the run keeps its time.
+  const double now = benchpause::Clock(NowSeconds());
+  const bool paused = benchpause::state().menu;
 
   if (gResultsShown) {
     RenderResults();
@@ -1745,7 +1752,7 @@ static void RenderScene() {
   double dt = rawDt;
   lastFrame = now;
   if (dt > 0.1) dt = 0.1;
-  gSimTime += dt;
+  if (!paused) gSimTime += dt;
 
   const float t = (float)gSimTime;
   UpdateCamera(t);
@@ -1825,8 +1832,12 @@ static void RenderScene() {
   gGpu.End();
   gGpu.Collect();
   RenderHUD();
+  if (paused) DrawPauseMenu();
+  if (benchpause::TakeCapture()) {
+    benchpause::SaveCapture("electrobench-capture", gWindowWidth, gWindowHeight);
+  }
 
-  if (gScreenshotPath && gNextShot < gShotTimes.size() &&
+  if (!paused && gScreenshotPath && gNextShot < gShotTimes.size() &&
       gSimTime >= (double)gShotTimes[gNextShot]) {
     WriteScreenshotPPM(gScreenshotPath);
     gNextShot++;
@@ -1837,6 +1848,8 @@ static void RenderScene() {
   }
 
   SDL_GL_SwapWindow(gWindow);
+
+  if (paused) return; // statistics and timers only count running frames
 
   gFrameCount++;
   gFrameAccum++;
@@ -1938,6 +1951,35 @@ static void RenderHUD() {
   char line[128];
   std::snprintf(line, sizeof(line), "FPS : %d   SCENE 1   ARMORY OF THE ABYSS", gFps);
   RenderText(16.0f, 14.0f, line, 2.0f);
+}
+
+static void DrawPauseMenu() {
+  benchpause::DrawMenu(gWindowWidth, gWindowHeight,
+                       [](float x, float y, const char *text, float scale) {
+                         RenderText(x, y, text, scale);
+                       });
+}
+
+// Pause menu Restart: start the scene clock, statistics and GPU timer over
+// from zero without rebuilding the GL scene.
+static void RestartBenchmark() {
+  gStartTime = benchpause::EffectiveNow();
+  gFpsTimer = gStartTime;
+  gSimTime = (double)gSimStart;
+  gResultsShown = false;
+  gFusedDone = false;
+  gFps = 0;
+  gSmoothFps = 0.0;
+  gFrameCount = 0;
+  gFrameAccum = 0;
+  gStats.Reset();
+  gGpu.lastMs = 0.0;
+  gGpu.totalMs = 0.0;
+  gGpu.samples = 0;
+  gGpu.head = 0;
+  gGpu.pending = 0;
+  std::printf("Benchmark restarted\n");
+  std::fflush(stdout);
 }
 
 static void RenderResults() {
@@ -2161,6 +2203,7 @@ int RunGunScene(bool *gaveUpOut) {
   gGpu.Init();
   gFps = 0;
   gSmoothFps = 0.0;
+  benchpause::ResetAll();
 
   SDL_Event event;
   while (!gQuit && !gFusedDone) {
@@ -2168,7 +2211,11 @@ int RunGunScene(bool *gaveUpOut) {
       if (event.type == SDL_QUIT) {
         gQuit = true;
       } else if (event.type == SDL_KEYDOWN) {
-        if (event.key.keysym.sym == SDLK_ESCAPE) gQuit = true;
+        if (gResultsShown) {
+          if (event.key.keysym.sym == SDLK_ESCAPE) gQuit = true;
+        } else {
+          benchpause::OnKeyDown(event.key.keysym.sym);
+        }
       } else if (event.type == SDL_WINDOWEVENT) {
         if (event.window.event == SDL_WINDOWEVENT_RESIZED) {
           gWindowWidth = event.window.data1;
@@ -2176,9 +2223,13 @@ int RunGunScene(bool *gaveUpOut) {
           if (gWindowHeight < 1) gWindowHeight = 1;
           glViewport(0, 0, gWindowWidth, gWindowHeight);
           CreateReflectionTarget(gWindowWidth / 2, gWindowHeight / 2);
+        } else if (event.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
+          if (!gResultsShown) benchpause::OnFocusLost();
         }
       }
     }
+    if (benchpause::TakeRestart()) RestartBenchmark();
+    if (benchpause::TakeQuit()) gQuit = true;
     RenderScene();
   }
 

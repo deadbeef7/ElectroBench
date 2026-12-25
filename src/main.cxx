@@ -298,7 +298,7 @@ static void DrawFrameGraph(float x, float y, float w, float h,
   HudTextScaled(x + 5.0f, y + 4.0f, lbl, 1.0f);
 }
 
-static void RenderResults(bool savedFlash) {
+static void RenderResults(bool savedFlash, const char *savedFile) {
   glUseProgram(0);
   glMatrixMode(GL_PROJECTION);
   glPushMatrix();
@@ -339,10 +339,15 @@ static void RenderResults(bool savedFlash) {
   }
 
   char big[96], hint[128], explain[160], explain2[160];
-  if (scenesRan > 1)
+  if (scenesRan > 1) {
     std::snprintf(big, sizeof(big), "AVERAGE SCORE : %.0f", sum / scenesRan);
-  else
-    std::snprintf(big, sizeof(big), "SCORE : %.0f", gFusedOgScore);
+  } else {
+    double only = 0.0;
+    for (const ResultsRow &row : rows) {
+      if (row.ran) only = row.score;
+    }
+    std::snprintf(big, sizeof(big), "SCORE : %.0f", only);
+  }
   std::snprintf(hint, sizeof(hint), "S  save results image      ESC  exit");
   std::snprintf(explain, sizeof(explain),
                 "Score = average FPS x average FPS x 2: twice the frames per second, "
@@ -411,7 +416,7 @@ static void RenderResults(bool savedFlash) {
       HudTextScaled(valueX, y + rowTextDy, value, 1.6f);
     } else {
       glColor4f(0.38f, 0.42f, 0.48f, 1.0f);
-      HudTextScaled(barX + 8.0f, y + 3.5f, "skipped (needs GL 3.3)", 1.4f);
+      HudTextScaled(barX + 8.0f, y + 3.5f, "did not run", 1.4f);
     }
   }
 
@@ -451,10 +456,13 @@ static void RenderResults(bool savedFlash) {
   glColor4f(savedFlash ? 0.55f : 0.38f, savedFlash ? 0.90f : 0.48f,
              savedFlash ? 0.55f : 0.55f, 1.0f);
   HudTextScaled(cx - HudTextWidth(hint, 1.6f) * 0.5f, top + 448.0f, hint, 1.6f);
-  if (savedFlash) {
+  if (savedFlash && savedFile != nullptr) {
+    char savedMsg[320];
+    std::snprintf(savedMsg, sizeof(savedMsg), "%s written", savedFile);
     glColor4f(0.55f, 0.90f, 0.60f, 1.0f);
-    HudTextScaled(cx - HudTextWidth("electrobench-results.png written", 1.4f) * 0.5f,
-                  top + 472.0f, "electrobench-results.png written", 1.4f);
+    const float sScale = FittedScale(savedMsg, 1.4f, 0.90f * (float)gWinW);
+    HudTextScaled(cx - HudTextWidth(savedMsg, sScale) * 0.5f, top + 472.0f,
+                  savedMsg, sScale);
   }
 
   glEnable(GL_DEPTH_TEST);
@@ -535,7 +543,7 @@ static bool SaveResultsImage(const char *path) {
 static void RunResultsScreen(const char *autoSavePath) {
   OpenResultsWindow();
   if (autoSavePath != nullptr) {
-    RenderResults(false);
+    RenderResults(false, nullptr);
     SaveResultsImage(autoSavePath);
     return;
   }
@@ -544,6 +552,7 @@ static void RunResultsScreen(const char *autoSavePath) {
   bool quit = false;
   bool saveRequested = false;
   bool savedFlash = false;
+  std::string savedFile;
   while (!quit) {
     while (SDL_PollEvent(&event) != 0) {
       if (event.type == SDL_QUIT) quit = true;
@@ -552,10 +561,12 @@ static void RunResultsScreen(const char *autoSavePath) {
         if (event.key.keysym.sym == SDLK_s) saveRequested = true;
       }
     }
-    RenderResults(savedFlash);
+    RenderResults(savedFlash, savedFlash ? savedFile.c_str() : nullptr);
     if (saveRequested) {
       saveRequested = false;
-      savedFlash = SaveResultsImage("electrobench-results.png");
+      // Dated name so repeated saves do not overwrite each other.
+      savedFile = std::string("electrobench-results-") + runreport::fileStamp() + ".png";
+      savedFlash = SaveResultsImage(savedFile.c_str());
     }
     SDL_GL_SwapWindow(window);
     if (NowSeconds() - start >= 10.0) quit = true;
@@ -615,6 +626,9 @@ static void PrintHelp(FILE *out) {
 "    --og-only              Run only scene 1 (Armory of the Abyss), then exit.\n"
 "    --scene-only           Run only scene 2 (Dusk Ocean), then exit.\n"
 "    --pole-only            Run only scene 3 (Lain), then exit.\n"
+"    --scenes LIST          Run only the listed scenes in order, e.g.\n"
+"                           --scenes 1,3 runs scenes 1 and 3 and shows the\n"
+"                           results card for that set.\n"
 "\n"
 "  Window\n"
 "    --windowed             Run in a normal window, not borderless fullscreen.\n"
@@ -636,13 +650,16 @@ static void PrintHelp(FILE *out) {
 "                           (jumps ahead, e.g. for a still capture).\n"
 "    --results-only         Do not run the scenes: draw the results card with\n"
 "                           fixed sample scores. With --screenshot FILE it is\n"
-"                           written to FILE as PNG, else to electrobench-results.png.\n"
+"                           written to FILE as PNG, else to\n"
+"                           electrobench-results-<date>_<time>.png.\n"
 "    --dump-env             Scene 2 only: write the sky cubemap faces once as\n"
 "                           /tmp/env_<face>.ppm (faces x X y Y z Z).\n"
 "    --dump-shadow-map FILE Scene 3 only: write the sun shadow map once as a\n"
 "                           16-bit PGM and print the sun and world box values.\n"
 "\n"
 "  Output and diagnostics\n"
+"    --history              Print the saved run history (best run per mode and\n"
+"                           resolution, then the latest runs) and exit.\n"
 "    --json FILE            Write this run's results to FILE as JSON: scores,\n"
 "                           frame-time statistics, hardware info and the\n"
 "                           change from the previous run.\n"
@@ -661,9 +678,17 @@ static void PrintHelp(FILE *out) {
 "                           per pixel).\n"
 "\n"
 "CONTROLS\n"
-"  ESC                      Quit the current scene, or close the results card.\n"
-"  S                        On the results card: save electrobench-results.png.\n"
-"  The results card closes by itself after a few seconds.\n"
+"  ESC                      Scene: open the pause menu (Resume / Restart /\n"
+"                           Quit). In the pause menu: resume.\n"
+"  Space                    Scene: pause or resume (same pause menu).\n"
+"  Up / Down, Enter         Pause menu: pick Resume, Restart or Quit.\n"
+"  F12                      Scene: save the current frame as\n"
+"                           electrobench-capture-<date>_<time>.png.\n"
+"  S                        On the results card: save\n"
+"                           electrobench-results-<date>_<time>.png.\n"
+"  The scene clock stops while the pause menu is open and when the window\n"
+"  loses focus (which opens the menu). Results card: ESC closes, and it also\n"
+"  closes by itself after a few seconds.\n"
 "\n"
 "SCORE\n"
 "  score = average FPS squared x 2. The fused results card shows the\n"
@@ -702,6 +727,8 @@ static void PrintHelp(FILE *out) {
 "  ElectroBench --scene-only --width 960 --screenshot frame.ppm --shot-times 6,20,38\n"
 "  ElectroBench --pole-only --width 1280 --screenshot shot.ppm --shot-times 6,30,36\n"
 "  ElectroBench --results-only --screenshot results.png\n"
+"  ElectroBench --scenes 1,3\n"
+"  ElectroBench --history\n"
 "  ElectroBench --help\n",
       out);
 }
@@ -710,6 +737,9 @@ static void PrintHelp(FILE *out) {
 int main(int argc, char **argv) {
   EnsureConsoleOutput();
   bool helpRequested = false;
+  bool historyRequested = false;
+  bool badArgs = false;
+  int scenesMask = 0; // --scenes: bit 0/1/2 = scenes 1/2/3
   for (int i = 1; i < argc; i++) {
     std::string arg = argv[i];
     if (arg == "--help" || arg == "-h") {
@@ -738,6 +768,37 @@ int main(int argc, char **argv) {
       gTimingsVerbose = true;
     } else if (arg == "--results-only") {
       gResultsOnly = true;
+    } else if (arg == "--scenes" && i + 1 < argc) {
+      const char *list = argv[++i];
+      int mask = 0;
+      bool ok = *list != '\0';
+      for (const char *p = list; *p && ok;) {
+        if (*p < '1' || *p > '3') {
+          ok = false;
+          break;
+        }
+        mask |= 1 << (*p - '1');
+        p++;
+        if (*p == ',') {
+          p++;
+          if (*p == '\0') ok = false;
+        } else if (*p != '\0') {
+          ok = false;
+        }
+      }
+      if (!ok) {
+        std::fprintf(stderr,
+                     "ElectroBench: bad --scenes list '%s' (example: --scenes 1,3)\n",
+                     list);
+        badArgs = true;
+      } else {
+        scenesMask = mask;
+      }
+    } else if (arg == "--scenes") {
+      std::fprintf(stderr, "ElectroBench: --scenes needs a list, e.g. --scenes 1,3\n");
+      badArgs = true;
+    } else if (arg == "--history") {
+      historyRequested = true;
     } else if (arg == "--json" && i + 1 < argc) {
       runreport::jsonPath() = argv[++i];
     }
@@ -745,6 +806,12 @@ int main(int argc, char **argv) {
 
   if (helpRequested) {
     PrintHelp(stdout);
+    std::fflush(stdout);
+    return 0;
+  }
+  if (badArgs) return EXIT_FAILURE;
+  if (historyRequested) {
+    runreport::printHistory(stdout);
     std::fflush(stdout);
     return 0;
   }
@@ -797,8 +864,9 @@ int main(int argc, char **argv) {
     gFusedPoleScore = 907.0;
     gFusedPoleFps = 24.3;
     runreport::seedSampleForLayout();
-    RunResultsScreen(gShotPath != nullptr ? gShotPath
-                                         : "electrobench-results.png");
+    std::string defaultResults =
+        std::string("electrobench-results-") + runreport::fileStamp() + ".png";
+    RunResultsScreen(gShotPath != nullptr ? gShotPath : defaultResults.c_str());
     SDL_Quit();
     return 0;
   }
@@ -827,41 +895,54 @@ int main(int argc, char **argv) {
     return 0;
   }
 
-  // ---- scene 1: the range -------------------------------------------------
-  std::printf("Scene 1/3 : Armory of the Abyss (GL 3.3)\n");
-  std::fflush(stdout);
-  GunSceneSetStandalone(gOgOnly);
-  bool gaveUpGun = false;
-  int rcGun = RunGunScene(&gaveUpGun);
-  if (rcGun == 2) {
-    std::printf("ElectroBench: quit during scene 1\n");
-    return 0;
+  // --scenes picks a subset; no flag runs all three.
+  const bool runGun = scenesMask ? (scenesMask & 1) != 0 : true;
+  const bool runOcean = scenesMask ? (scenesMask & 2) != 0 : true;
+  const bool runPole = scenesMask ? (scenesMask & 4) != 0 : true;
+
+  if (runGun) {
+    // ---- scene 1: the range -----------------------------------------------
+    std::printf("Scene 1/3 : Armory of the Abyss (GL 3.3)\n");
+    std::fflush(stdout);
+    GunSceneSetStandalone(gOgOnly);
+    bool gaveUpGun = false;
+    int rcGun = RunGunScene(&gaveUpGun);
+    if (rcGun == 2) {
+      std::printf("ElectroBench: quit during scene 1\n");
+      return 0;
+    }
+    if (rcGun != 0) {
+      std::fprintf(stderr, "ElectroBench: no OpenGL 3.3 core context on this device - "
+                           "scene 1 (and the rest of the benchmark) requires it\n");
+      return EXIT_FAILURE;
+    }
+    if (gOgOnly) return 0;
   }
-  if (rcGun != 0) {
-    std::fprintf(stderr, "ElectroBench: no OpenGL 3.3 core context on this device - "
-                         "scene 1 (and the rest of the benchmark) requires it\n");
-    return EXIT_FAILURE;
-  }
-  if (gOgOnly) return 0;
 
   // ---- scenes 2-3, each recreating the window with a GL 3.3 core context --
-  bool gaveUp = false;
-  std::printf("Scene 2/3 : Dusk Ocean (GL 3.3)\n");
-  std::fflush(stdout);
-  int rc = RunOceanScene(&gaveUp);
-  if (rc == 2) return 0;
-  if (rc == 0) gFusedTideRan = true;
+  if (runOcean) {
+    bool gaveUp = false;
+    std::printf("Scene 2/3 : Dusk Ocean (GL 3.3)\n");
+    std::fflush(stdout);
+    int rc = RunOceanScene(&gaveUp);
+    if (rc == 2) return 0;
+    if (rc == 0) gFusedTideRan = true;
+  }
 
-  bool gaveUpPole = false;
-  std::printf("Scene 3/3 : Lain (GL 3.3)\n");
-  std::fflush(stdout);
-  int rcPole = RunPoleScene(&gaveUpPole);
-  if (rcPole == 2) return 0;
-  if (rcPole == 0) gFusedPoleRan = true;
+  if (runPole) {
+    bool gaveUpPole = false;
+    std::printf("Scene 3/3 : Lain (GL 3.3)\n");
+    std::fflush(stdout);
+    int rcPole = RunPoleScene(&gaveUpPole);
+    if (rcPole == 2) return 0;
+    if (rcPole == 0) gFusedPoleRan = true;
+  }
 
-  std::printf("Fused Results - Abyss : %.0f | Ocean : %.0f | "
-              "Power lines : %.0f\n",
-              gFusedOgScore, gFusedTideScore, gFusedPoleScore);
+  std::printf("Fused Results");
+  if (runGun) std::printf(" - Abyss : %.0f", gFusedOgScore);
+  if (runOcean) std::printf(" - Ocean : %.0f", gFusedTideScore);
+  if (runPole) std::printf(" - Power lines : %.0f", gFusedPoleScore);
+  std::printf("\n");
   std::fflush(stdout);
   {
     double fusedScore = 0.0;
@@ -873,7 +954,21 @@ int main(int argc, char **argv) {
     }
     if (fusedRan > 0) {
       fusedScore /= fusedRan;
-      runreport::finalizeRun("all", fusedScore);
+      // History mode names the scene set, so a subset compares only with
+      // earlier runs of the same set (one scene uses scene1/2/3).
+      std::string mode;
+      if (runGun && runOcean && runPole) {
+        mode = "all";
+      } else if (runGun + runOcean + runPole == 1) {
+        mode = runGun ? "scene1" : (runOcean ? "scene2" : "scene3");
+      } else {
+        std::string list;
+        if (runGun) list += "1";
+        if (runOcean) { if (!list.empty()) list += ","; list += "2"; }
+        if (runPole) { if (!list.empty()) list += ","; list += "3"; }
+        mode = "scenes " + list;
+      }
+      runreport::finalizeRun(mode.c_str(), fusedScore);
     }
   }
 

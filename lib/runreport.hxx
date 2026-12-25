@@ -136,6 +136,20 @@ inline std::string formatTime(time_t t) {
   return buf;
 }
 
+// Local date and time for generated file names, e.g. "2026-12-25_09-15-30".
+inline std::string fileStamp() {
+  const time_t t = std::time(nullptr);
+  struct tm tmv;
+#if defined(_WIN32)
+  localtime_s(&tmv, &t);
+#else
+  localtime_r(&t, &tmv);
+#endif
+  char buf[32];
+  std::strftime(buf, sizeof(buf), "%Y-%m-%d_%H-%M-%S", &tmv);
+  return buf;
+}
+
 // History lives in the per-user data folder (SDL_GetPrefPath creates it):
 //   Linux:   ~/.local/share/deadbeef7/ElectroBench/history.tsv
 //   Windows: %APPDATA%\deadbeef7\ElectroBench\history.tsv
@@ -368,6 +382,69 @@ inline void finalizeRun(const char *mode, double headlineScore) {
 
   if (!jsonPath().empty()) writeJson(jsonPath().c_str(), cur, hasPrev ? &prev : nullptr);
   std::fflush(stdout);
+}
+
+// --history: prints the saved runs with the best run per mode and resolution
+// and the most recent runs, newest first.
+inline void printHistory(FILE *out) {
+  const std::string path = historyPath();
+  std::ifstream in(path);
+  if (!in) {
+    std::fprintf(out, "History: no runs recorded yet (%s)\n", path.c_str());
+    return;
+  }
+  std::vector<HistoryEntry> entries;
+  std::string line;
+  while (std::getline(in, line)) {
+    if (line.empty()) continue;
+    HistoryEntry e;
+    if (decodeEntry(line, e)) entries.push_back(e);
+  }
+  std::fprintf(out, "History file: %s (%zu runs)\n", path.c_str(),
+               entries.size());
+  if (entries.empty()) return;
+
+  struct Best {
+    std::string mode;
+    int w = 0, h = 0;
+    double score = 0.0;
+    std::string time;
+  };
+  std::vector<Best> bests;
+  for (const HistoryEntry &e : entries) {
+    Best *b = nullptr;
+    for (Best &c : bests) {
+      if (c.mode == e.mode && c.w == e.width && c.h == e.height) {
+        b = &c;
+        break;
+      }
+    }
+    if (b == nullptr) {
+      bests.push_back({e.mode, e.width, e.height, e.score, e.time});
+    } else if (e.score > b->score) {
+      b->score = e.score;
+      b->time = e.time;
+    }
+  }
+  std::fprintf(out, "\nBest runs:\n");
+  for (const Best &b : bests)
+    std::fprintf(out, "  %-12s %4dx%-4d  %8.0f  (%s)\n", modeLabel(b.mode),
+                 b.w, b.h, b.score, b.time.c_str());
+
+  std::fprintf(out, "\nLast runs (newest first):\n");
+  const size_t kShown = 20;
+  size_t shown = 0;
+  for (size_t i = entries.size(); i > 0 && shown < kShown; shown++) {
+    --i;
+    const HistoryEntry &e = entries[i];
+    std::fprintf(out,
+                 "  %s  %-12s %4dx%-4d  %8.0f  [scene 1 %.0f, scene 2 %.0f, "
+                 "scene 3 %.0f]\n",
+                 e.time.c_str(), modeLabel(e.mode), e.width, e.height, e.score,
+                 e.s[0], e.s[1], e.s[2]);
+  }
+  if (entries.size() > kShown)
+    std::fprintf(out, "  ... %zu older run(s) not shown\n", entries.size() - kShown);
 }
 
 // Fixed sample data for --results-only: exercises the results-card layout
