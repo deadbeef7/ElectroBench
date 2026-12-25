@@ -208,10 +208,20 @@ int main(int argc, char **argv) {
   } else {
     asmFile << ".section .rodata\n";
   }
-  asmFile << ".globl " << symbol << "\n";
-  if (mac) asmFile << ".private_extern " << symbol << "\n";
-  asmFile << ".p2align 4\n";
-  asmFile << symbol << ":\n";
+  if (win) {
+    // PE/COFF decorates C symbols with a leading underscore on 32-bit x86
+    // only, so define both names at the same address for i686 and x86-64.
+    asmFile << ".globl electrobench_embedded_blob\n";
+    asmFile << ".globl _electrobench_embedded_blob\n";
+    asmFile << ".p2align 4\n";
+    asmFile << "electrobench_embedded_blob:\n";
+    asmFile << "_electrobench_embedded_blob:\n";
+  } else {
+    asmFile << ".globl " << symbol << "\n";
+    if (mac) asmFile << ".private_extern " << symbol << "\n";
+    asmFile << ".p2align 4\n";
+    asmFile << symbol << ":\n";
+  }
   asmFile << ".incbin \"" << binPath << "\"\n";
   if (!mac && !win) asmFile << ".section .note.GNU-stack,\"\",@progbits\n";
   asmFile.close();
