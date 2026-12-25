@@ -831,8 +831,8 @@ int main(int argc, char **argv) {
   hardware::printStartup(stdout);
   {
     static const char *kKey[] = {
-        "shaders/range/uzi_frag.glsl", "shaders/ps14/sea_frag.glsl",
-        "shaders/pole/object_frag.glsl"};
+        "shaders/armory/uzi_frag.glsl", "shaders/dusk/sea_frag.glsl",
+        "shaders/lain/object_frag.glsl"};
     char *b = SDL_GetBasePath();
     std::printf("Assets: exe dir %s| cwd wins over the exe dir when it has shaders/\n",
                 b ? b : "(unknown)");

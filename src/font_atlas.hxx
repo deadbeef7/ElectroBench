@@ -4,7 +4,7 @@
 // scenes of the single ElectroBench binary, so every scene renders
 // identical HUD text:
 //   * src/main.cxx   draws it as fixed-function textured quads (GL 2.1)
-//   * src/scene2.cxx draws it through shaders/ps14/hud_*.glsl (GL 3.3)
+//   * src/scene2.cxx draws it through shaders/dusk/hud_*.glsl (GL 3.3)
 //
 // Layout: 16 columns x 6 rows of 8x8 cells packed into the top-left of a
 // 512x64 RGBA8 texture (the used region is 128x48; the padding keeps

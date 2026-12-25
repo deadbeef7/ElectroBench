@@ -703,7 +703,7 @@ static Mesh BuildBeamCylinder(int segments) {
 }
 
 // ---- impact splash resources -------------------------------------------
-// The splash crown shaders (shaders/ps14/splash_crown_*.glsl) are shared with
+// The splash crown shaders (shaders/dusk/splash_crown_*.glsl) are shared with
 // scene 2. They sample a tileable foam texture: three noise channels holding
 // billows, torn lace and fine vertical fibres.
 static const int kFoamSize = 256;
@@ -1521,26 +1521,26 @@ static void Setup() {
                         (void *)(2 * sizeof(float)));
   glBindVertexArray(0);
 
-  gGunProg = LinkProgram(resolveAssetPath("shaders/range/uzi_vert.glsl").c_str(),
-                         resolveAssetPath("shaders/range/uzi_frag.glsl").c_str());
-  gFloorProg = LinkProgram(resolveAssetPath("shaders/range/mesh_vert.glsl").c_str(),
-                           resolveAssetPath("shaders/range/floor_frag.glsl").c_str());
-  gWallProg = LinkProgram(resolveAssetPath("shaders/range/mesh_vert.glsl").c_str(),
-                          resolveAssetPath("shaders/range/wall_frag.glsl").c_str());
-  gBeamProg = LinkProgram(resolveAssetPath("shaders/range/mesh_vert.glsl").c_str(),
-                          resolveAssetPath("shaders/range/beam_frag.glsl").c_str());
-  gEmissiveProg = LinkProgram(resolveAssetPath("shaders/range/mesh_vert.glsl").c_str(),
-                              resolveAssetPath("shaders/range/emissive_frag.glsl").c_str());
-  gRingProg = LinkProgram(resolveAssetPath("shaders/range/mesh_vert.glsl").c_str(),
-                          resolveAssetPath("shaders/range/ring_frag.glsl").c_str());
-  gShadowProg = LinkProgram(resolveAssetPath("shaders/range/shadow_vert.glsl").c_str(),
-                            resolveAssetPath("shaders/range/shadow_frag.glsl").c_str());
-  gHudProg = LinkProgram(resolveAssetPath("shaders/ps14/hud_vert.glsl").c_str(),
-                         resolveAssetPath("shaders/range/hud_frag.glsl").c_str());
+  gGunProg = LinkProgram(resolveAssetPath("shaders/armory/uzi_vert.glsl").c_str(),
+                         resolveAssetPath("shaders/armory/uzi_frag.glsl").c_str());
+  gFloorProg = LinkProgram(resolveAssetPath("shaders/armory/mesh_vert.glsl").c_str(),
+                           resolveAssetPath("shaders/armory/floor_frag.glsl").c_str());
+  gWallProg = LinkProgram(resolveAssetPath("shaders/armory/mesh_vert.glsl").c_str(),
+                          resolveAssetPath("shaders/armory/wall_frag.glsl").c_str());
+  gBeamProg = LinkProgram(resolveAssetPath("shaders/armory/mesh_vert.glsl").c_str(),
+                          resolveAssetPath("shaders/armory/beam_frag.glsl").c_str());
+  gEmissiveProg = LinkProgram(resolveAssetPath("shaders/armory/mesh_vert.glsl").c_str(),
+                              resolveAssetPath("shaders/armory/emissive_frag.glsl").c_str());
+  gRingProg = LinkProgram(resolveAssetPath("shaders/armory/mesh_vert.glsl").c_str(),
+                          resolveAssetPath("shaders/armory/ring_frag.glsl").c_str());
+  gShadowProg = LinkProgram(resolveAssetPath("shaders/armory/shadow_vert.glsl").c_str(),
+                            resolveAssetPath("shaders/armory/shadow_frag.glsl").c_str());
+  gHudProg = LinkProgram(resolveAssetPath("shaders/dusk/hud_vert.glsl").c_str(),
+                         resolveAssetPath("shaders/armory/hud_frag.glsl").c_str());
 
   // Impact splashes reuse the scene 2 splash crown shaders.
-  gSplashCrownProg = LinkProgram(resolveAssetPath("shaders/ps14/splash_crown_vert.glsl").c_str(),
-                                 resolveAssetPath("shaders/ps14/splash_crown_frag.glsl").c_str());
+  gSplashCrownProg = LinkProgram(resolveAssetPath("shaders/dusk/splash_crown_vert.glsl").c_str(),
+                                 resolveAssetPath("shaders/dusk/splash_crown_frag.glsl").c_str());
   gFoamTex = CreateFoamTexture();
   {
     const int kSeg = 96, kBand = 14;

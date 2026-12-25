@@ -1106,13 +1106,13 @@ static void Setup() {
   gFoamTex = CreateFoamTexture();
   CreateEnvResources();
 
-  gSeaProg = LinkProgram(resolveAssetPath("shaders/ps14/sea_vert.glsl").c_str(), resolveAssetPath("shaders/ps14/sea_frag.glsl").c_str());
-  gSkyProg = LinkProgram(resolveAssetPath("shaders/ps14/sky_vert.glsl").c_str(), resolveAssetPath("shaders/ps14/sky_frag.glsl").c_str());
-  gHudProg = LinkProgram(resolveAssetPath("shaders/ps14/hud_vert.glsl").c_str(), resolveAssetPath("shaders/ps14/hud_frag.glsl").c_str());
-  gMetalProg = LinkProgram(resolveAssetPath("shaders/ps14/metal_vert.glsl").c_str(), resolveAssetPath("shaders/ps14/metal_frag.glsl").c_str());
-  gSplashProg = LinkProgram(resolveAssetPath("shaders/ps14/splash_vert.glsl").c_str(), resolveAssetPath("shaders/ps14/splash_frag.glsl").c_str());
-  gRingProg = LinkProgram(resolveAssetPath("shaders/ps14/splash_ring_vert.glsl").c_str(), resolveAssetPath("shaders/ps14/splash_ring_frag.glsl").c_str());
-  gCrownProg = LinkProgram(resolveAssetPath("shaders/ps14/splash_crown_vert.glsl").c_str(), resolveAssetPath("shaders/ps14/splash_crown_frag.glsl").c_str());
+  gSeaProg = LinkProgram(resolveAssetPath("shaders/dusk/sea_vert.glsl").c_str(), resolveAssetPath("shaders/dusk/sea_frag.glsl").c_str());
+  gSkyProg = LinkProgram(resolveAssetPath("shaders/dusk/sky_vert.glsl").c_str(), resolveAssetPath("shaders/dusk/sky_frag.glsl").c_str());
+  gHudProg = LinkProgram(resolveAssetPath("shaders/dusk/hud_vert.glsl").c_str(), resolveAssetPath("shaders/dusk/hud_frag.glsl").c_str());
+  gMetalProg = LinkProgram(resolveAssetPath("shaders/dusk/metal_vert.glsl").c_str(), resolveAssetPath("shaders/dusk/metal_frag.glsl").c_str());
+  gSplashProg = LinkProgram(resolveAssetPath("shaders/dusk/splash_vert.glsl").c_str(), resolveAssetPath("shaders/dusk/splash_frag.glsl").c_str());
+  gRingProg = LinkProgram(resolveAssetPath("shaders/dusk/splash_ring_vert.glsl").c_str(), resolveAssetPath("shaders/dusk/splash_ring_frag.glsl").c_str());
+  gCrownProg = LinkProgram(resolveAssetPath("shaders/dusk/splash_crown_vert.glsl").c_str(), resolveAssetPath("shaders/dusk/splash_crown_frag.glsl").c_str());
 
   glGenVertexArrays(1, &gSplashVao);
   glGenBuffers(1, &gSplashVbo);

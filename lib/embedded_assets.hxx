@@ -36,7 +36,7 @@ inline unsigned long long embeddedAssetBytes() {
   return total;
 }
 
-// Looks a logical path ("shaders/range/uzi_frag.glsl", "assets/MP5.obj") up
+// Looks a logical path ("shaders/armory/uzi_frag.glsl", "assets/MP5.obj") up
 // in the embedded table. Backslashes and a leading "./" are accepted.
 inline const EmbeddedAsset *findEmbeddedAsset(const std::string &logicalPath) {
   std::string key = logicalPath;

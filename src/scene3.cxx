@@ -3427,12 +3427,12 @@ static void Setup() {
   glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), (void *)(2 * sizeof(float)));
   glBindVertexArray(0);
 
-  gSkyProg = LinkProgram(resolveAssetPath("shaders/pole/sky_vert.glsl").c_str(),
-                         resolveAssetPath("shaders/pole/sky_frag.glsl").c_str());
-  gObjProg = LinkProgram(resolveAssetPath("shaders/pole/object_vert.glsl").c_str(),
-                         resolveAssetPath("shaders/pole/object_frag.glsl").c_str());
-  gHudProg = LinkProgram(resolveAssetPath("shaders/ps14/hud_vert.glsl").c_str(),
-                         resolveAssetPath("shaders/pole/hud_frag.glsl").c_str());
+  gSkyProg = LinkProgram(resolveAssetPath("shaders/lain/sky_vert.glsl").c_str(),
+                         resolveAssetPath("shaders/lain/sky_frag.glsl").c_str());
+  gObjProg = LinkProgram(resolveAssetPath("shaders/lain/object_vert.glsl").c_str(),
+                         resolveAssetPath("shaders/lain/object_frag.glsl").c_str());
+  gHudProg = LinkProgram(resolveAssetPath("shaders/dusk/hud_vert.glsl").c_str(),
+                         resolveAssetPath("shaders/lain/hud_frag.glsl").c_str());
 
   gShadowProg = LinkSourceProgram(kShadowVert, kShadowFrag, "sun shadow");
   CreateShadowResources(SunDir());
