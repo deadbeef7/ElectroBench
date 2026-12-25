@@ -85,8 +85,6 @@ void BenchApplyDesktopFullscreen(SDL_Window *win) {
 #endif
   }
 #if defined(__APPLE__)
-  // The switch is asynchronous and can be dropped while the window is still
-  // settling on screen, so retry once before giving up.
   const int attempts = 2;
 #else
   const int attempts = 1;
@@ -101,10 +99,6 @@ void BenchApplyDesktopFullscreen(SDL_Window *win) {
                    SDL_GetError());
       return;
     }
-    // The window manager finishes the switch asynchronously, so wait for the
-    // window to actually reach the display before the caller reads its size back
-    // for the viewport. On macOS the fullscreen bit can already be set, so the
-    // size is what tells whether it landed.
     const Uint32 deadline = SDL_GetTicks() + 1000;
     for (;;) {
 #if defined(__APPLE__)
@@ -254,10 +248,6 @@ struct ResultsRow {
   float r, g, b;
 };
 
-// One mini graph for the results card: frame time over the scene run, packed
-// into one vertical bar per pixel column (the mean frame time of that slice).
-// The white line marks the average; the top is 3x the average so a few hitches
-// stay visible without flattening everything else.
 static void DrawFrameGraph(float x, float y, float w, float h,
                            const std::vector<float> &frames, float cr, float cg,
                            float cb) {
@@ -397,8 +387,6 @@ static void RenderResults(bool savedFlash, const char *savedFile) {
   const float barW = 260.0f;
   const float barH = 18.0f;
   const float valueX = barX + barW + 26.0f;
-  // Text is drawn from its top edge, so lift it by half the height difference
-  // between the glyph line (8 texels * 1.6) and the bar.
   const float rowTextDy = 2.5f;
   for (int i = 0; i < 3; i++) {
     const float y = top + 180.0f + (float)i * 46.0f;
@@ -639,7 +627,7 @@ static void PrintHelp(FILE *out) {
 "                           results card width.\n"
 "    --height N             Set the results card window height to N pixels.\n"
 "\n"
-"  Screenshots and capture\n"
+"  Screenshots and capture (+ bunch of debug shit) \n"
 "    --screenshot FILE      Write a frame straight from the framebuffer at the\n"
 "                           shot time (PPM, P6) and stop after the last shot.\n"
 "                           Scene 1 also accepts a % in FILE for the shot index.\n"
@@ -838,7 +826,7 @@ int main(int argc, char **argv) {
     PoleSceneSetShotTime(gShotTime);
   }
 
-  std::printf("ElectroBench version 0.9 build aghhh IDK HOW MUCH BUILDS (Release) (2026-11-30)\n");
+  std::printf("ElectroBench version 0.9 build aghhh IDK HOW MUCH BUILDS (Release) (2026-12-25)\n");
   hardware::printStartup(stdout);
   {
     static const char *kKey[] = {
