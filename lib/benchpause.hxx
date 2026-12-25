@@ -3,8 +3,10 @@
 //
 // ESC or Space opens the pause menu (Resume / Restart / Quit) and stops the
 // benchmark clock. Losing window focus opens it too, so Alt-Tab does not
-// count as benchmark time. Each scene calls Clock() once per frame and draws
-// the menu with its own text renderer through DrawMenu().
+// count as benchmark time, except in automated capture runs (--screenshot or
+// --shot-times) where focus pause is switched off. Each scene calls Clock()
+// once per frame and draws the menu with its own text renderer through
+// DrawMenu().
 #pragma once
 
 #include <cstdio>
@@ -32,6 +34,7 @@ struct State {
   bool restart = false; // one-shot request taken by the scene
   bool quit = false;    // one-shot request taken by the scene
   bool capture = false; // one-shot F12 request taken by the scene
+  bool focusPause = true; // open the menu when the window loses focus
   double shift = 0.0;   // total seconds spent paused, removed from the clock
   double lastReal = -1.0;
 };
@@ -45,6 +48,11 @@ inline double RealNow() {
   return (double)SDL_GetPerformanceCounter() /
          (double)SDL_GetPerformanceFrequency();
 }
+
+// Automated capture runs (--screenshot / --shot-times) switch focus pause off
+// so that an unattended run cannot stop on a focus-loss event. The setting is
+// kept across ResetAll().
+inline void SetFocusPause(bool on) { state().focusPause = on; }
 
 // Starts a scene run with a running clock and no menu.
 inline void ResetAll() {
@@ -82,8 +90,10 @@ inline void CloseMenu() {
 }
 
 // Window lost focus: stop the clock and show the menu so the run resumes only
-// when the player picks Resume (or restarts or quits).
+// when the player picks Resume (or restarts or quits). Does nothing when focus
+// pause is off (automated capture runs).
 inline void OnFocusLost() {
+  if (!state().focusPause) return;
   if (!state().menu) OpenMenu();
 }
 

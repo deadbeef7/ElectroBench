@@ -9,6 +9,7 @@
 #include "../lib/asset_path.hxx"
 #include "../lib/hardware.hxx"
 #include "../lib/runreport.hxx"
+#include "../lib/benchpause.hxx"
 #include "../lib/util.hxx" // owns the lodepng definitions the scenes decode with
 #include "font_atlas.hxx"
 
@@ -686,8 +687,9 @@ static void PrintHelp(FILE *out) {
 "                           electrobench-capture-<date>_<time>.png.\n"
 "  S                        On the results card: save\n"
 "                           electrobench-results-<date>_<time>.png.\n"
-"  The scene clock stops while the pause menu is open and when the window\n"
-"  loses focus (which opens the menu). Results card: ESC closes, and it also\n"
+"  The scene clock stops and the GPU timer is skipped while the pause menu is\n"
+"  open. Losing window focus opens the menu too, except in automated capture\n"
+"  runs (--screenshot or --shot-times). Results card: ESC closes, and it also\n"
 "  closes by itself after a few seconds.\n"
 "\n"
 "SCORE\n"
@@ -739,6 +741,7 @@ int main(int argc, char **argv) {
   bool helpRequested = false;
   bool historyRequested = false;
   bool badArgs = false;
+  bool autoCapture = false; // --screenshot or --shot-times: no focus pause
   int scenesMask = 0; // --scenes: bit 0/1/2 = scenes 1/2/3
   for (int i = 1; i < argc; i++) {
     std::string arg = argv[i];
@@ -747,6 +750,10 @@ int main(int argc, char **argv) {
     } else if (arg == "--screenshot" && i + 1 < argc) {
       gShotPath = argv[++i];
       gWindowedMode = true;
+      autoCapture = true;
+    } else if (arg == "--shot-times" && i + 1 < argc) {
+      ++i; // parsed by the scenes; only marks this as an automated capture
+      autoCapture = true;
     } else if (arg == "--windowed") {
       gWindowedMode = true;
     } else if (arg == "--shot-time" && i + 1 < argc) {
@@ -819,6 +826,8 @@ int main(int argc, char **argv) {
   if (GunSceneParseArgs(argc, argv) != EXIT_SUCCESS) return EXIT_FAILURE;
   if (OceanSceneParseArgs(argc, argv) != EXIT_SUCCESS) return EXIT_FAILURE;
   if (PoleSceneParseArgs(argc, argv) != EXIT_SUCCESS) return EXIT_FAILURE;
+
+  benchpause::SetFocusPause(!autoCapture);
 
   if (gShotPath != nullptr) {
     GunSceneSetScreenshot(gShotPath);

@@ -3261,7 +3261,7 @@ static void RenderScene() {
 
   // Sun shadows and the material-reflection environment are rendered before
   // the camera target is bound. Neither takes the eye as an input.
-  gGpu.Begin();
+  if (!paused) gGpu.Begin(); // paused frames are not part of the GPU average
   RenderShadowMap(SunDir());
   DumpShadowMap();
   RenderSkyEnv(eye, gSimTime);
@@ -3274,8 +3274,10 @@ static void RenderScene() {
   DrawGrid(view, eye, gSimTime);
   DrawSky(view, eye, gSimTime);
   if (hdr) postproc::End(gPost, gPostSettings, t);
-  gGpu.End();
-  gGpu.Collect();
+  if (!paused) {
+    gGpu.End();
+    gGpu.Collect();
+  }
   RenderHUD();
   if (paused) DrawPauseMenu();
   if (benchpause::TakeCapture()) {

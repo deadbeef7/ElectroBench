@@ -18,6 +18,19 @@ headless capture pipeline can still pin the framebuffer exactly.
 | **Scene 2** | OpenGL 3.3 core, pixel-shader workloads | An ocean at dusk (3DMark2001 SE "Pixel Shader" benchmark recreation): a **Phillips-spectrum wave set** with deep-water dispersion, ray-marched **screen-space sea reflections**, advected whitecap trails and a cloud deck with second-order light transport |
 | **Scene 3** | OpenGL 3.3 core, analytic shaders | A utility corridor that runs from a **blue afternoon sky with a yellow sun and wind-blown cumulus** down to a **low sun on the horizon** (it sinks along a turning arc but never sets, so the shadows swing round their casters) while the sky turns **orange** and the clouds drift, all under a **physically-based atmosphere** (Rayleigh + Mie, limb-darkened sun disc, billowy cumulus). |
 
+# Pause menu and screenshots
+
+During a run, `ESC` or `Space` opens the pause menu:
+
+| Key | Action |
+|---|---|
+| `ESC` / `Space` | Open the pause menu; in the menu, resume |
+| `Up` / `Down` (or `W` / `S`), `Enter` | Pick Resume, Restart or Quit |
+| `F12` | Save the current frame as `electrobench-capture-YYYY-MM-DD_HH-MM-SS.png` |
+| `S` (results card) | Save the results card as `electrobench-results-YYYY-MM-DD_HH-MM-SS.png` |
+
+`Resume` continues the run, `Restart` starts the scene clock, statistics and GPU timer from zero, and `Quit` exits. While the menu is open the scene clock stops and the GPU timer is skipped, so paused time does not count in the score. Losing window focus opens the same menu, except in automated capture runs with `--screenshot` or `--shot-times` (there the benchmark keeps running so a capture cannot stall).
+
 # System requirements : 
 
 CPU : Any single core CPU @ 500 MHz or more.
@@ -143,7 +156,7 @@ their own six maps for what they are, base colour (sRGB), tangent-space normal, 
 Every frame is lit, shadowed, reflected and graded by hand-written GLSL 3.30 with HDR bloom, ACES
 tone mapping and custom 2x SSAA (4 samples per pixel; `ELECTROBENCH_MSAA=4` selects hardware MSAA instead).
 
-Controls : `ESC` quits. 
+Controls : `ESC` or `Space` opens the pause menu; `F12` saves a screenshot; on the results card `ESC` quits. 
 
 # Scene 2
 
@@ -152,7 +165,7 @@ It pushes a heavy, realistic ocean workload, high-resolution environment reflect
 light-transport model for the clouds. It is heavy **on purpose**: the goal is to push old and new
 hardware alike, so low single-digit FPS on a low-end machine means the workload is doing its job.
 
-Controls : the fly-over camera is automatic from launch; `ESC` quits.
+Controls : the fly-over camera is automatic from launch; `ESC` or `Space` opens the pause menu; `F12` saves a screenshot.
 
 # Scene 3
 
@@ -161,10 +174,14 @@ utility corridor: a blue afternoon sky that lowers to a golden sun on the horizo
 marching to the horizon, and a wall of wires. The sun sinks along a rotating arc, so the shadows turn
 with it, and the clouds drift across the changing sky.
 
+Controls : `ESC` or `Space` opens the pause menu; `F12` saves a screenshot.
+
 - `--screenshot FILE --shot-time S` writes a frame straight out of the
   framebuffer, before the buffer swap. This is what the committed screenshots in
   `docs/screenshots/` were made with, they generate PPM files.
 - `--screenshot FILE --shot-times 6,20,38` writes several frames in one run.
+- Automated capture runs (`--screenshot` or `--shot-times`) do not open the pause
+  menu when the window loses focus, so unattended runs cannot stall.
 
 `--timings` prints a live per-second timing line while each scene runs, and every
 scene prints its frame-time statistics and GPU timer totals at the end.
@@ -206,7 +223,7 @@ On start ElectroBench prints the CPU name, thread count, RAM and OS
 renderer, vendor and driver version as soon as its OpenGL context is up
 (`GPU: ... | ... | ...`) and the values are stored for the JSON export.
 
-Every finished run (all scenes, or a single-scene run) is appended to a history file in
+Every finished run (all scenes, a subset, or a single-scene run) is appended to a history file in
 the per-user data folder (`~/.local/share/deadbeef7/ElectroBench/history.tsv` on Linux,
 `%APPDATA%\deadbeef7\ElectroBench\history.tsv` on Windows; the console prints the
 path). The new run is compared with the previous run of the same mode and resolution,
@@ -216,6 +233,10 @@ and the change is printed in the console and shown on the results card:
 History: previous scene 3 run 22 on 2026-12-24 10:04 -> now 21 (-4.1%)
 History: saved to /home/user/.local/share/deadbeef7/ElectroBench/history.tsv
 ```
+
+`--history` prints the saved history and exits: the best run per mode and resolution,
+then the latest runs. A subset run is saved as its own mode (`scenes 1,3`), while a
+single-scene run uses `scene1`, `scene2` or `scene3`.
 
 `--json FILE` writes the finished run to FILE as JSON: version, timestamp, mode,
 average score, resolution, hardware (CPU, threads, RAM, OS, GPU renderer/vendor/driver),
@@ -229,12 +250,14 @@ a **bar per scene** scaled to the fastest one, each scene's score and average FP
 change from the previous run (`vs last run: +5.2%`), and a one-line explanation of the
 formula. Below the bars is a **frame-time graph per scene** (frame time over the run,
 colored like its bar, with the average as a white line and a 0..3x-average scale so
-hitches show). Press `S` to write the card to `electrobench-results.png` (useful for
-sharing a run), or `ESC` to exit.
+hitches show). Press `S` to write the card to `electrobench-results-YYYY-MM-DD_HH-MM-SS.png` in the
+working folder (useful for sharing a run), or `ESC` to exit.
 
 `--results-only --width 1280 --height 720 --screenshot FILE` renders the card once
 with sample scores and writes it to FILE without running the scenes or waiting for a
-key press - the layout check that the card's geometry is verified with.
+key press - the layout check that the card's geometry is verified with. Without
+`--screenshot FILE`, the card is written to a dated file named
+`electrobench-results-YYYY-MM-DD_HH-MM-SS.png`.
 
 ```sh
 Benchmark Results - Time : 45.0s, Average FPS : 12.4, Score : 308
@@ -244,7 +267,9 @@ Benchmark Results - Time : 45.0s, Average FPS : 12.4, Score : 308
 
 Scene selection flags: `--og-only` runs just the Armory of the Abyss,
 `--scene-only` runs just the ocean scene,
-`--pole-only` runs just the power-line scene.
+`--pole-only` runs just the power-line scene,
+`--scenes LIST` runs any subset, for example `--scenes 1,3` or `--scenes 2` for the
+ocean alone. A bad list exits with an error.
 
 Run `ElectroBench --help` (or `-h`) to print every option, environment variable,
 control and example. On Windows the `-mwindows` builds attach to the calling cmd

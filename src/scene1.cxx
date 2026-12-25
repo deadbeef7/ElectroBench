@@ -1760,7 +1760,7 @@ static void RenderScene() {
   UploadGunInstances();
 
   // ---- shadow map ------------------------------------------------------
-  gGpu.Begin();
+  if (!paused) gGpu.Begin(); // paused frames are not part of the GPU average
   RenderShadowMap();
 
   // ---- planar reflection ----------------------------------------------
@@ -1829,8 +1829,10 @@ static void RenderScene() {
 
   glBindVertexArray(0);
   if (hdr) postproc::End(gPost, gPostSettings, t);
-  gGpu.End();
-  gGpu.Collect();
+  if (!paused) {
+    gGpu.End();
+    gGpu.Collect();
+  }
   RenderHUD();
   if (paused) DrawPauseMenu();
   if (benchpause::TakeCapture()) {

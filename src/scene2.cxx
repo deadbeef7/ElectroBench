@@ -1751,7 +1751,7 @@ static void RenderScene() {
   DumpEnvFacesOnce();
 
   // ---- pass 2: main framebuffer (HDR camera target when available) ----
-  gGpu.Begin();
+  if (!paused) gGpu.Begin(); // paused frames are not part of the GPU average
   const bool hdr = postproc::Begin(gPost, gWindowWidth, gWindowHeight);
   glViewport(0, 0, hdr ? postproc::RenderWidth(gPost) : gWindowWidth,
              hdr ? postproc::RenderHeight(gPost) : gWindowHeight);
@@ -1766,8 +1766,10 @@ static void RenderScene() {
   DrawSplashCrown(gSceneTime, view);
   DrawSplashParticles(gSceneTime, view);
   if (hdr) postproc::End(gPost, gPostSettings, t);
-  gGpu.End();
-  gGpu.Collect();
+  if (!paused) {
+    gGpu.End();
+    gGpu.Collect();
+  }
   RenderHUD();
   if (paused) DrawPauseMenu();
   if (benchpause::TakeCapture()) {
