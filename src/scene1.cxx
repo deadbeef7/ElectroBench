@@ -2075,8 +2075,11 @@ static void WriteScreenshotPPM(const char *path) {
   glPixelStorei(GL_PACK_ALIGNMENT, 1);
   glReadPixels(0, 0, w, h, GL_RGB, GL_UNSIGNED_BYTE, rgb.data());
   char resolved[1024];
-  if (std::strchr(path, '%')) {
-    std::snprintf(resolved, sizeof(resolved), path, gNextShot);
+  if (const char *pct = std::strchr(path, '%')) {
+    const char *after = pct + 1;
+    if (*after == 'd' || *after == 'i') after++; // accept %d as well as a bare %
+    std::snprintf(resolved, sizeof(resolved), "%.*s%zu%s",
+                  (int)(pct - path), path, gNextShot, after);
     path = resolved;
   }
   FILE *f = std::fopen(path, "wb");

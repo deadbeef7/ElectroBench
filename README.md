@@ -180,6 +180,8 @@ Controls : `ESC` or `Space` opens the pause menu; `F12` saves a screenshot.
   framebuffer, before the buffer swap. This is what the committed screenshots in
   `docs/screenshots/` were made with, they generate PPM files.
 - `--screenshot FILE --shot-times 6,20,38` writes several frames in one run.
+  Scene 1 replaces `%` (or `%d`) in FILE with the shot index, e.g. `shot_%.ppm`
+  writes `shot_0.ppm`, `shot_1.ppm`, and so on.
 - Automated capture runs (`--screenshot` or `--shot-times`) do not open the pause
   menu when the window loses focus, so unattended runs cannot stall.
 
