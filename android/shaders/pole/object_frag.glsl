@@ -63,6 +63,7 @@ const float kMatGlow      = 13.0;
 const float kMatSteel     = 14.0;
 const float kMatKerb      = 15.0;
 const float kMatConcrete  = 16.0;
+const float kMatBark      = 18.0;
 
 const float PI = 3.14159265359;
 
@@ -310,6 +311,33 @@ Surface makeSurface(float m, vec3 P, float foot) {
         s.albedo *= 0.80 + 0.28 * g1 + 0.16 * g2 * gGrain;
         s.albedo *= mix(0.70, 1.0, smoothstep(0.0, 1.20, P.y));
         s.rough = 0.88;
+    } else if (m == kMatBark) {
+        // Bark: long vertical ridges broken by deep fissures, furrowed corky
+        // plates, grey-green lichen and moss creeping up from the damp foot.
+        // The trunk has no UVs, so the horizontal coordinate comes from world
+        // x+z, warped by slow noise so the ridges wander instead of running as
+        // ruler lines.
+        float hcoord = P.x + P.z * 1.31;
+        float warp = vnoise(vec2(hcoord * 1.9, P.y * 0.55));
+        float along = P.y * 1.05 + warp * 1.6;
+        float ridge = vnoise(vec2(hcoord * 7.5 + warp * 2.2, along));
+        float plate = vnoise(vec2(hcoord * 3.1 + warp, P.y * 1.7 + 4.0));
+        float fine = vnoise(vec2(hcoord * 21.0, P.y * 5.0));
+        float gRidge = octaveRes(foot, 7.5);
+        float gFine = octaveRes(foot, 21.0);
+        float furrow = 1.0 - smoothstep(0.0, 0.16, abs(ridge - 0.5));
+        s.albedo *= 0.80 + 0.34 * plate;
+        s.albedo *= mix(1.0, 0.84 + 0.34 * ridge, gRidge * 0.9 + 0.1);
+        s.albedo *= 1.0 - 0.52 * furrow * gRidge;
+        s.albedo *= mix(1.0, 0.86 + 0.30 * fine, gFine);
+        float lichen = smoothstep(0.62, 0.88,
+                                  vnoise(vec2(hcoord * 2.7, P.y * 1.35) + 17.0));
+        s.albedo = mix(s.albedo, vec3(0.150, 0.158, 0.128), lichen * 0.38);
+        float mossN = vnoise(vec2(hcoord * 2.1, P.y * 0.9) + 43.0);
+        float moss = smoothstep(0.50, 0.86, mossN)
+                   * (1.0 - smoothstep(0.15, 1.30, P.y));
+        s.albedo = mix(s.albedo, vec3(0.062, 0.092, 0.040), moss * 0.62);
+        s.rough = 0.92 - 0.10 * moss;
     } else if (m == kMatWall) {
         float seam = abs(fract(P.y * 1.25) - 0.5) * 2.0;
         s.albedo *= mix(0.70, 1.10, smoothstep(0.06, 0.34, seam));

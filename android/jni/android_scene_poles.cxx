@@ -314,6 +314,7 @@ static const float kMatGlow = 13.0f;
 static const float kMatSteel = 14.0f;
 static const float kMatKerb = 15.0f;
 static const float kMatConcrete = 16.0f;
+static const float kMatBark = 18.0f;      // tree trunks and limbs
 static const Vec3 kConcreteGrey{0.270f, 0.274f, 0.280f};
 
 static const Vec3 kCeramic{0.780f, 0.760f, 0.700f};  
@@ -555,6 +556,52 @@ static Vec3 PoleAxisAt(const PoleSpec &p, float h) {
 }
 static const float kShaftRBase = 0.185f;
 static const float kShaftRTop  = 0.112f;
+static float Hash01(unsigned int n) {
+  n = (n ^ 61u) ^ (n >> 16);
+  n *= 9u;
+  n ^= n >> 4;
+  n *= 0x27d4eb2du;
+  n ^= n >> 15;
+  return (float)(n & 0x00ffffffu) / 16777216.0f;
+}
+
+// Lumpy ellipsoid used for tree crowns, hedge lobes and ground mounds. The
+// radius is pushed in and out with a deterministic hash so no two blobs read
+// as a perfect ball, and the colour darkens toward the underside, which gives
+// the mass depth without a texture. Winding points outward.
+static void AddLump(const Vec3 &c, const Vec3 &r, int segs, int rings,
+                    const Vec3 &color, float mat, unsigned int seed,
+                    float lump = 0.16f, float bottomDark = 0.34f) {
+  unsigned int start = (unsigned int)gVerts.size();
+  for (int j = 0; j <= rings; j++) {
+    float v = (float)j / (float)rings;
+    float phi = v * 3.14159265f;
+    float sy = std::cos(phi), sr = std::sin(phi);
+    for (int i = 0; i <= segs; i++) {
+      float th = (float)i / (float)segs * 6.2831853f;
+      Vec3 n{std::cos(th) * sr, sy, std::sin(th) * sr};
+      float h = Hash01(seed * 7919u + (unsigned int)(j * 173 + i * 37));
+      if (j == 0 || j == rings) h = 0.5f;   // keep the poles closed
+      float d = 1.0f + (h - 0.5f) * 2.0f * lump;
+      Vec3 p{c.x + n.x * r.x * d, c.y + n.y * r.y * d, c.z + n.z * r.z * d};
+      Vec3 nn = Vec3Norm({n.x / std::max(r.x, 1e-3f), n.y / std::max(r.y, 1e-3f),
+                          n.z / std::max(r.z, 1e-3f)});
+      float up = std::min(std::max(n.y * 0.5f + 0.5f, 0.0f), 1.0f);
+      float shade = (1.0f - bottomDark) * (1.0f - up * up) + 1.06f * up * up;
+      float var = 0.86f + 0.28f * Hash01(seed * 104729u + (unsigned int)(j * 59 + i * 13));
+      PushVert(p, nn, Vec3Scale(color, shade * var), mat);
+    }
+  }
+  for (int j = 0; j < rings; j++) {
+    for (int i = 0; i < segs; i++) {
+      unsigned int a = start + (unsigned int)(j * (segs + 1) + i);
+      unsigned int b = a + (unsigned int)(segs + 1);
+      gIdx.push_back(a); gIdx.push_back(a + 1); gIdx.push_back(b);
+      gIdx.push_back(a + 1); gIdx.push_back(b + 1); gIdx.push_back(b);
+    }
+  }
+}
+
 static float TrunkRadius(const PoleSpec &p, float h) {
   float f = h / p.height;
   return kShaftRBase + (kShaftRTop - kShaftRBase) * f;
@@ -1363,16 +1410,44 @@ static void AddPropertyLine(float x, float z0, float z1, float mirror) {
     if (seg < 0.5f) break;
     float h = 1.50f + 0.26f * (float)((i * 5) % 3) / 3.0f;
     float cz = z + seg * 0.5f;
+    // Concrete footing strip, sunk a little into the verge, carries the wall.
+    AddBox({x, 0.015f, cz}, {0.160f, 0.065f, seg * 0.5f + 0.02f},
+           {0.215f, 0.205f, 0.190f}, kMatConcrete);
     AddBox({x, h * 0.5f, cz}, {0.11f, h * 0.5f, seg * 0.5f}, wall, kMatPaint);
     AddBox({x, h + 0.045f, cz}, {0.17f, 0.045f, seg * 0.5f}, cap, kMatRoof);
     if ((i % 3) == 1) {                     
+      AddBox({x, 0.015f, z}, {0.235f, 0.065f, 0.235f},
+             {0.215f, 0.205f, 0.190f}, kMatConcrete);
       AddBox({x, 1.05f, z}, {0.17f, 1.05f, 0.17f}, cap, kMatPaint);
       AddBox({x, 2.14f, z}, {0.22f, 0.05f, 0.22f}, cap, kMatRoof);
     }
     if ((i % 2) == 0) {                     
+      // Clipped garden hedge: overlapping leafy lobes with an uneven top and a
+      // dark mulch strip at the foot, so it grows out of the lawn instead of
+      // reading as one green capsule laid on it.
       float hx = x + mirror * (0.95f + 0.55f * (float)((i * 3) % 3) / 3.0f);
-      AddBox({hx, 0.58f, cz}, {0.46f, 0.58f, seg * 0.40f},
-             {0.046f, 0.080f, 0.056f}, kMatLeaf);
+      float hz0 = z + 0.45f, hz1 = z + seg - 0.25f;
+      float hl = hz1 - hz0;
+      if (hl > 0.8f) {
+        int nl = 3 + (int)(hl / 2.3f);
+        if (nl > 10) nl = 10;
+        const Vec3 hedgeCol{0.062f, 0.098f, 0.060f};
+        unsigned int hs = (unsigned int)(i * 131 + (int)(x * 17.0f + z * 11.0f));
+        for (int k = 0; k < nl; k++) {
+          float f = ((float)k + 0.5f) / (float)nl;
+          float hh = 0.50f + 0.15f * Hash01(hs + (unsigned int)k * 17u);
+          float rr = 0.46f + 0.12f * Hash01(hs + (unsigned int)k * 29u);
+          float rz = std::max(rr, hl / (float)nl * 0.78f);
+          float lx = hx + (Hash01(hs + (unsigned int)k * 43u) - 0.5f) * 0.16f;
+          float lz = hz0 + f * hl;
+          AddLump({lx, hh * 0.84f, lz}, {rr, hh, rz}, 7, 4,
+                  Vec3Scale(hedgeCol, 0.84f + 0.30f * Hash01(hs + (unsigned int)k * 61u)),
+                  kMatLeaf, hs + (unsigned int)k * 97u, 0.22f, 0.42f);
+        }
+        AddLump({hx, 0.015f, (hz0 + hz1) * 0.5f},
+                {0.64f, 0.065f, hl * 0.5f + 0.18f}, 8, 3,
+                {0.058f, 0.058f, 0.042f}, kMatGround, hs + 7u, 0.16f, 0.0f);
+      }
     }
     z += seg + 0.35f;
     i++;
@@ -1391,30 +1466,266 @@ static void AddStreetLight(const PoleSpec &p, float side) {
          {0.88f, 0.68f, 0.42f}, kMatGlow);
 }
 static void AddVendingMachine(float x, float z, float face) {
-  AddBox({x, 0.78f, z}, {0.42f, 0.78f, 0.32f}, {0.185f, 0.150f, 0.120f},
+  // Concrete pad and a low plinth under the cabinet so it stands on the verge.
+  AddBox({x, 0.0f, z}, {0.52f, 0.065f, 0.42f}, {0.330f, 0.320f, 0.300f},
+         kMatConcrete);
+  AddBox({x, 0.05f, z}, {0.50f, 0.070f, 0.40f}, {0.185f, 0.180f, 0.170f},
+         kMatConcrete);
+  AddBox({x, 0.84f, z}, {0.42f, 0.74f, 0.32f}, {0.185f, 0.150f, 0.120f},
          kMatMetal);
-  AddBox({x + face * 0.46f, 0.80f, z}, {0.03f, 0.62f, 0.26f},
+  AddBox({x + face * 0.46f, 0.86f, z}, {0.03f, 0.58f, 0.26f},
          {0.88f, 0.93f, 1.00f}, kMatGlow);
-  AddBox({x + face * 0.45f, 0.18f, z}, {0.03f, 0.12f, 0.24f},
+  AddBox({x + face * 0.45f, 0.24f, z}, {0.03f, 0.12f, 0.24f},
          {0.30f, 0.26f, 0.22f}, kMatMetal);
+  AddLump({x, 0.015f, z + 0.30f}, {0.58f, 0.06f, 0.26f}, 8, 3,
+          {0.058f, 0.055f, 0.044f}, kMatGround, 0x77u, 0.25f, 0.0f);
 }
+
+static void AddWheelieBin(float x, float z, const Vec3 &body, unsigned int seed,
+                          bool flip) {
+  // Small pad, a dark patch of dirt, then the bin with lid, handle and wheels.
+  AddBox({x, 0.0f, z}, {0.36f, 0.055f, 0.36f}, {0.330f, 0.320f, 0.300f},
+         kMatConcrete);
+  AddLump({x, 0.02f, z}, {0.55f, 0.065f, 0.50f}, 8, 3,
+          {0.056f, 0.055f, 0.043f}, kMatGround, seed, 0.22f, 0.0f);
+  float lean = flip ? 1.0f : -1.0f;
+  AddBox({x, 0.21f, z}, {0.205f, 0.16f, 0.215f}, Vec3Scale(body, 0.82f), kMatPaint);
+  AddBox({x, 0.46f, z}, {0.245f, 0.28f, 0.255f}, body, kMatPaint);
+  AddBox({x + lean * 0.02f, 0.77f, z}, {0.275f, 0.055f, 0.285f},
+         Vec3Scale(body, 0.72f), kMatPaint);
+  AddBox({x + lean * 0.28f, 0.86f, z}, {0.035f, 0.030f, 0.24f},
+         {0.120f, 0.118f, 0.112f}, kMatMetal);
+  for (float s : {-0.21f, 0.21f})
+    AddCylinder({x + lean * 0.24f, 0.12f, z + s}, {x + lean * 0.29f, 0.12f, z + s},
+                0.10f, 0.10f, 10, {0.030f, 0.030f, 0.032f}, kMatCable);
+}
+// A broadleaf street or garden tree. Smooth ellipsoid blobs read as rubber
+// under sunlight, so the crown is built from foliage instead: a flared, crooked
+// trunk, bent main limbs with secondary branches, and hundreds of small leaf
+// cards spread over overlapping lobes. Every card is a pointed four-vertex
+// leaf with its own green tint and a shading normal bent toward the crown, so
+// the canopy lights as one soft mass while the silhouette stays ragged.
+static float TreeRand(unsigned int &s) {
+  s = s * 1664525u + 1013904223u;
+  return (float)((s >> 8) & 0x00ffffffu) / 16777216.0f;
+}
+
+static Vec3 TreeRandUnit(unsigned int &s) {
+  float z = TreeRand(s) * 2.0f - 1.0f;
+  float a = TreeRand(s) * 6.2831853f;
+  float r = std::sqrt(std::max(0.0f, 1.0f - z * z));
+  return {r * std::cos(a), z, r * std::sin(a)};
+}
+
+static Vec3 RotateAbout(const Vec3 &v, const Vec3 &axis, float ang) {
+  const float c = std::cos(ang), sn = std::sin(ang);
+  return Vec3Add(Vec3Add(Vec3Scale(v, c), Vec3Scale(Vec3Cross(axis, v), sn)),
+                 Vec3Scale(axis, Vec3Dot(axis, v) * (1.0f - c)));
+}
+
+static void AddLeafCard(const Vec3 &base, const Vec3 &tip, const Vec3 &side,
+                        float halfW, const Vec3 &color, const Vec3 &shadeN) {
+  const Vec3 axis = Vec3Sub(tip, base);
+  const Vec3 shoulder = Vec3Add(base, Vec3Scale(axis, 0.42f));
+  const Vec3 s1 = Vec3Add(shoulder, Vec3Scale(side, halfW));
+  const Vec3 s2 = Vec3Add(shoulder, Vec3Scale(side, -halfW));
+  unsigned int s = (unsigned int)gVerts.size();
+  PushVert(base, shadeN, color, kMatLeaf);
+  PushVert(s1, shadeN, color, kMatLeaf);
+  PushVert(tip, shadeN, color, kMatLeaf);
+  PushVert(s2, shadeN, color, kMatLeaf);
+  gIdx.push_back(s); gIdx.push_back(s + 1); gIdx.push_back(s + 2);
+  gIdx.push_back(s); gIdx.push_back(s + 2); gIdx.push_back(s + 3);
+}
+
+static void AddLeafSpray(const Vec3 &c, const Vec3 &out, float R,
+                         const Vec3 &leafCol, float shade, int leaves,
+                         unsigned int &rs) {
+  for (int i = 0; i < leaves; i++) {
+    const Vec3 base = Vec3Add(c, Vec3Scale(TreeRandUnit(rs), R * 0.40f));
+    Vec3 dir = Vec3Add(
+        Vec3Add(Vec3Scale(out, 0.55f), Vec3Scale(TreeRandUnit(rs), 0.85f)),
+        Vec3{0.0f, -0.16f - 0.22f * TreeRand(rs), 0.0f});
+    dir = Vec3Norm(dir);
+    const float len = R * (0.60f + 0.62f * TreeRand(rs));
+    const Vec3 tip = Vec3Add(base, Vec3Scale(dir, len));
+    Vec3 side = Vec3PerpTo(dir);
+    side = RotateAbout(side, dir, TreeRand(rs) * 6.2831853f);
+    const float halfW = len * (0.15f + 0.085f * TreeRand(rs));
+    const Vec3 leafN = Vec3Cross(dir, side);
+    const Vec3 shadeN =
+        Vec3Norm(Vec3Add(Vec3Scale(leafN, 0.45f), Vec3Scale(out, 0.70f)));
+    float tone = (0.72f + 0.54f * TreeRand(rs)) * shade;
+    Vec3 col = Vec3Scale(leafCol, tone);
+    const float pick = TreeRand(rs);
+    if (pick < 0.05f)
+      col = Vec3Add(Vec3Scale(col, 0.55f), Vec3{0.052f, 0.036f, 0.010f});
+    else if (pick < 0.15f)
+      col = Vec3Add(Vec3Scale(col, 0.86f), Vec3{0.020f, 0.012f, 0.0f});
+    col.x *= 0.86f + 0.30f * TreeRand(rs);
+    AddLeafCard(base, tip, side, halfW, col, shadeN);
+  }
+}
+
+static void AddFoliageLobe(const Vec3 &c, float rx, float ry, int sprays,
+                           float cardR, const Vec3 &leafCol, unsigned int &rs,
+                           bool nearTree) {
+  // A recessed dark mass inside the lobe: gaps between the cards then read as
+  // shade deep in the crown instead of showing sky through the tree.
+  AddLump(c, {rx * 0.54f, ry * 0.54f, rx * 0.54f}, nearTree ? 8 : 6,
+          nearTree ? 5 : 4,
+          Vec3Scale(leafCol, 0.40f), kMatLeaf, (unsigned int)rs ^ 0x9e37u,
+          0.20f, 0.50f);
+  const float kGolden = 2.39996323f;
+  for (int k = 0; k < sprays; k++) {
+    const float t = ((float)k + 0.5f) / (float)sprays;
+    const float y = 1.0f - 2.0f * t;
+    const float rr = std::sqrt(std::max(0.0f, 1.0f - y * y));
+    const float a = (float)k * kGolden + TreeRand(rs) * 0.60f;
+    Vec3 dir{rr * std::cos(a), y, rr * std::sin(a)};
+    dir = Vec3Norm(Vec3Add(dir, Vec3Scale(TreeRandUnit(rs), 0.24f)));
+    const float rf = 1.0f - 0.36f * TreeRand(rs);
+    const Vec3 p{c.x + dir.x * rx * rf, c.y + dir.y * ry * rf,
+                 c.z + dir.z * rx * rf};
+    // Outer and upper leaves catch more sun; stray tone per spray keeps the
+    // canopy from reading as one flat green sheet.
+    const float upShade = 0.80f + 0.30f * (0.5f + 0.5f * dir.y);
+    const float stray = 0.88f + 0.24f * TreeRand(rs);
+    const int leaves = nearTree ? 5 + (int)(TreeRand(rs) * 3.0f)
+                                : 3 + (int)(TreeRand(rs) * 3.0f);
+    AddLeafSpray(p, dir, cardR * (0.84f + 0.38f * TreeRand(rs)), leafCol,
+                 upShade * stray, leaves, rs);
+  }
+}
+
+static void AddTree(float cx, float cz, float th, float spread, float g,
+                    unsigned int seed, bool nearTree) {
+  unsigned int rs = seed * 2654435761u + 0x2545f491u;
+  // Per-tree habit: some narrow and upright, some broad and spreading.
+  const float habit = TreeRand(rs);
+  const float crownW =
+      spread * (habit < 0.30f ? 0.82f : (habit > 0.72f ? 1.16f : 1.0f));
+  const float crownBase = th * (0.32f + 0.06f * TreeRand(rs));
+  const float crownH = th * (0.60f + 0.05f * TreeRand(rs));
+  const float crownTop = crownBase + crownH;
+  const Vec3 bark{0.118f, 0.100f, 0.082f};
+  const Vec3 barkDark{0.070f, 0.060f, 0.050f};
+  const float hue = Hash01(seed + 71u);
+  const Vec3 leafCol{0.048f + 0.048f * g + 0.030f * hue, 0.080f + 0.060f * g,
+                     0.028f + 0.020f * g + 0.012f * hue};
+  const float leanX = (TreeRand(rs) - 0.5f) * 0.55f;
+  const float leanZ = (TreeRand(rs) - 0.5f) * 0.55f;
+  const float twist = TreeRand(rs) * 6.2831853f;
+  const float kTwoPi = 6.2831853f;
+  const float trunkR = spread * 0.085f + 0.055f;
+  // Flared root collar, then a gently crooked trunk.
+  AddCylinder({cx, -0.32f, cz}, {cx, 0.32f, cz}, spread * 0.17f + 0.10f,
+              trunkR * 1.10f, 10, barkDark, kMatBark);
+  const Vec3 p1{cx + leanX * 0.35f + (TreeRand(rs) - 0.5f) * 0.10f,
+                crownBase * 0.52f,
+                cz + leanZ * 0.35f + (TreeRand(rs) - 0.5f) * 0.10f};
+  const Vec3 fork{cx + leanX, crownBase * 0.94f, cz + leanZ};
+  AddCylinder({cx, 0.26f, cz}, p1, trunkR * 1.02f, trunkR * 0.84f, 9, bark,
+              kMatBark);
+  AddCylinder(p1, fork, trunkR * 0.84f, trunkR * 0.72f, 8, bark, kMatBark);
+  // Mulch / soil mound blends the root flare into the lawn.
+  AddLump({cx, 0.02f, cz}, {spread * 0.34f, 0.085f, spread * 0.34f}, 8, 3,
+          {0.060f, 0.058f, 0.042f}, kMatGround, seed + 3u, 0.22f, 0.0f);
+
+  struct Lobe { Vec3 c; float r, ry; };
+  Lobe lobes[14];
+  int lobeCount = 0;
+  const float cardR =
+      nearTree ? 0.36f + 0.07f * spread : 0.95f + 0.12f * spread;
+  const int limbs = nearTree ? 5 + (int)(TreeRand(rs) * 3.0f)
+                             : 4 + (int)(TreeRand(rs) * 2.0f);
+  for (int k = 0; k < limbs; k++) {
+    const float a = twist + kTwoPi * (float)k / (float)limbs +
+                    0.42f * (TreeRand(rs) - 0.5f);
+    const float reach = crownW * (0.46f + 0.26f * TreeRand(rs));
+    const float rise = crownH * (0.30f + 0.28f * TreeRand(rs));
+    const Vec3 lb{fork.x, fork.y - 0.10f * (float)k, fork.z};
+    const Vec3 lt{fork.x + std::cos(a) * reach, fork.y + rise,
+                  fork.z + std::sin(a) * reach};
+    const Vec3 lm =
+        Vec3Add(Vec3Scale(Vec3Add(lb, lt), 0.5f),
+                Vec3{(TreeRand(rs) - 0.5f) * reach * 0.16f, rise * 0.10f,
+                     (TreeRand(rs) - 0.5f) * reach * 0.16f});
+    AddCylinder(lb, lm, trunkR * 0.58f, trunkR * 0.34f, 7, bark, kMatBark);
+    AddCylinder(lm, lt, trunkR * 0.34f, trunkR * 0.15f, 6, bark, kMatBark);
+    // One side branch forks off each limb and disappears into the foliage.
+    const float a2 =
+        a + (k & 1 ? 1.0f : -1.0f) * (0.55f + 0.5f * TreeRand(rs));
+    const Vec3 sb = Vec3Add(lb, Vec3Scale(Vec3Sub(lt, lb), 0.48f));
+    const float sreach = crownW * (0.25f + 0.16f * TreeRand(rs));
+    const Vec3 st{sb.x + std::cos(a2) * sreach,
+                  sb.y + crownH * (0.18f + 0.12f * TreeRand(rs)),
+                  sb.z + std::sin(a2) * sreach};
+    AddCylinder(sb, st, trunkR * 0.24f, trunkR * 0.07f, 5, bark, kMatBark);
+    const float lr = crownW * (0.42f + 0.16f * TreeRand(rs));
+    const float lry = crownH * (0.24f + 0.08f * TreeRand(rs));
+    Vec3 lc{lt.x, lt.y + lr * 0.18f, lt.z};
+    if (lc.y > crownTop - lry * 0.70f) lc.y = crownTop - lry * 0.70f;
+    if (lobeCount < 12) lobes[lobeCount++] = {lc, lr, lry};
+  }
+  // A top crown lobe and a few low skirt lobes break the lollipop outline.
+  lobes[lobeCount++] = {{fork.x + leanX * 0.4f,
+                         crownBase + crownH * (0.68f + 0.06f * TreeRand(rs)),
+                         fork.z + leanZ * 0.4f},
+                        crownW * (0.46f + 0.10f * TreeRand(rs)),
+                        crownH * (0.26f + 0.05f * TreeRand(rs))};
+  const int skirt = nearTree ? 2 : 1;
+  for (int k = 0; k < skirt && lobeCount < 14; k++) {
+    const float a = twist + 1.9f +
+                    kTwoPi * ((float)k + 0.37f) / (float)skirt +
+                    0.5f * (TreeRand(rs) - 0.5f);
+    const float d = crownW * (0.44f + 0.22f * TreeRand(rs));
+    const float lr = crownW * (0.30f + 0.10f * TreeRand(rs));
+    lobes[lobeCount++] = {{fork.x + std::cos(a) * d,
+                           crownBase + crownH * (0.16f + 0.10f * TreeRand(rs)),
+                           fork.z + std::sin(a) * d},
+                          lr, lr * 0.85f};
+  }
+  for (int k = 0; k < lobeCount; k++) {
+    const Lobe &L = lobes[k];
+    int sprays = nearTree ? 46 : 15;
+    sprays = (int)((float)sprays * (0.82f + 0.34f * (L.r / crownW)));
+    AddFoliageLobe(L.c, L.r, L.ry, sprays, cardR, leafCol, rs, nearTree);
+  }
+}
+
+// Garden trees in the back lots behind the houses, so the roofline has real
+// crowns standing behind it instead of a bare skyline. Lots that already hold
+// a house, or that lie on the side street, are skipped.
+static void AddGardenTrees() {
+  int placed = 0;
+  for (int i = 0; i < 32 && placed < 14; i++) {
+    const float z = 7.0f + 6.4f * (float)i;
+    if (z > 170.0f) break;
+    if (std::fabs(z - kCrossZ) < 8.0f) continue;
+    const bool right = (i % 2) == 0;
+    const float x = right ? 21.5f + 3.1f * (float)((i * 5) % 3)
+                          : -20.0f - 3.0f * (float)((i * 7) % 3);
+    if (!HouseSiteClear(x, z, 3.4f, 3.4f)) continue;
+    const float th = 7.6f + 1.9f * (float)((i * 3) % 4);
+    const float spread = 2.5f + 0.7f * (float)((i * 11) % 3);
+    const float g = 0.68f + 0.32f * (float)((i * 13) % 5) / 5.0f;
+    AddTree(x, z, th, spread, g, 0x51u + (unsigned int)i * 97u, true);
+    placed++;
+  }
+}
+
 static void AddTreeline() {
-  const int kCount = 74;
+  const int kCount = 64;
   for (int i = 0; i < kCount; i++) {
     float a = (float)i * 2.3999632f;               
-    float rad = 205.0f + 95.0f * (float)((i * 7) % 5) / 5.0f;
+    float rad = 200.0f + 95.0f * (float)((i * 7) % 5) / 5.0f;
     float cx = std::sin(a) * rad * 1.25f;
     float cz = 90.0f + std::cos(a) * rad;
-    float th = 9.0f + 9.0f * (float)((i * 13) % 7) / 7.0f;
-    float wd = 2.6f + 1.8f * (float)((i * 5) % 4) / 4.0f;
+    float th = 8.5f + 8.5f * (float)((i * 13) % 7) / 7.0f;
+    float spread = 2.5f + 1.9f * (float)((i * 5) % 4) / 4.0f;
     float g = 0.55f + 0.45f * (float)((i * 11) % 5) / 5.0f;
-    Vec3 leaf{0.088f * g + 0.045f, 0.130f * g + 0.050f, 0.070f * g + 0.035f};
-    AddBox({cx, th * 0.5f, cz}, {wd, th * 0.5f, wd * 0.9f}, leaf, kMatLeaf);
-    AddBox({cx + wd * 0.5f, th * 0.34f, cz - wd * 0.4f},
-           {wd * 0.8f, th * 0.34f, wd * 0.7f}, leaf, kMatLeaf);
-    // trunk
-    AddCylinder({cx, 0.0f, cz}, {cx, th * 0.30f, cz}, 0.24f, 0.18f, 5,
-                {0.100f, 0.082f, 0.070f}, kMatWood);
+    AddTree(cx, cz, th, spread, g, 0x100u + (unsigned int)i * 37u, false);
   }
   // a low ridge of hills behind the trees, so the skyline is not a hard line
   for (int i = 0; i < 26; i++) {
@@ -1832,6 +2143,14 @@ static void BuildSceneGeometry() {
   AddPropertyLine(13.0f, kCrossZ + crossMouth, 176.0f, 1.0f);
   AddVendingMachine(-7.4f, 30.0f, 1.0f);
   AddVendingMachine(11.6f, 96.0f, -1.0f);
+  // Wheelie bins beside the walls, on their own pads.
+  AddWheelieBin(-8.2f, 33.0f, {0.090f, 0.130f, 0.100f}, 0x811u, false);
+  AddWheelieBin(-8.3f, 33.9f, {0.120f, 0.120f, 0.130f}, 0x812u, true);
+  AddWheelieBin(12.2f, 92.6f, {0.150f, 0.130f, 0.085f}, 0x813u, false);
+  AddWheelieBin(12.1f, 91.6f, {0.090f, 0.130f, 0.100f}, 0x814u, true);
+  AddWheelieBin(-8.2f, 101.0f, {0.095f, 0.125f, 0.105f}, 0x815u, false);
+  AddWheelieBin(12.2f, 42.0f, {0.120f, 0.120f, 0.130f}, 0x816u, true);
+  AddGardenTrees();
   AddTreeline();
   for (int i = 0; i + 1 < (int)lineA.size(); i++) {
     const PoleSpec &p = lineA[i];
