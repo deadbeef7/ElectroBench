@@ -30,14 +30,18 @@ APPDIR="$OUT_DIR/ElectroBench.AppDir"
 rm -rf "$APPDIR"
 mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/lib" \
          "$APPDIR/usr/share/applications" \
+         "$APPDIR/usr/share/icons/hicolor/256x256/apps" \
          "$APPDIR/usr/share/icons/hicolor/scalable/apps"
 
 cp "$BIN" "$APPDIR/usr/bin/ElectroBench"
 cp packaging/electrobench.desktop "$APPDIR/electrobench.desktop"
 cp packaging/electrobench.desktop "$APPDIR/usr/share/applications/electrobench.desktop"
+# .DirIcon must be a PNG; appimagetool rejects an SVG here.
+cp packaging/electrobench.png "$APPDIR/electrobench.png"
+cp packaging/electrobench.png "$APPDIR/.DirIcon"
+cp packaging/electrobench.png "$APPDIR/usr/share/icons/hicolor/256x256/apps/electrobench.png"
 cp packaging/electrobench.svg "$APPDIR/electrobench.svg"
 cp packaging/electrobench.svg "$APPDIR/usr/share/icons/hicolor/scalable/apps/electrobench.svg"
-ln -sf electrobench.svg "$APPDIR/.DirIcon"
 
 cat > "$APPDIR/AppRun" <<'EOF'
 #!/bin/sh
