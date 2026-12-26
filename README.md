@@ -16,7 +16,7 @@ headless capture pipeline can still pin the framebuffer exactly.
 |---|---|---|
 | **Scene 1 — Armory of the Abyss** | OpenGL 3.3 core, GLSL 3.30 | **264 MP5s** suspended in a double-helix **helical conveyor core** inside a towering brutalist concrete shaft. |
 | **Scene 2** | OpenGL 3.3 core, pixel-shader workloads | An ocean at dusk (3DMark2001 SE "Pixel Shader" benchmark recreation): a **Phillips-spectrum wave set** with deep-water dispersion, ray-marched **screen-space sea reflections**, advected whitecap trails and a cloud deck with second-order light transport |
-| **Scene 3** | OpenGL 3.3 core, analytic shaders | A utility corridor that runs from a **blue afternoon sky with a yellow sun and wind-blown cumulus** down to a **low sun on the horizon** (it sinks along a turning arc but never sets, so the shadows swing round their casters) while the sky turns **orange** and the clouds drift, all under a **physically-based atmosphere** (Rayleigh + Mie, limb-darkened sun disc, billowy cumulus). |
+| **Scene 3** | OpenGL 3.3 core, analytic shaders | A utility corridor with **mixed Japanese utility poles** (spun concrete, steel tube, timber and H-frame pairs), pole transformers, switchgear and a dense wire web, that runs from a **blue afternoon sky with a yellow sun and wind-blown cumulus** down to a **low sun on the horizon** (it sinks along a turning arc but never sets, so the shadows swing round their casters) while the sky turns **orange** and the clouds drift, all under a **physically-based atmosphere** (Rayleigh + Mie, limb-darkened sun disc, billowy cumulus). |
 
 # Pause menu and screenshots
 
@@ -170,9 +170,15 @@ Controls : the fly-over camera is automatic from launch; `ESC` or `Space` opens 
 # Scene 3
 
 **Scene 3** lives in the same ElectroBench binary and is also **OpenGL 3.3 core**. The
-utility corridor: a blue afternoon sky that lowers to a golden sun on the horizon and an orange afterglow, two lines of steel poles
-marching to the horizon, and a wall of wires. The sun sinks along a rotating arc, so the shadows turn
-with it, and the clouds drift across the changing sky.
+utility corridor: a blue afternoon sky that lowers to a golden sun on the horizon and an orange afterglow, two lines of Japanese
+utility poles marching to the horizon, and a wall of wires. The poles come in several models (spun-concrete, galvanised steel
+tube, timber and H-frame pairs) with different hardware: one-, two- and three-can pole transformers (finned and smooth),
+high-voltage cutout banks, sectionalizer switches, fibre splice closures, slack cable coils, LED street lights, guy wires with
+porcelain strain insulators, number and warning plates, and yellow-and-black guard sleeves. Every surface is shaded with
+procedural physically-based materials: spun concrete with casting seams, rain streaks, lime bloom and moss; enamel transformer
+cans with chipped paint and rust bleed; galvanised steel with zinc spangle, white rust and oxide; glazed porcelain insulators;
+creosoted timber; wet asphalt, slab paving, clay roof tiles and painted weatherboard. The sun sinks along a rotating arc, so the
+shadows turn with it, and the clouds drift across the changing sky.
 
 Controls : `ESC` or `Space` opens the pause menu; `F12` saves a screenshot.
 

@@ -61,6 +61,9 @@ const float kMatKerb      = 15.0;
 const float kMatConcrete  = 16.0;
 const float kMatPaving    = 17.0;
 const float kMatBark      = 18.0;
+const float kMatEnamel    = 19.0;
+const float kMatPoleConcrete = 20.0;
+const float kMatPoleWood  = 21.0;
 
 const float PI = 3.14159265359;
 
@@ -354,41 +357,176 @@ Surface makeSurface(float m, vec3 P, float foot, float dayW) {
                  + 0.0025 * (fine - 0.5) * gFine
                  - 0.012 * furrow * gRidge;
         s.rough = 0.92 - 0.10 * moss;
+    } else if (m == kMatPaint) {
+        // General painted metal and timber trim: thin paint over primer, with
+        // sun-faded mottling, grime streaks and small chips at exposed spots.
+        float tone = vnoise(vec2((P.x + P.z) * 0.85, P.y * 0.55));
+        float grime = smoothstep(0.55, 0.95, vnoise(vec2((P.x - P.z) * 5.2, P.y * 0.35)));
+        float gFine = octaveRes(foot, 30.0);
+        float fine = gFine > 0.02 ? vnoise(P.xz * 30.0 + P.y * 11.0) : 0.5;
+        float chipN = vnoise(P.xz * 4.7 + vec2(P.y * 1.31, 7.3));
+        float chip = smoothstep(0.86, 0.95, chipN)
+                   * smoothstep(0.35, 0.90, vnoise(P.xz * 1.3 + P.y * 0.7));
+        s.albedo *= 0.90 + 0.18 * tone;
+        s.albedo = mix(s.albedo, s.albedo * 1.16 + vec3(0.012),
+                       smoothstep(0.45, 0.90, tone) * 0.35);
+        s.albedo = mix(s.albedo, s.albedo * 0.72, grime * 0.35);
+        s.albedo = mix(s.albedo, vec3(0.130, 0.075, 0.040), chip * 0.75);
+        s.height = 0.0007 * (tone - 0.5) + 0.0008 * (fine - 0.5) * gFine
+                 - 0.0012 * chip;
+        s.rough = mix(0.66, 0.52, tone) + 0.25 * chip;
+        s.metal = chip * 0.35;
+        s.f0 = mix(vec3(0.04), vec3(0.22, 0.12, 0.06), chip * 0.6);
+    } else if (m == kMatEnamel) {
+        // Stoved enamel on pole transformers, switchgear and junction boxes:
+        // orange-peel gloss with sun fade, grime runs and chips that bleed rust.
+        float hc = P.x + P.z * 0.83;
+        float tone = vnoise(vec2(hc * 0.9, P.y * 0.5));
+        float grime = smoothstep(0.56, 0.95, vnoise(vec2((P.x - P.z) * 6.0, P.y * 0.25)));
+        float run = smoothstep(0.58, 0.92, vnoise(vec2(hc * 5.5, P.y * 0.14) + 3.0));
+        float chipN = vnoise(vec2(hc * 7.5, P.y * 6.0));
+        float chip = smoothstep(0.86, 0.95, chipN)
+                   * smoothstep(0.35, 0.90, vnoise(vec2(hc * 1.4, P.y * 1.2) + 21.0));
+        float rustHalo = smoothstep(0.78, 0.88, chipN)
+                       * (1.0 - smoothstep(0.86, 0.93, chipN));
+        s.albedo *= 0.90 + 0.16 * tone;
+        s.albedo = mix(s.albedo, s.albedo * 1.10 + vec3(0.010),
+                       smoothstep(0.50, 0.92, tone) * 0.28);
+        s.albedo = mix(s.albedo, s.albedo * 0.76, grime * 0.40);
+        s.albedo = mix(s.albedo, s.albedo * 0.72 + vec3(0.008, 0.006, 0.004),
+                       run * 0.30);
+        s.albedo = mix(s.albedo, vec3(0.150, 0.072, 0.032), rustHalo * 0.50);
+        s.albedo = mix(s.albedo, vec3(0.070, 0.060, 0.052), chip);
+        s.rough = mix(0.34, 0.62, grime * 0.5 + 0.15 * tone)
+                + 0.42 * chip + 0.16 * rustHalo;
+        s.metal = chip * 0.55;
+        s.f0 = mix(vec3(0.04), vec3(0.24, 0.13, 0.06), chip * 0.6);
+        s.height = 0.0008 * (tone - 0.5) - 0.0010 * chip
+                 + 0.0004 * (chipN - 0.5);
+    } else if (m == kMatPoleConcrete) {
+        // Spun reinforced-concrete pole: pale cement skin, centrifugal casting
+        // seams, rain streaks, lime bloom, pores and moss at the foot.
+        float hc = P.x + P.z * 0.73;
+        float tone = vnoise(vec2(hc * 0.55, P.y * 0.16));
+        float wash = vnoise(vec2(hc * 2.10, P.y * 0.035));
+        float drip = vnoise(vec2(hc * 3.7, P.y * 0.10 + 5.0));
+        float gFine = octaveRes(foot, 70.0);
+        float fine = gFine > 0.02 ? vnoise(vec2(hc * 70.0, P.y * 70.0)) : 0.5;
+        s.albedo *= 0.62 + 0.56 * tone;
+        s.albedo = mix(s.albedo, s.albedo * 1.24 + vec3(0.032, 0.030, 0.024),
+                       smoothstep(0.50, 0.94, wash) * 0.50);
+        float streak = smoothstep(0.38, 0.80, drip)
+                     * (0.35 + 0.65 * smoothstep(0.15, 2.4, P.y));
+        s.albedo = mix(s.albedo, vec3(0.136, 0.130, 0.118) * (0.7 + 0.5 * wash),
+                       streak * 0.70);
+        // Coarse pour-to-pour patches of older, darker cement.
+        float patchN = vnoise(vec2(hc * 0.85 + 4.0, P.y * 0.08));
+        float patchM = smoothstep(0.58, 0.86, patchN);
+        s.albedo = mix(s.albedo, s.albedo * 0.78, patchM * 0.45);
+        // Centrifugal casting seams every 0.8 m: dark rings, never a height
+        // step that would catch the low sun.
+        float seam = abs(fract(P.y * 1.25) - 0.5) * 2.0;
+        float seamLine = 1.0 - smoothstep(0.02, 0.07, seam);
+        s.albedo *= 1.0 - 0.30 * seamLine * (0.4 + 0.6 * smoothstep(0.3, 0.8, wash));
+        if (gFine > 0.02) {
+            float pores = smoothstep(0.70, 0.90, fine);
+            s.albedo *= mix(1.0, 0.74 + 0.50 * fine, gFine);
+            s.albedo *= 1.0 - 0.24 * pores * gFine;
+        }
+        // Pale lime efflorescence blooms below the bands and the joint.
+        float bloom = smoothstep(0.60, 0.92, vnoise(vec2(hc * 1.9, P.y * 0.42) + 13.0));
+        s.albedo = mix(s.albedo, vec3(0.560, 0.540, 0.500),
+                       bloom * 0.42);
+        // Road grime, moss and a few hairline cracks at the foot.
+        float baseGrime = 1.0 - smoothstep(0.10, 1.55, P.y);
+        s.albedo = mix(s.albedo, vec3(0.115, 0.108, 0.090),
+                       baseGrime * 0.62);
+        float moss = smoothstep(0.55, 0.90, vnoise(vec2(hc * 3.1, P.y * 1.1) + 7.0))
+                   * baseGrime;
+        s.albedo = mix(s.albedo, vec3(0.070, 0.092, 0.048), moss * 0.46);
+        float crackN = abs(vnoise(vec2(hc * 1.7, P.y * 0.55)) - 0.5);
+        float crack = (1.0 - smoothstep(0.0, 0.006, crackN))
+                    * smoothstep(0.55, 0.80, vnoise(vec2(hc * 0.8, P.y * 0.25) + 23.0));
+        s.albedo *= 1.0 - 0.50 * crack;
+        s.height = 0.0045 * (tone - 0.5) + 0.0028 * (wash - 0.5)
+                 + 0.0030 * (fine - 0.5) * gFine - 0.0035 * seamLine
+                 + 0.0060 * crack;
+        s.rough = 0.84 - 0.05 * wash + 0.06 * moss;
+    } else if (m == kMatPoleWood) {
+        // Creosoted timber pole: long fibrous grain, sun-silvered ridges, deep
+        // drying checks and moss creeping up from the damp foot.
+        float hc = P.x + P.z * 1.37;
+        float warp = vnoise(vec2(hc * 1.2, P.y * 0.35));
+        float grain = vnoise(vec2(hc * 8.5 + warp * 2.0, P.y * 0.22));
+        float gFine = octaveRes(foot, 40.0);
+        float fine = gFine > 0.02 ? vnoise(vec2(hc * 40.0 + warp, P.y * 1.1)) : 0.5;
+        float checkN = vnoise(vec2(hc * 5.2 + warp, P.y * 0.16));
+        float checkMask = smoothstep(0.55, 0.88,
+                                     vnoise(vec2(hc * 0.42, P.y * 0.20) + 17.0));
+        float check = (1.0 - smoothstep(0.0, 0.10, abs(checkN - 0.5))) * checkMask;
+        s.albedo *= 0.68 + 0.52 * grain + 0.22 * (fine - 0.5) * gFine;
+        s.albedo *= mix(0.80, 1.0, smoothstep(0.0, 1.4, P.y));
+        float weather = smoothstep(0.42, 0.90,
+                                   vnoise(vec2(hc * 2.2, P.y * 0.42) + 9.0));
+        s.albedo = mix(s.albedo, vec3(0.380, 0.348, 0.300), weather * 0.45);
+        s.albedo *= 1.0 - 0.82 * check;
+        float moss = smoothstep(0.55, 0.90, vnoise(vec2(hc * 2.6, P.y * 0.9) + 41.0))
+                   * (1.0 - smoothstep(0.2, 1.2, P.y));
+        s.albedo = mix(s.albedo, vec3(0.060, 0.085, 0.042), moss * 0.52);
+        s.height = 0.0030 * (grain - 0.5) + 0.0012 * (fine - 0.5) * gFine
+                 - 0.0080 * check;
+        s.rough = 0.90;
     } else if (m == kMatWall) {
         // Painted render / weatherboard: fine horizontal shadow lines, mottled
         // tone, rain streaks, and splash-back grime at the base only.
         float board = abs(fract(P.y * 5.5) - 0.5) * 2.0;
         float boardLine = smoothstep(0.10, 0.34, board);
+        float boardTone = hash21(vec2(floor(P.y * 5.5), 3.7));
         float mott = vnoise(vec2((P.x + P.z) * 1.7, P.y * 0.8));
         float rain = vnoise(vec2((P.x - P.z) * 4.2, P.y * 0.30));
         float streak = smoothstep(0.55, 0.95, rain) * smoothstep(0.2, 3.0, P.y);
-        s.albedo *= 0.93 + 0.10 * mott;
-        s.albedo *= mix(0.86, 1.0, boardLine);
+        float chipN = vnoise(vec2((P.x + P.z) * 6.5, P.y * 2.3) + 3.0);
+        float chip = smoothstep(0.80, 0.93, chipN)
+                   * smoothstep(0.25, 0.85, vnoise(P.xz * 1.1 + P.y * 0.5 + 9.0));
+        s.albedo *= 0.86 + 0.11 * mott + 0.10 * (boardTone - 0.5);
+        s.albedo *= mix(0.84, 1.0, boardLine);
         s.albedo = mix(s.albedo, s.albedo * 0.72, streak * 0.45);
-        s.albedo = mix(s.albedo, s.albedo * 0.70 + vec3(0.020, 0.016, 0.011),
-                       (1.0 - smoothstep(0.15, 0.95, P.y)) * 0.55);
-        s.height = 0.0022 * (boardLine - 0.8) + 0.0007 * (mott - 0.5);
-        s.rough = 0.86;
+        s.albedo = mix(s.albedo, s.albedo * 0.45 + vec3(0.10, 0.09, 0.075),
+                       chip * 0.62);
+        s.albedo = mix(s.albedo, s.albedo * 0.66 + vec3(0.022, 0.017, 0.012),
+                       (1.0 - smoothstep(0.15, 0.95, P.y)) * 0.60);
+        s.height = 0.0022 * (boardLine - 0.8) + 0.0007 * (mott - 0.5)
+                 - 0.0012 * chip;
+        s.rough = 0.86 + 0.08 * chip;
     } else if (m == kMatRoof) {
         // Interlocking clay or slate tiles: courses across the slope and a
         // per-tile tone; a little moss gathers in the lower courses.
         float course = abs(fract(P.z * 3.1) - 0.5) * 2.0;
         float courseShade = smoothstep(0.10, 0.55, course);
         float tile = vnoise(vec2(P.x * 2.7, P.z * 3.1));
+        float tileTone = hash21(vec2(floor(P.x * 2.7), floor(P.z * 3.1)));
         float colN = vnoise(vec2(P.x * 13.0, P.z * 3.1));
         float gTile = octaveRes(foot, 13.0);
-        s.albedo *= 0.80 + 0.30 * tile + 0.14 * (colN - 0.5) * gTile;
-        s.albedo *= mix(0.68, 1.10, courseShade);
+        s.albedo *= 0.78 + 0.26 * tile + 0.16 * (tileTone - 0.5)
+                  + 0.14 * (colN - 0.5) * gTile;
+        s.albedo *= 0.94 + 0.10 * vnoise(vec2(P.x * 1.4, P.z * 4.5));
+        s.albedo *= mix(0.66, 1.10, courseShade);
         float moss = smoothstep(0.55, 0.9, vnoise(P.xz * 0.9 + 7.0))
                    * (1.0 - smoothstep(0.35, 0.75, courseShade));
         s.albedo = mix(s.albedo, vec3(0.075, 0.090, 0.055), moss * 0.35);
+        float lichen = smoothstep(0.64, 0.92, vnoise(P.xz * 2.8 + 11.0));
+        s.albedo = mix(s.albedo, vec3(0.300, 0.310, 0.240), lichen * 0.20);
         s.height = 0.006 * (courseShade - 0.8) + 0.0015 * (tile - 0.5);
-        s.rough = 0.78;
+        s.rough = 0.78 + 0.08 * moss;
     } else if (m == kMatGlass) {
-        // Dark glazing: the sky and the street reflect off it via the env map.
-        s.albedo = vec3(0.020, 0.026, 0.034);
-        s.rough = 0.06;
+        // Dark glazing: the sky and the street reflect off it via the env map;
+        // a little grime and dust on the panes breaks the mirror finish.
+        float dirt = smoothstep(0.45, 0.95, vnoise(vec2((P.x + P.z) * 4.5, P.y * 1.6) + 7.0));
+        s.albedo = mix(vec3(0.020, 0.026, 0.034), vec3(0.068, 0.062, 0.050),
+                       dirt * 0.35);
+        s.rough = 0.05 + 0.25 * dirt;
         s.f0 = vec3(0.06);
+        s.height = 0.0004 * (dirt - 0.5);
     } else if (m == kMatKerb) {
         float agg = vnoise(vec2(P.x * 41.0, P.z * 9.0));
         float cement = vnoise(vec2(P.x * 3.1, P.z * 0.85));
@@ -454,16 +592,53 @@ Surface makeSurface(float m, vec3 P, float foot, float dayW) {
         s.height = 0.014 * (mid - 0.5) * gMid + 0.005 * (fine - 0.5) * gFine;
         s.rough = mix(0.62, 0.84, 1.0 - gap) + 0.08 * fine;
     } else if (m == kMatCable) {
-        // Rubber/PVC sheath: dark dielectric, fairly rough.
-        s.rough = 0.68;
-        s.f0 = vec3(0.035);
+        // Rubber/PVC sheath: dark dielectric with dust and weather bloom.
+        float wear = vnoise(vec2((P.x + P.z) * 12.0, P.y * 2.0));
+        float dust = smoothstep(0.50, 0.90,
+                                vnoise(vec2((P.x - P.z) * 3.0, P.y * 0.7) + 5.0));
+        s.albedo *= 0.82 + 0.28 * wear;
+        s.albedo = mix(s.albedo, s.albedo * 1.55 + vec3(0.020, 0.019, 0.017),
+                       dust * 0.40);
+        s.rough = mix(0.58, 0.78, dust);
+        s.f0 = vec3(0.038);
+        s.height = 0.0005 * (wear - 0.5);
     } else if (m == kMatCeramic) {
-        s.rough = 0.13;
-        s.f0 = vec3(0.045);
+        // Glazed electrical porcelain: a clear glaze over a pale body. Dust
+        // and iron stain gather in the shed grooves, and a few pinholes break
+        // the gloss.
+        float glaze = vnoise(P.xz * 18.0 + P.y * 9.0);
+        float dust = smoothstep(0.50, 0.94,
+                                vnoise(P.xz * 2.7 + P.y * 2.2 + 3.0));
+        float stain = smoothstep(0.55, 0.94,
+                                 vnoise(P.xz * 4.2 + P.y * 3.4 + 11.0));
+        float gPin = octaveRes(foot, 47.0);
+        float pin = smoothstep(0.80, 0.94, vnoise(P.xz * 47.0 + P.y * 23.0)) * gPin;
+        s.albedo *= 0.92 + 0.12 * glaze;
+        s.albedo = mix(s.albedo, s.albedo * vec3(0.80, 0.72, 0.58), dust * 0.36);
+        s.albedo = mix(s.albedo, s.albedo * vec3(0.66, 0.62, 0.55), stain * 0.32);
+        s.albedo *= 1.0 - 0.25 * pin;
+        s.height = 0.0004 * (glaze - 0.5) - 0.0005 * pin;
+        s.rough = 0.10 + 0.24 * dust + 0.10 * stain;
+        s.f0 = vec3(0.050);
     } else if (m == kMatMetal) {
-        s.rough = 0.52;
-        s.metal = 0.9;
-        s.f0 = s.albedo;
+        // Die-cast and fabricated steel hardware: a dull oxide film over the
+        // metal, brushed streaks, dark grime and rust where the plating failed.
+        float brush = vnoise(vec2((P.x + P.z) * 9.0, P.y * 1.1));
+        float tone = vnoise(vec2((P.x + P.z) * 1.6, P.y * 0.7));
+        float grime = smoothstep(0.50, 0.92,
+                                 vnoise(vec2((P.x - P.z) * 4.4, P.y * 0.6) + 5.0));
+        float rustN = vnoise(vec2((P.x + P.z) * 3.4, P.y * 1.3) + 9.0);
+        float low = 1.0 - smoothstep(0.25, 2.4, P.y);
+        float rust = smoothstep(0.58, 0.90, rustN * (0.72 + 0.28 * low) + 0.10 * low)
+                   * (0.35 + 0.65 * low);
+        s.albedo *= 0.86 + 0.24 * brush + 0.14 * (tone - 0.5);
+        s.albedo = mix(s.albedo, s.albedo * 0.60, grime * 0.45);
+        s.albedo = mix(s.albedo, vec3(0.150, 0.072, 0.035), rust * 0.70);
+        float coat = clamp(rust * 0.9 + grime * 0.18, 0.0, 1.0);
+        s.metal = mix(0.92, 0.05, coat);
+        s.f0 = mix(s.albedo, vec3(0.05), coat);
+        s.rough = mix(0.42, 0.78, coat) + 0.08 * (brush - 0.5);
+        s.height = 0.0006 * (brush - 0.5) + 0.0009 * rust;
     } else if (m == kMatSteel) {
         float streak = vnoise(vec2((P.x + P.z * 0.35) * 1.60, P.y * 0.22));
         float gSpangle = octaveRes(foot, 26.0);
@@ -473,15 +648,28 @@ Surface makeSurface(float m, vec3 P, float foot, float dayW) {
         s.albedo = mix(s.albedo, s.albedo * 1.24 + vec3(0.028, 0.029, 0.029),
                        smoothstep(0.55, 1.0, streak) * 0.55);
 
+        // White zinc oxide blooms on old galvanising, and the water runs that
+        // carry it down the surface.
+        float zincN = vnoise(vec2((P.x - P.z) * 3.1, P.y * 0.55) + 31.0);
+        float zinc = smoothstep(0.64, 0.94, zincN)
+                   * (0.55 + 0.45 * smoothstep(0.35, 0.90, streak));
+        s.albedo = mix(s.albedo, vec3(0.400, 0.412, 0.405), zinc * 0.42);
+
         // Creosote/rust is a dielectric coating: keep it out of the metal F0
         // and raise its roughness so it does not mirror like bare zinc.
         float rustN = vnoise(vec2((P.x + P.z) * 2.60, P.y * 0.90));
         float rust = (1.0 - smoothstep(0.25, 1.80, P.y)) * smoothstep(0.42, 0.86, rustN);
         s.albedo = mix(s.albedo, vec3(0.135, 0.060, 0.030), rust * 0.70);
-        s.metal = mix(1.0, 0.0, rust * 0.75);
-        s.f0 = mix(s.albedo, vec3(0.05), rust * 0.75);
-        s.rough = mix(0.55, 0.88, rust) + 0.10 * (1.0 - smoothstep(0.25, 0.85, streak));
-        s.height = 0.0008 * (streak - 0.5) + 0.0007 * (spangle - 0.5) * gSpangle;
+        // Weathered galvanising is mostly dull oxide, not a mirror: keeping
+        // the metal share low lets the grey zinc albedo show in sky-lit shade.
+        float coat = clamp(rust * 0.75 + zinc * 0.30, 0.0, 1.0);
+        s.metal = mix(0.36, 0.0, coat);
+        s.f0 = mix(s.albedo, vec3(0.05), coat);
+        s.rough = mix(0.60, 0.90, rust)
+                + 0.10 * (1.0 - smoothstep(0.25, 0.85, streak))
+                + 0.22 * zinc * (1.0 - rust);
+        s.height = 0.0008 * (streak - 0.5) + 0.0007 * (spangle - 0.5) * gSpangle
+                 + 0.0006 * (zinc - 0.5);
     } else if (m == kMatConcrete) {
         // Spun concrete, not the soot-blackened, spalled thing this used to
         // be: a pale grey shaft with a broad tone difference between pours, a
@@ -611,6 +799,10 @@ void main() {
     vec3 ambient = mix(groundAmb, skyAmb, 0.5 + 0.5 * N.y) * ambGain;
     ambient = mix(ambient, ambient * vec3(0.90, 1.00, 1.16), mix(0.45, 0.03, dayW));
     ambient *= mix(1.0, 0.62 + 0.38 * shadow, 0.35); // shadowed areas see less sky
+    // Pull some of the saturated blue out of the sky fill in daylight: the
+    // sky light is blue, but concrete, timber and paint still read neutral.
+    ambient = mix(ambient, vec3(dot(ambient, vec3(0.2126, 0.7152, 0.0722))),
+                  0.28 * dayW);
 
     // The sunlit ground throws warm bounce back onto walls, poles and eaves,
     // and the bright horizon fills the sun-facing sides with the sky's hue.
