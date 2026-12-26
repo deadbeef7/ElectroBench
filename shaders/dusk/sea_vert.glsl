@@ -35,6 +35,7 @@ out vec2  vUV;
 out float vDist;
 
 const float kWavePixelAngle = 0.0018; // radians per pixel at the reference FOV
+const float kCrestSharp = 0.20;       // matches sea_frag.glsl and the CPU probes
 
 // Resolvability of a component of wavenumber k (rad/m) at this distance.
 float bandFade(float k, float dist) {
@@ -53,7 +54,7 @@ float waveHeight(vec2 p, float t, float dist) {
         float c = sin(phase);
         // Slight crest sharpening: real wind waves have narrow crests and wide
         // troughs. The form is monotonic, so no flat-topped mirror plates.
-        h += uWaveAmp[i] * fade * (c + 0.10 * c * abs(c));
+        h += uWaveAmp[i] * fade * (c + kCrestSharp * c * abs(c));
     }
     return h;
 }

@@ -43,7 +43,7 @@ float waveHeight(vec2 p, float t) {
     for (int i = 0; i < WAVE_COUNT; i++) {
         float phase = dot(p, uWaveDir[i]) * uWaveK[i] + t * uWaveOmega[i] + uWavePhase[i];
         float s = sin(phase);
-        h += uWaveAmp[i] * (s + 0.10 * s * abs(s));
+        h += uWaveAmp[i] * (s + 0.20 * s * abs(s));
     }
     return h;
 }

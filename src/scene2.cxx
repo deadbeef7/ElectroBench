@@ -74,7 +74,11 @@ static float WaveRand() {
 }
 
 static void BuildWaveSpectrum() {
-  const float windSpeed = 14.0f; // m/s
+  // Big open-sea swell with a wind chop on top. The eight bands run from
+  // 165 m down to 6.4 m: the long waves raise tall rolling mountains, and the
+  // short bands add steep faces and breaking whitecaps. The Phillips energy is
+  // compressed toward a broad shoulder so both scales stay in the picture.
+  const float windSpeed = 16.0f; // m/s
   const float windAngle = 0.45f; // radians, the swell's dominant direction
   const float gravity = 9.81f;
   const float L = windSpeed * windSpeed / gravity;
@@ -84,7 +88,7 @@ static void BuildWaveSpectrum() {
   for (int i = 0; i < kWaveCount; i++) {
     const int radial = i % 8;      // eight log-spaced wavelength bands
     const int spread = i / 8;      // two directions around the wind
-    float k = 0.040f * std::pow(35.0f, (float)radial / 7.0f); // 0.040..1.40
+    float k = 0.038f * std::pow(26.0f, (float)radial / 7.0f); // 0.038..0.989
     // Jitter the direction: eight bands sharing four exact angles interfere
     // into a visible lattice, which is not what a wind sea looks like.
     float angle = windAngle + ((float)spread - 0.5f) * 1.10f +
@@ -102,15 +106,16 @@ static void BuildWaveSpectrum() {
   }
   float weightSum = 0.0f;
   for (int i = 0; i < kWaveCount; i++) {
-    // The raw Phillips tail is ~1/k^4, which would leave every metre of
-    // amplitude in the two longest waves. A 2%-of-peak floor keeps some energy
-    // in the short chop without turning the whole set into one periodic grid.
-    weights[i] = std::fmax(raw[i], 0.006f * peak) * (0.70f + 0.60f * WaveRand());
+    // The raw Phillips tail is ~1/k^4, which would leave nearly every metre of
+    // amplitude in the longest waves. Raising the normalised energy to 0.40
+    // spreads it over the swell bands, and the random factor breaks the
+    // symmetry between the eight bands.
+    float norm = std::fmax(raw[i], 1e-4f * peak) / peak;
+    weights[i] = std::pow(norm, 0.40f) * (0.68f + 0.64f * WaveRand());
     weightSum += weights[i];
   }
-  // Total surface-height variance 5 m^2 (std ~2.2 m), matching the swell the
-  // scene was graded around.
-  const float variance = 3.8f;
+  // Total surface-height variance 11.0 m^2 (std ~3.3 m, peaks near 7 m).
+  const float variance = 11.0f;
   for (int i = 0; i < kWaveCount; i++)
     gWaveAmp[i] = std::sqrt(2.0f * variance * weights[i] / weightSum);
 }
@@ -714,7 +719,7 @@ static float CpuWaveHeight(float x, float z, float t, float eyeX, float eyeZ) {
     const float phase = (gWaveDir[i * 2] * x + gWaveDir[i * 2 + 1] * z) * gWaveK[i]
                       + t * gWaveOmega[i] + gWavePhase[i];
     const float s = std::sin(phase);
-    h += gWaveAmp[i] * fade * (s + 0.10f * s * std::fabs(s));
+    h += gWaveAmp[i] * fade * (s + 0.20f * s * std::fabs(s));
   }
   return h;
 }
@@ -1239,7 +1244,7 @@ static void DrawSea(const Mat4 &view, double timeSec, const Vec3 &eye) {
   glUniform3f(gSeaProg.loc("uEyePos"), eye.x, eye.y, eye.z);
   glUniform1f(gSeaProg.loc("uGridCell"), kSeaSize / (float)(kSeaResolution - 1));
   glUniform3f(gSeaProg.loc("uSunDir"), gSunDir.x, gSunDir.y, gSunDir.z);
-  glUniform3f(gSeaProg.loc("uWaterColor"), 0.012f, 0.040f, 0.095f);
+  glUniform3f(gSeaProg.loc("uWaterColor"), 0.012f, 0.072f, 0.105f);
   glUniform1f(gSeaProg.loc("uHdrOut"), gPost.ready ? 1.0f : 0.0f);
   glActiveTexture(GL_TEXTURE0);
   glBindTexture(GL_TEXTURE_2D, gRippleTex);

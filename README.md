@@ -15,7 +15,7 @@ headless capture pipeline can still pin the framebuffer exactly.
 | Scene | Renderer | Contents |
 |---|---|---|
 | **Scene 1 — Armory of the Abyss** | OpenGL 3.3 core, GLSL 3.30 | **264 MP5s** suspended in a double-helix **helical conveyor core** inside a towering brutalist concrete shaft. |
-| **Scene 2** | OpenGL 3.3 core, pixel-shader workloads | An ocean at dusk (3DMark2001 SE "Pixel Shader" benchmark recreation): a **Phillips-spectrum wave set** with deep-water dispersion, ray-marched **screen-space sea reflections**, advected whitecap trails and a cloud deck with second-order light transport |
+| **Scene 2** | OpenGL 3.3 core, pixel-shader workloads | An ocean at dusk (3DMark2001 SE "Pixel Shader" benchmark recreation): a **big rolling turquoise ocean** with tall swells, breaking whitecaps and foam windrows, built from a **Phillips-spectrum wave set** with deep-water dispersion, ray-marched **screen-space sea reflections**, and a cloud deck with second-order light transport |
 | **Scene 3** | OpenGL 3.3 core, analytic shaders | A utility corridor with **mixed Japanese utility poles** (spun concrete, steel tube, timber and H-frame pairs), pole transformers, switchgear and a dense wire web, that runs from a **blue afternoon sky with a yellow sun and wind-blown cumulus** down to a **low sun on the horizon** (it sinks along a turning arc but never sets, so the shadows swing round their casters) while the sky turns **orange** and the clouds drift, all under a **physically-based atmosphere** (Rayleigh + Mie, limb-darkened sun disc, billowy cumulus). |
 
 # Pause menu and screenshots
@@ -161,8 +161,8 @@ Controls : `ESC` or `Space` opens the pause menu; `F12` saves a screenshot; on t
 # Scene 2
 
 **Scene 2** lives in the same ElectroBench binary and is written in **OpenGL 3.3 core**.
-It pushes a heavy, realistic ocean workload, high-resolution environment reflections, a dense displaced ocean mesh, and a real volumetric
-light-transport model for the clouds. It is heavy **on purpose**: the goal is to push old and new
+It pushes a heavy, realistic ocean workload: a big rolling turquoise ocean with tall swells, whitecaps and foam windrows, high-resolution
+environment reflections, a dense displaced ocean mesh, and a real volumetric light-transport model for the clouds. It is heavy **on purpose**: the goal is to push old and new
 hardware alike, so low single-digit FPS on a low-end machine means the workload is doing its job.
 
 Controls : the fly-over camera is automatic from launch; `ESC` or `Space` opens the pause menu; `F12` saves a screenshot.

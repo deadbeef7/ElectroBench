@@ -40,7 +40,7 @@ float waveHeight(vec2 p, float t, float dist) {
         if (fade <= 0.0) continue;
         float phase = dot(p, uWaveDir[i]) * uWaveK[i] + t * uWaveOmega[i] + uWavePhase[i];
         float c = sin(phase);
-        h += uWaveAmp[i] * fade * (c + 0.10 * c * abs(c));
+        h += uWaveAmp[i] * fade * (c + 0.20 * c * abs(c));
     }
     return h;
 }
