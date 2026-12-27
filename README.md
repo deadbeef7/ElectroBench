@@ -171,7 +171,7 @@ Controls : the fly-over camera is automatic from launch; `ESC` or `Space` opens 
 
 **Scene 3** lives in the same ElectroBench binary and is also **OpenGL 3.3 core**. The
 utility corridor: a blue afternoon sky that lowers to a golden sun on the horizon and an orange afterglow, two lines of Japanese
-utility poles marching to the horizon, and a wall of sagging, tangled wires that cross at odd angles, with low bars and
+utility poles marching to the horizon, and a wall of sagging, tangled wires that cross at odd angles, with short bracket arms at mixed angles, low bars and
 transformer cans on the shafts. The poles come in several models (spun-concrete, galvanised steel
 tube, timber and H-frame pairs) with different hardware: one-, two- and three-can pole transformers (finned and smooth),
 high-voltage cutout banks, sectionalizer switches, fibre splice closures, slack cable coils, LED street lights, guy wires with
