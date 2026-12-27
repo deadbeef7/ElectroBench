@@ -242,32 +242,24 @@ void main() {
     float NoL = max(dot(N, L), 0.0);
     float NoV = clamp(dot(N, V), 1e-3, 1.0);
 
-    // ---- water body: absorption + sky fill + crest transmission -------------
-    // A big clear ocean swell scatters turquoise out of the sunlit column:
-    // tall wave backs and lit faces read teal, while deep troughs and steep
-    // fronts fall back to dark navy. Keeping the fill tied to wave height and
-    // N.y stops the whole sea becoming one flat sheet.
+    // ---- water body: absorption + crest transmission -----------------------
+    // A tall dusk swell reads as dark blue water: lit faces catch a little
+    // more of the low sun than the troughs, and the two stay close in colour.
     float depthTone = smoothstep(-5.00, 3.60, hC);
-    vec3 deepBody = uWaterColor * vec3(0.40, 0.52, 0.70) * 0.55;
-    vec3 shallowBody = uWaterColor * 1.05;
+    vec3 deepBody = uWaterColor * 0.62;
+    vec3 shallowBody = uWaterColor * 1.15;
     vec3 body = mix(deepBody, shallowBody, depthTone) * (0.30 + 0.70 * NoL)
-              + vec3(0.003, 0.010, 0.022);
-    float skyFace = 0.40 + 0.60 * smoothstep(-0.15, 0.85, N.y);
-    body += uWaterColor * vec3(0.50, 0.85, 0.95) * 0.30 * skyFace
-          * (0.35 + 0.65 * depthTone);
+              + vec3(0.004, 0.012, 0.028);
     float crestTop = smoothstep(2.10, 5.40, hC);
     // Sunlight scattered through a thin crest toward the eye; strongest when
-    // the sun is behind the wave, which is exactly when real water glows green.
+    // the sun is behind the wave.
     float through = pow(clamp(dot(-V, L), 0.0, 1.0), 3.0);
-    body += vec3(0.035, 0.220, 0.190) * crestTop * (0.22 + 0.78 * through)
-          * (0.35 + 0.65 * shadow) * 0.80;
-    // Sub-metre colour grain: keeps the near wave faces from reading as flat
-    // painted slopes and lets the turquoise drift with the ripple field.
+    body += vec3(0.020, 0.070, 0.085) * crestTop * (0.22 + 0.78 * through)
+          * (0.35 + 0.65 * shadow) * 0.45;
+    // A faint brightness grain keeps near wave faces from reading as flat
+    // painted slopes; the colour stays the sea's own.
     float grain = texture(uRippleTex, vUV * 820.0 + vec2(uTime * 0.014, -uTime * 0.011)).r;
-    float patch = texture(uRippleTex, vUV * 180.0 - vec2(uTime * 0.007, uTime * 0.009)).g;
-    body *= 0.86 + 0.28 * grain;
-    body = mix(body, body * vec3(0.72, 0.90, 1.16),
-               clamp((patch - 0.5) * 0.55 + 0.22, 0.0, 0.50));
+    body *= 0.92 + 0.16 * grain;
 
     // ---- sky reflection: the cubemap, through the water's roughness --------
     vec3 R = reflect(-V, N);
@@ -341,38 +333,25 @@ void main() {
                                     + pathGlow) * shadow;
     glintCol = min(glintCol, vec3(3.0));
 
-    // ---- foam: whitecaps on steep crest faces, and the lace they drag ------
+    // ---- foam: whitecaps on steep crest faces ------------------------------
     // A whitecap is the tip of a sharp crest, not a wash over a whole face:
     // require a high crest AND a steep face, then let the noise thin it to
-    // patches. The third sample is advected with the dominant swell, so a
-    // breaking crest drags a pale streak behind it instead of stamping a
-    // stationary patch of white onto the water.
+    // patches. Only two broad noise samples are used, so the foam reads as
+    // torn spray on the water, not as a drawn pattern.
     float crest = smoothstep(2.30, 5.80, hC);
     float steep = smoothstep(0.30, 0.78, length(grad));
-    float chaos = texture(uRippleTex, vUV * 640.0 + vec2(uTime * 0.011, -uTime * 0.007)).g;
+    float chaos = texture(uRippleTex, vUV * 420.0 + vec2(uTime * 0.009, -uTime * 0.006)).g;
     vec2 adv = vec2(0.52, 0.30) * (uTime * 0.055);
-    // Fine torn lace built from three independent channels: the billow mass,
-    // the ridged holes and the fine fibres. Higher frequencies than the swell
-    // keep the foam frothy instead of reading as soft plastic sheets.
-    float billow = texture(uFoamTex, vUV * 130.0 + adv + vec2(uTime * 0.010, 0.0)).r;
-    float ridge = texture(uFoamTex, vUV * 200.0 + adv * 1.7 - vec2(0.0, uTime * 0.013)).g;
-    float fibre = texture(uFoamTex, vUV * 330.0 + adv * 2.1).b;
-    float lace = billow * (0.40 + 0.60 * ridge) * (0.55 + 0.45 * fibre);
-    float foam = crest * steep * (0.30 + 0.70 * chaos)
-               * smoothstep(0.28, 0.56, lace) * 1.45;
-    // Long foam windrows behind breaking crests: the foam texture is stretched
-    // along the wind so the streaks follow the swell instead of forming blobs.
-    vec2 wd = vec2(0.9004, 0.4350);
-    vec2 wuv = vec2(dot(vUV, wd), dot(vUV, vec2(-wd.y, wd.x)));
-    float streak = texture(uFoamTex, wuv * vec2(46.0, 145.0) + adv * 0.5).r;
-    streak *= texture(uFoamTex, wuv * vec2(104.0, 340.0) - adv * 0.2).g;
-    foam += smoothstep(0.34, 0.62, streak) * smoothstep(1.80, 5.20, hC) * 0.40;
-    foam *= exp(-dist * 0.00080);
-    foam = clamp(foam, 0.0, 0.88);
+    float foamTex = texture(uFoamTex, vUV * 38.0 + adv + vec2(uTime * 0.010, 0.0)).r;
+    foamTex *= texture(uFoamTex, vUV * 67.0 + adv * 1.6 - vec2(0.0, uTime * 0.012)).g;
+    float foam = crest * steep * (0.25 + 0.75 * chaos)
+               * smoothstep(0.30, 0.72, foamTex) * 0.85;
+    foam *= exp(-dist * 0.0011);
+    foam = clamp(foam, 0.0, 0.70);
     // Foam is a rough, sunlit-white diffuse sheet: the low sun and the sky
     // fill light it, not the mirror terms that shape the water around it.
-    vec3 foamColor = vec3(0.78, 0.82, 0.85) * (0.34 + 0.44 * NoL)
-                   + sunTint * (0.15 + 0.26 * NoL * (0.35 + 0.65 * shadow));
+    vec3 foamColor = vec3(0.62, 0.65, 0.68) * (0.34 + 0.52 * NoL)
+                   + sunTint * (0.10 + 0.20 * NoL * (0.35 + 0.65 * shadow));
 
     // ---- combine -----------------------------------------------------------
     vec3 color = mix(body, reflColor, fresnel) + glintCol * (1.0 - 0.85 * foam);

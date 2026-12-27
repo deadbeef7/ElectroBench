@@ -1244,7 +1244,7 @@ static void DrawSea(const Mat4 &view, double timeSec, const Vec3 &eye) {
   glUniform3f(gSeaProg.loc("uEyePos"), eye.x, eye.y, eye.z);
   glUniform1f(gSeaProg.loc("uGridCell"), kSeaSize / (float)(kSeaResolution - 1));
   glUniform3f(gSeaProg.loc("uSunDir"), gSunDir.x, gSunDir.y, gSunDir.z);
-  glUniform3f(gSeaProg.loc("uWaterColor"), 0.012f, 0.072f, 0.105f);
+  glUniform3f(gSeaProg.loc("uWaterColor"), 0.012f, 0.036f, 0.056f);
   glUniform1f(gSeaProg.loc("uHdrOut"), gPost.ready ? 1.0f : 0.0f);
   glActiveTexture(GL_TEXTURE0);
   glBindTexture(GL_TEXTURE_2D, gRippleTex);

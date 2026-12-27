@@ -1407,6 +1407,45 @@ static void AddPole(const PoleSpec &p, bool concrete = false) {
                 {telC.x + side * reach, telY + 0.15f, telC.z}, 0.038f, 0.032f,
                 6, kMetal, kMatMetal);
   }
+  // Extra low horizontal service bars and angled standoff arms below the
+  // telecom rack and higher on the shaft: Japanese poles carry these small
+  // brackets at uneven heights to hold drops and spare cable clear of the
+  // shaft, and they break up the clean stack of full-width arms.
+  if (servicePole) {
+    const int bars = 1 + (int)(Hash01((unsigned int)(std::fabs(p.z) * 91.0f) + 17u) > 0.42f);
+    for (int k = 0; k < bars; k++) {
+      float by = telY - 0.62f - 0.46f * (float)k;
+      if (by < 2.9f || by > p.height - 0.6f) continue;
+      Vec3 bc = PoleAxisAt(p, by);
+      float hr = 0.58f + 0.42f * Hash01((unsigned int)(std::fabs(p.z) * 53.0f) +
+                                        (unsigned int)k * 31u + 5u);
+      AddBox({bc.x, by, bc.z}, {hr, 0.038f, 0.011f}, armCol, armMat);
+      AddBox({bc.x, by + 0.036f, bc.z}, {hr, 0.010f, 0.038f}, armCol, armMat);
+      for (float sg : {-1.0f, 1.0f}) {
+        AddBox({bc.x + sg * hr, by, bc.z}, {0.026f, 0.070f, 0.048f}, armCol, armMat);
+        AddBox({bc.x + sg * (hr - 0.10f), by - 0.03f, bc.z},
+               {0.040f, 0.034f, 0.052f}, kMetal, kMatMetal);
+      }
+    }
+    // one or two angled standoff arms pointing at odd angles around the shaft
+    if (Hash01((unsigned int)(std::fabs(p.z) * 37.0f) + 3u) > 0.35f) {
+      int arms = 1 + (int)(Hash01((unsigned int)(std::fabs(p.z) * 43.0f) + 9u) > 0.55f);
+      for (int k = 0; k < arms; k++) {
+        unsigned int hs = (unsigned int)(std::fabs(p.z) * 67.0f) + (unsigned int)k * 19u + 11u;
+        float ay = 4.3f + 1.7f * (float)k + 0.8f * Hash01(hs);
+        ay = std::min(ay, p.height - 0.9f);
+        float ang = (Hash01(hs + 1u) - 0.5f) * 2.4f;
+        float reach = 0.55f + 0.35f * Hash01(hs + 2u);
+        Vec3 ac = PoleAxisAt(p, ay);
+        float ar = TrunkRadius(p, ay);
+        Vec3 out = Vec3Norm({side * (0.6f + 0.4f * std::cos(ang)), 0.0f, std::sin(ang)});
+        Vec3 a0{ac.x + out.x * ar, ay, ac.z + out.z * ar};
+        Vec3 a1{ac.x + out.x * (ar + reach), ay + 0.10f, ac.z + out.z * (ar + reach)};
+        AddCylinder(a0, a1, 0.026f, 0.022f, 6, armCol, armMat);
+        AddCylinder(a1, {a1.x, a1.y + 0.10f, a1.z}, 0.036f, 0.030f, 6, kMetal, kMatMetal);
+      }
+    }
+  }
   if (((int(p.z * 7.0f)) % 3) == 0) {
     Vec3 ca = PoleAxisAt(p, 3.9f);
     float cr = TrunkRadius(p, 3.9f);
@@ -1478,6 +1517,65 @@ static void AddPole(const PoleSpec &p, bool concrete = false) {
     }
   }
 }
+// Tangled extras between two lines: diagonal spans that skip a pole, long
+// cross-street runs to another bay, and low slack leads. Together with the
+// drooping conductors they break up the old straight ladder of lines into
+// the web a real Japanese distribution line carries.
+static void AddTangleSpans(const std::vector<PoleSpec> &lineA,
+                           const std::vector<PoleSpec> &lineB, unsigned int seed) {
+  const int nb = (int)lineB.size();
+  for (int i = 0; i < (int)lineA.size(); i++) {
+    const PoleSpec &p = lineA[i];
+    unsigned int base = seed + (unsigned int)i * 977u;
+    // diagonals that skip one or two poles on the same line
+    for (int k = 0; k < 3; k++) {
+      int j = i + 2 + (k & 1);
+      if (j >= (int)lineA.size()) break;
+      const PoleSpec &q = lineA[j];
+      unsigned int hs = base + (unsigned int)k * 131u;
+      float h1 = 4.8f + 3.9f * Hash01(hs + 1u);
+      float h2 = 4.8f + 3.9f * Hash01(hs + 2u);
+      h1 = std::min(h1, p.height - 0.6f);
+      h2 = std::min(h2, q.height - 0.6f);
+      const Vec3 a = PoleSurfaceToward(p, h1, PoleAxisAt(q, h1));
+      const Vec3 b = PoleSurfaceToward(q, h2, PoleAxisAt(p, h2));
+      AddWire(a, b, 0.45f + 0.60f * Hash01(hs + 3u),
+              0.007f + 0.006f * Hash01(hs + 4u), 16,
+              (k & 1) ? kCableOld : kCable, kMatCable);
+    }
+    // cross-street diagonals that land on another bay
+    for (int k = 0; k < 4 && nb > 0; k++) {
+      unsigned int hs = base + 0x3000u + (unsigned int)k * 173u;
+      int j = i - 2 + (int)(Hash01(hs + 1u) * 6.0f);
+      j = ((j % nb) + nb) % nb;
+      const PoleSpec &q = lineB[j];
+      float h1 = 3.6f + 5.2f * Hash01(hs + 2u);
+      float h2 = 3.6f + 5.2f * Hash01(hs + 3u);
+      h1 = std::min(h1, p.height - 0.6f);
+      h2 = std::min(h2, q.height - 0.6f);
+      const Vec3 a = PoleSurfaceToward(p, h1, PoleAxisAt(q, h1));
+      const Vec3 b = PoleSurfaceToward(q, h2, PoleAxisAt(p, h2));
+      AddWire(a, b, 0.30f + 0.60f * Hash01(hs + 4u),
+              0.006f + 0.006f * Hash01(hs + 5u), 18,
+              (k % 3 == 0) ? kCable : kCableOld, kMatCable);
+    }
+    // low slack leads to the next pole, hanging down toward head height
+    if (i + 1 < (int)lineA.size()) {
+      const PoleSpec &q = lineA[i + 1];
+      for (int k = 0; k < 3; k++) {
+        unsigned int hs = base + 0x6000u + (unsigned int)k * 97u;
+        float h1 = 3.2f + 1.5f * Hash01(hs + 1u);
+        float h2 = 3.2f + 1.5f * Hash01(hs + 2u);
+        const Vec3 a = PoleSurfaceToward(p, h1, PoleAxisAt(q, h1));
+        const Vec3 b = PoleSurfaceToward(q, h2, PoleAxisAt(p, h2));
+        AddWire(a, b, 0.35f + 0.35f * Hash01(hs + 3u),
+                0.008f + 0.005f * Hash01(hs + 4u), 14,
+                (k == 0) ? kCable : kCableOld, kMatCable);
+      }
+    }
+  }
+}
+
 static void AddQuad(const Vec3 &p0, const Vec3 &p1, const Vec3 &p2,
                     const Vec3 &p3, const Vec3 &color, float mat) {
   Vec3 n = Vec3Norm(Vec3Cross(Vec3Sub(p1, p0), Vec3Sub(p3, p0)));
@@ -2270,14 +2368,14 @@ static void BuildCrossStreet(const std::vector<PoleSpec> &lineA,
   for (int i = 0; i <= 10; i++) {
     float z = -56.0f + 11.2f * i;
     if (std::fabs(z) < 10.0f) continue;   // leave the junction mouth clear
-    PoleSpec np{-6.0f, z, 12.0f, (i % 3) == 0, i == 2,
+    PoleSpec np{-6.0f, z, 12.0f, (i % 2) == 0, i == 2,
                 0.09f * ((i * 7) % 3 - 1), 0.07f * ((i * 5) % 3 - 1)};
     if (i == 1 || i == 7) np.model = kPoleSteelModel;
     else if (i == 4) np.model = kPoleWoodModel;
     else if (i == 6) np.model = kPoleHFrameModel;
     np.variant = i * 4 + 2;
     nearLine.push_back(np);
-    PoleSpec fp{5.4f, z, 11.5f, (i % 4) == 2, i == 6,
+    PoleSpec fp{5.4f, z, 11.5f, (i % 2) == 1, i == 6,
                 0.07f * ((i * 3) % 3 - 1), 0.06f * ((i * 11) % 3 - 1)};
     if (i == 3 || i == 9) fp.model = kPoleSteelModel;
     else if (i == 6) fp.model = kPoleWoodModel;
@@ -2322,22 +2420,22 @@ static void BuildCrossStreet(const std::vector<PoleSpec> &lineA,
       const PoleSpec &p = (*line)[i];
       const PoleSpec &q = (*line)[i + 1];
       for (float reach : kArmPins)
-        AddWire(ArmInsulatorTop(p, reach), ArmInsulatorTop(q, reach), 0.0f,
+        AddWire(ArmInsulatorTop(p, reach), ArmInsulatorTop(q, reach), 0.30f,
                 0.030f, 12, kCable, kMatCable);
-      AddWire(PoleTopInsulatorTop(p), PoleTopInsulatorTop(q), 0.0f, 0.035f, 12,
+      AddWire(PoleTopInsulatorTop(p), PoleTopInsulatorTop(q), 0.38f, 0.035f, 12,
               kCableOld, kMatCable);
       for (float reach : kArm2Pins)
-        AddWire(Arm2InsulatorTop(p, reach), Arm2InsulatorTop(q, reach), 0.0f,
+        AddWire(Arm2InsulatorTop(p, reach), Arm2InsulatorTop(q, reach), 0.34f,
                 0.027f, 12, kCableOld, kMatCable);
       for (float reach : kTopSpools)
         AddWire(TopBracketInsulatorTop(p, reach), TopBracketInsulatorTop(q, reach),
-                0.0f, 0.022f, 10, kCable, kMatCable);
+                0.28f, 0.022f, 10, kCable, kMatCable);
       for (int k = 0; k < 14; k++) {
         float u0 = (float)k * 0.37f;  u0 -= std::floor(u0);
         float u1 = (float)k * 0.61f + 0.23f; u1 -= std::floor(u1);
         float u2 = (float)k * 0.83f;  u2 -= std::floor(u2);
         AddWire(TelecomBracketTop(p, (u0 * 2.0f - 1.0f) * 0.96f),
-                TelecomBracketTop(q, (u1 * 2.0f - 1.0f) * 0.96f), 0.0f,
+                TelecomBracketTop(q, (u1 * 2.0f - 1.0f) * 0.96f), 0.22f + 0.30f * u2,
                 0.019f + 0.010f * u2, 9, (k % 4 == 0) ? kCable : kCableOld,
                 kMatCable);
       }
@@ -2346,7 +2444,7 @@ static void BuildCrossStreet(const std::vector<PoleSpec> &lineA,
         float h = 5.4f + 2.1f * u0;
         const Vec3 pa = PoleAxisAt(p, h);
         const Vec3 pb = PoleAxisAt(q, h);
-        AddWire(PoleSurfaceToward(p, h, pb), PoleSurfaceToward(q, h, pa), 0.0f,
+        AddWire(PoleSurfaceToward(p, h, pb), PoleSurfaceToward(q, h, pa), 0.36f,
                 0.009f, 9, kCableOld, kMatCable);
       }
     }
@@ -2363,11 +2461,12 @@ static void BuildCrossStreet(const std::vector<PoleSpec> &lineA,
       const Vec3 pa = PoleAxisAt(p, h);
       const Vec3 pb = PoleAxisAt(q, h);
       AddWire(PoleSurfaceToward(p, h, pb), PoleSurfaceToward(q, h, pa),
-              0.12f + 0.05f * (float)(k % 3),
+              0.32f + 0.14f * (float)(k % 3),
               0.009f + 0.005f * (float)((k + i) % 3), 10,
               (k % 2 == 0) ? kCable : kCableOld, kMatCable);
     }
   }
+  AddTangleSpans(nearLine, farLine, 0x97u);
 
   EndCrossFrame();
 
@@ -2435,7 +2534,7 @@ static void BuildSceneGeometry() {
   std::vector<PoleSpec> lineA;
   for (int i = 0; i < 15; i++) {
     PoleSpec p{-3.4f, 2.0f + 12.4f * i, 12.0f,
-               ((i % 3) == 1) || i == 2, i == 3 || i == 9,
+               ((i % 2) == 1) || i == 2 || i == 6, i == 3 || i == 9,
                0.10f * ((i * 7) % 3 - 1), 0.08f * ((i * 5) % 3 - 1)};
     // A real street mixes spun-concrete, steel-tube, timber and H-frame poles;
     // spread them so the nearest poles in view already show several models.
@@ -2454,16 +2553,16 @@ static void BuildSceneGeometry() {
     // Conductors run level from pole to pole: same attachment height at both
     // ends, no catenary dip between them.
     for (float reach : kArmPins)
-      AddWire(ArmInsulatorTop(p, reach), ArmInsulatorTop(q, reach), 0.0f,
+      AddWire(ArmInsulatorTop(p, reach), ArmInsulatorTop(q, reach), 0.34f,
               0.032f, 14, kCable, kMatCable);
-    AddWire(PoleTopInsulatorTop(p), PoleTopInsulatorTop(q), 0.0f, 0.037f, 14,
+    AddWire(PoleTopInsulatorTop(p), PoleTopInsulatorTop(q), 0.42f, 0.037f, 14,
             kCableOld, kMatCable);
     for (float reach : kArm2Pins)
-      AddWire(Arm2InsulatorTop(p, reach), Arm2InsulatorTop(q, reach), 0.0f,
+      AddWire(Arm2InsulatorTop(p, reach), Arm2InsulatorTop(q, reach), 0.38f,
               0.028f, 12, kCable, kMatCable);
     for (float reach : kTopSpools)
       AddWire(TopBracketInsulatorTop(p, reach), TopBracketInsulatorTop(q, reach),
-              0.0f, 0.024f, 12, kCable, kMatCable);
+              0.30f, 0.024f, 12, kCable, kMatCable);
   }
 
   for (int i = 0; i + 1 < (int)lineA.size(); i++) {
@@ -2479,7 +2578,8 @@ static void BuildSceneGeometry() {
       Vec3 a = TelecomBracketTop(p, (u0 * 2.0f - 1.0f) * 0.96f);
       Vec3 b = TelecomBracketTop(q, (u1 * 2.0f - 1.0f) * 0.96f);
       float r = 0.019f + 0.011f * u3;
-      AddWire(a, b, 0.0f, r, 10, (k % 5 == 0) ? kCable : kCableOld, kMatCable);
+      AddWire(a, b, 0.22f + 0.34f * u3, r, 10, (k % 5 == 0) ? kCable : kCableOld,
+              kMatCable);
     }
     for (int k = 0; k < 5; k++) {
       float fk = (float)k;
@@ -2489,28 +2589,34 @@ static void BuildSceneGeometry() {
       Vec3 a = TelecomBracketTop(p, (u0 * 2.0f - 1.0f) * 0.74f);
       Vec3 b = TelecomBracketTop(q, (u1 * 2.0f - 1.0f) * 0.74f);
       a.y -= 0.26f; b.y -= 0.26f;
-      AddWire(a, b, 0.0f, 0.013f + 0.008f * u2, 10, kCable, kMatCable);
+      AddWire(a, b, 0.30f + 0.30f * u2, 0.013f + 0.008f * u2, 10, kCable,
+              kMatCable);
     }
     // Loose spans strung pole to pole at no particular height: the
     // half-abandoned cables that make the skyline above these streets messy.
-    // Each one stays level along its own run.
+    // Their far ends land at a different height, so they cross each other.
     for (int k = 0; k < 7; k++) {
       float fk = (float)k;
       float u0 = fk * 0.41f + 0.07f; u0 -= std::floor(u0);
+      float u1 = fk * 0.57f + 0.43f; u1 -= std::floor(u1);
       float u2 = fk * 0.23f + 0.51f; u2 -= std::floor(u2);
       float u3 = fk * 0.89f + 0.31f; u3 -= std::floor(u3);
       float h = 5.55f + 1.95f * u0;
+      float h2 = std::min(h + (u1 - 0.5f) * 1.1f, q.height - 0.45f);
       const Vec3 pa = PoleAxisAt(p, h);
-      const Vec3 pb = PoleAxisAt(q, h);
-      AddWire(PoleSurfaceToward(p, h, pb), PoleSurfaceToward(q, h, pa), 0.0f,
-              0.008f + 0.008f * u3, 10, kCableOld, kMatCable);
+      const Vec3 pb = PoleAxisAt(q, h2);
+      const Vec3 pbAxis = PoleAxisAt(q, h);
+      const Vec3 paAxis = PoleAxisAt(p, h2);
+      AddWire(PoleSurfaceToward(p, h, pbAxis), PoleSurfaceToward(q, h2, paAxis),
+              0.35f + 0.55f * u2, 0.008f + 0.008f * u3, 12, kCableOld,
+              kMatCable);
     }
   }
   AddPylon(48.0f, 140.0f, 26.0f);
   AddPylon(-60.0f, 172.0f, 31.0f);
   std::vector<PoleSpec> lineB;
   for (int i = 0; i < 12; i++) {
-    PoleSpec p{8.6f, 6.0f + 15.5f * i, 11.5f, (i % 3) == 0, i == 1,
+    PoleSpec p{8.6f, 6.0f + 15.5f * i, 11.5f, ((i % 2) == 0) || i == 3, i == 1,
                0.09f * ((i * 11) % 3 - 1), 0.07f * ((i * 3) % 3 - 1)};
     if (i == 2 || i == 8) p.model = kPoleWoodModel;
     else if (i == 4 || i == 10) p.model = kPoleSteelModel;
@@ -2524,31 +2630,33 @@ static void BuildSceneGeometry() {
     const PoleSpec &p = lineB[i];
     const PoleSpec &q = lineB[i + 1];
     for (float reach : kArmPins)
-      AddWire(ArmInsulatorTop(p, reach), ArmInsulatorTop(q, reach), 0.0f,
+      AddWire(ArmInsulatorTop(p, reach), ArmInsulatorTop(q, reach), 0.30f,
               0.030f, 12, kCableOld, kMatCable);
-    AddWire(PoleTopInsulatorTop(p), PoleTopInsulatorTop(q), 0.0f, 0.035f, 12,
+    AddWire(PoleTopInsulatorTop(p), PoleTopInsulatorTop(q), 0.40f, 0.035f, 12,
             kCableOld, kMatCable);
     for (float reach : kArm2Pins)
-      AddWire(Arm2InsulatorTop(p, reach), Arm2InsulatorTop(q, reach), 0.0f,
+      AddWire(Arm2InsulatorTop(p, reach), Arm2InsulatorTop(q, reach), 0.36f,
               0.028f, 12, kCableOld, kMatCable);
     for (float reach : kTopSpools)
       AddWire(TopBracketInsulatorTop(p, reach), TopBracketInsulatorTop(q, reach),
-              0.0f, 0.022f, 12, kCableOld, kMatCable);
+              0.28f, 0.022f, 12, kCableOld, kMatCable);
   }
   for (int i = 0; i < 4; i++) {
     const PoleSpec &p = lineB[i];
     const PoleSpec &q = lineA[i + 1];
     AddWire(ArmInsulatorTop(p, kArmPins[2]), ArmInsulatorTop(q, kArmPins[2]),
-            0.0f, 0.028f, 16, kCable, kMatCable);
+            0.32f, 0.028f, 16, kCable, kMatCable);
   }
   // a few more level spans thrown across the street between the two lines
   for (int i = 0; i < 5; i++) {
     const PoleSpec &p = lineB[i];
     const PoleSpec &q = lineA[(i * 3 + 2) % lineA.size()];
     for (float reach : kArm2Pins)
-      AddWire(Arm2InsulatorTop(p, reach), Arm2InsulatorTop(q, reach), 0.0f,
+      AddWire(Arm2InsulatorTop(p, reach), Arm2InsulatorTop(q, reach), 0.34f,
               0.017f, 16, kCableOld, kMatCable);
   }
+  AddTangleSpans(lineB, lineA, 0x73u);
+  AddTangleSpans(lineA, lineB, 0x51u);
 
   // ---- the horizontal web above the corridor. Spans strung straight across,
   // bay after bay, at every height the two lines actually carry: the wires
@@ -2588,6 +2696,24 @@ static void BuildSceneGeometry() {
         AddWire(TopBracketInsulatorTop(a, kTopSpools[1]),
                 TopBracketInsulatorTop(b, kTopSpools[1]), 0.05f, 0.021f, 16,
                 kCable, kMatCable);
+      }
+      // Diagonals across the street: each one lands on a different bay on the
+      // far line and at its own height, so the cross runs cross each other at
+      // odd angles instead of forming a neat ladder.
+      for (int k = 0; k < 4; k++) {
+        unsigned int hs = (unsigned int)(i * 59 + k * 23) + 13u;
+        int bj = (int)i - 2 + (int)(Hash01(hs) * 6.0f);
+        bj = ((bj % (int)lineB.size()) + (int)lineB.size()) % (int)lineB.size();
+        const PoleSpec &b2 = lineB[bj];
+        float h1 = 3.4f + 5.2f * Hash01(hs * 7u + 1u);
+        float h2 = 3.4f + 5.2f * Hash01(hs * 13u + 5u);
+        h1 = std::min(h1, a.height - 0.55f);
+        h2 = std::min(h2, b2.height - 0.55f);
+        const Vec3 p1 = PoleSurfaceToward(a, h1, PoleAxisAt(b2, h1));
+        const Vec3 q1 = PoleSurfaceToward(b2, h2, PoleAxisAt(a, h2));
+        AddWire(p1, q1, 0.30f + 0.55f * Hash01(hs * 3u + 7u),
+                0.006f + 0.006f * Hash01(hs * 5u + 3u), 16,
+                (k % 4 == 0) ? kCable : kCableOld, kMatCable);
       }
     }
   }
