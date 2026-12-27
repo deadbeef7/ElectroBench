@@ -171,10 +171,12 @@ Controls : the fly-over camera is automatic from launch; `ESC` or `Space` opens 
 
 **Scene 3** lives in the same ElectroBench binary and is also **OpenGL 3.3 core**. The
 utility corridor: a blue afternoon sky that lowers to a golden sun on the horizon and an orange afterglow, two lines of Japanese
-utility poles marching to the horizon, and a wall of sagging, tangled wires that cross at odd angles, with short bracket arms at mixed angles, low bars and
-transformer cans on the shafts. The poles come in several models (spun-concrete, galvanised steel
-tube, timber and H-frame pairs) with different hardware: one-, two- and three-can pole transformers (finned and smooth),
-high-voltage cutout banks, sectionalizer switches, fibre splice closures, slack cable coils, LED street lights, guy wires with
+utility poles marching to the horizon, and a wall of sagging, tangled wires that cross at odd angles. The poles come in several models (spun-concrete, galvanised steel
+tube, timber and H-frame pairs) and copy two Japanese pole layouts from photos: one long top arm toward the road with three pin
+insulators and round rod brackets on the far side, with two dark barrel transformers straddling the shaft; or a stack of long
+bars all on the road side with rows of pin insulators, three light finned transformers hung under them and a small far-side can.
+Both layouts carry a two-level comm cluster (channel bars, spool insulators, splice boxes, loops of spare cable) and cable
+conduits down the shaft, plus fibre splice closures, slack cable coils, LED street lights, guy wires with
 porcelain strain insulators, number and warning plates, and yellow-and-black guard sleeves. Every surface is shaded with
 procedural physically-based materials: spun concrete with casting seams, rain streaks, lime bloom and moss; enamel transformer
 cans with chipped paint and rust bleed; galvanised steel with zinc spangle, white rust and oxide; glazed porcelain insulators;
