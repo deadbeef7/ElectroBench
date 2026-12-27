@@ -2880,9 +2880,12 @@ static void BuildSceneGeometry() {
   for (int i = 0; i < 6; i++) {
     float z = 8.0f + 21.0f * i + 2.5f * ((i * 5) % 3);
     float d = 5.4f + 1.1f * ((i * 7) % 3);
+    float w = 4.8f + 1.5f * ((i * 3) % 3);
+    // Same on the right: the fence sits at x = 13.0, so the street face has to
+    // stay at or past x = 14.9 or the front wall grows out through the fence.
     if (ClearOfCrossRoad(z, d))
-      AddHouse(15.0f + 2.5f * (i % 3), z, 4.8f + 1.5f * ((i * 3) % 3),
-               d, 3.1f + 1.0f * ((i * 5) % 3), -1.0f);
+      AddHouse(14.9f + w * 0.5f + 2.0f * (i % 3), z, w, d,
+               3.1f + 1.0f * ((i * 5) % 3), -1.0f);
   }
   // After the corridor's houses, so the crossing street knows which lots are
   // already taken.
