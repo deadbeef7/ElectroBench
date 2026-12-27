@@ -56,7 +56,7 @@ Macro inspection: tracking a single disassembled receiver through the scanner ri
 
 ![Scene 1 — macro inspection](docs/screenshots/abyss_macro.png)
 
-The end of the show: back at the flooded mirror basin, with the fallen weapons, their small splashes and the amber galleries reflected in the rain-speckled water.
+The end of the show: back at the flooded mirror basin. The fallen weapons lie half sunk at the water line, their splash rings merge in a wide band, and the amber galleries mirror in the rain-pocked water. Rain falls through the shaft the whole time, and the beam lights the drops that pass near it.
 
 ![Scene 1 — flooded mirror basin](docs/screenshots/abyss_basin.png)
 

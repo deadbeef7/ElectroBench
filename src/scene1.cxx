@@ -74,6 +74,7 @@ static const float kGunCentreY = 0.11f * kGunScale; // mesh centre above its ori
 static const float kCollapseStart = 54.2f;   // first weapon lets go of the helix
 static const float kCollapseStagger = 2.3f;  // spread of release times
 static const float kCollapseGravity = 15.0f; // m/s^2
+static const int kRainDrops = 1400;          // falling streaks drawn around the eye
 
 // ------------------------------------------------------------ tiny math utils
 struct Vec3 {
@@ -791,7 +792,7 @@ static postproc::Pipeline gPost;
 static postproc::Settings gPostSettings;
 
 static Program gGunProg, gFloorProg, gWallProg, gBeamProg, gEmissiveProg,
-    gRingProg, gShadowProg, gHudProg, gSplashCrownProg;
+    gRingProg, gShadowProg, gHudProg, gSplashCrownProg, gRainProg;
 
 static GunMesh gGun;
 static GLuint gGunInstanceVbo = 0; // matrix + explosion factor per gun
@@ -806,6 +807,7 @@ static int gReflectW = 0, gReflectH = 0;
 
 static GLuint gHudVao = 0, gHudVbo = 0;
 static int gHudVertexFloats = 0;
+static GLuint gRainVao = 0;
 
 struct GunInstance {
   float angle0;    // helix phase at t = 0 (includes the winding)
@@ -1118,11 +1120,11 @@ static GunPose GunPoseAt(int index, float t) {
   p.explode = ringExplode(im.yRel + kGunCentreY);
   if (fallT >= im.tHit) {
     const float after = fallT - im.tHit;
-    // Burst on impact: the five parts separate, and the wreck sinks a
-    // little into the water.
+    // Burst on impact: the five parts loosen a little, and the wreck sinks
+    // into the water until only its upper faces are left showing.
     const float burst = SmoothStep01(after / 0.10f);
-    if (burst > p.explode) p.explode = burst;
-    p.pos.y = kWaterLevel - 0.075f * SmoothStep01(after / 0.45f);
+    if (0.32f * burst > p.explode) p.explode = 0.32f * burst;
+    p.pos.y = kWaterLevel - 0.105f * SmoothStep01(after / 0.45f);
   }
   return p;
 }
@@ -1237,10 +1239,10 @@ static void DrawScannerRings(const Mat4 &viewProj) {
   for (int i = 0; i < kScannerRings; i++) {
     Mat4 model;
     Mat4Model(model, V3(0.0f, kScannerRingY[i], 0.0f), 0.0f, 0.0f,
-              V3(kScannerRadius, 0.016f, kScannerRadius));
+              V3(kScannerRadius, 0.045f, kScannerRadius));
     gRingProg.m4("uModel", model);
     gRingProg.v3("uColor", gFrameState.ringColor);
-    gRingProg.f1("uIntensity", 2.0f);
+    gRingProg.f1("uIntensity", 1.35f);
     gRingProg.f1("uRingIndex", (float)i);
     glDrawArrays(GL_TRIANGLES, 0, gRingBand.vertexCount);
   }
@@ -1289,6 +1291,24 @@ static void DrawBeamHalo(const Mat4 &viewProj) {
   glDepthMask(GL_TRUE);
   glDisable(GL_BLEND);
   glEnable(GL_CULL_FACE);
+}
+
+// Falling rain streaks. No vertex buffer: the vertex stage builds one line
+// segment per drop from gl_VertexID, wrapped around the eye.
+static void DrawRain(const Mat4 &viewProj) {
+  glUseProgram(gRainProg.handle);
+  UploadFrameUniforms(gRainProg);
+  gRainProg.m4("uViewProj", viewProj);
+  glEnable(GL_BLEND);
+  glBlendFunc(GL_ONE, GL_ONE);
+  glDepthMask(GL_FALSE);
+  glDisable(GL_CULL_FACE);
+  glBindVertexArray(gRainVao);
+  glDrawArrays(GL_LINES, 0, kRainDrops * 2);
+  glBindVertexArray(0);
+  glEnable(GL_CULL_FACE);
+  glDepthMask(GL_TRUE);
+  glDisable(GL_BLEND);
 }
 
 // Small water splash where each weapon hits the basin at the end of the show.
@@ -1541,6 +1561,9 @@ static void Setup() {
   // Impact splashes reuse the scene 2 splash crown shaders.
   gSplashCrownProg = LinkProgram(resolveAssetPath("shaders/dusk/splash_crown_vert.glsl").c_str(),
                                  resolveAssetPath("shaders/dusk/splash_crown_frag.glsl").c_str());
+  gRainProg = LinkProgram(resolveAssetPath("shaders/armory/rain_vert.glsl").c_str(),
+                          resolveAssetPath("shaders/armory/rain_frag.glsl").c_str());
+  glGenVertexArrays(1, &gRainVao);
   gFoamTex = CreateFoamTexture();
   {
     const int kSeg = 96, kBand = 14;
@@ -1713,12 +1736,18 @@ static void RenderReflection() {
   glUseProgram(gGunProg.handle);
   UploadFrameUniforms(gGunProg);
   gGunProg.i1("uReflect", 1);
+  // The mirrored frame samples the shadow map too; unit 6 is otherwise only
+  // bound in the main pass, so the first reflection drew unshadowed guns.
+  glActiveTexture(GL_TEXTURE6);
+  glBindTexture(GL_TEXTURE_2D, gShadowTex);
+  glActiveTexture(GL_TEXTURE0);
   DrawGuns(reflectVP, true);
   gGunProg.i1("uReflect", 0);
 
   DrawBeamCore(reflectVP);
   DrawScannerRings(reflectVP);
   DrawGunSplashes(reflectVP, (float)gSimTime);
+  DrawRain(reflectVP);
 
   glBindVertexArray(0);
   glEnable(GL_CULL_FACE);
@@ -1823,9 +1852,11 @@ static void RenderScene() {
   UploadFrameUniforms(gGunProg);
   DrawGuns(gCam.viewProj, false);
 
-  // impact splashes on the basin, then the additive beam halo (no depth write)
+  // impact splashes on the basin, then the additive beam halo and the rain
+  // (both drawn without depth writes)
   DrawGunSplashes(gCam.viewProj, t);
   DrawBeamHalo(gCam.viewProj);
+  DrawRain(gCam.viewProj);
 
   glBindVertexArray(0);
   if (hdr) postproc::End(gPost, gPostSettings, t);
