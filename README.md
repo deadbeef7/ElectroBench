@@ -173,8 +173,9 @@ Controls : the fly-over camera is automatic from launch; `ESC` or `Space` opens 
 utility corridor: a blue afternoon sky that lowers to a golden sun on the horizon and an orange afterglow, two lines of Japanese
 utility poles marching to the horizon, and a wall of sagging, tangled wires that cross at odd angles. The poles come in several models (spun-concrete, galvanised steel
 tube, timber and H-frame pairs) and copy two Japanese pole layouts from photos: one long top arm toward the road with three pin
-insulators and round rod brackets on the far side, with two dark barrel transformers straddling the shaft; or a stack of long
-bars all on the road side with rows of pin insulators, three light finned transformers hung under them and a small far-side can.
+insulators and round rod brackets on the far side, with two dark barrel transformers hugging the shaft just under the comm cluster;
+or a stack of long level bars all on the road side with rows of pin insulators, three light ribbed transformers hung tilted and
+stepping down away from the shaft, and a small dark can low on the far side.
 Both layouts carry a two-level comm cluster (channel bars, spool insulators, splice boxes, loops of spare cable) and cable
 conduits down the shaft, plus fibre splice closures, slack cable coils, LED street lights, guy wires with
 porcelain strain insulators, number and warning plates, and yellow-and-black guard sleeves. Every surface is shaded with

@@ -709,7 +709,9 @@ static PolePlan MakePolePlan(const PoleSpec &p) {
   pl.style = style;
   const float armY = p.height - (style == 0 ? 0.78f : 0.80f);
   const float lowY = p.height - (style == 0 ? 2.05f : 2.08f);
-  const float telY = armY - kTelecomDrop;
+  // Style 1 stacks the comm bars right under the power bars so the three
+  // transformers hang from the lower bar clear of the boxes and loops.
+  const float telY = armY - (style == 0 ? kTelecomDrop : 2.10f);
   pl.armY = armY; pl.lowY = lowY; pl.telY = telY;
   if (style == 0) {
     static const float a0t[3] = {0.26f, 0.54f, 0.84f};
@@ -725,10 +727,10 @@ static PolePlan MakePolePlan(const PoleSpec &p) {
     static const float a1t[4] = {0.22f, 0.46f, 0.68f, 0.90f};
     static const float l0t[3] = {0.28f, 0.60f, 0.88f};
     static const float l1t[1] = {0.92f};
-    pl.prim[0] = MakeArm(side, 0.0f, 0.10f, 1.78f, armY, a0t, 3, 0);
-    pl.prim[1] = MakeArm(side, -7.0f, 0.10f, 1.98f, armY - 0.56f, a1t, 4, 0);
-    pl.low[0] = MakeArm(side, 6.0f, 0.10f, 1.62f, lowY, l0t, 3, 0);
-    pl.low[1] = MakeArm(-side, 0.0f, 0.10f, 1.22f, lowY - 0.30f, l1t, 1, 1);
+    pl.prim[0] = MakeArm(side, 0.0f, 0.10f, 1.92f, armY, a0t, 3, 0);
+    pl.prim[1] = MakeArm(side, 0.0f, 0.10f, 1.98f, armY - 0.56f, a1t, 4, 0);
+    pl.low[0] = MakeArm(side, 0.0f, 0.10f, 1.62f, lowY, l0t, 3, 0);
+    pl.low[1] = MakeArm(-side, 0.0f, 0.10f, 0.62f, lowY - 0.30f, l1t, 1, 1);
   }
   pl.nPrim = 2;
   pl.nLow = 2;
@@ -790,16 +792,16 @@ static Vec3 TopBracketInsulatorTop(const PoleSpec &p, float reach) {
 }
 
 static void AddInsulator(const Vec3 &ib) {
-  AddCylinder(ib, Vec3Add(ib, Vec3{0, 0.055f, 0}), 0.048f, 0.042f, 6, kMetal,
+  AddCylinder(ib, Vec3Add(ib, Vec3{0, 0.055f, 0}), 0.052f, 0.046f, 6, kMetal,
               kMatMetal);
   float iy = ib.y + 0.055f;
   for (int i = 0; i < 3; i++) {
     float f = (float)i;
-    AddCylinder({ib.x, iy, ib.z}, {ib.x, iy + 0.036f, ib.z}, 0.055f - 0.004f * f,
-                0.074f - 0.006f * f, 8, kCeramic, kMatCeramic);
+    AddCylinder({ib.x, iy, ib.z}, {ib.x, iy + 0.036f, ib.z}, 0.060f - 0.004f * f,
+                0.085f - 0.006f * f, 8, kCeramic, kMatCeramic);
     iy += 0.036f;
   }
-  AddCylinder({ib.x, iy, ib.z}, {ib.x, iy + 0.050f, ib.z}, 0.062f, 0.036f, 8,
+  AddCylinder({ib.x, iy, ib.z}, {ib.x, iy + 0.050f, ib.z}, 0.068f, 0.040f, 8,
               kCeramic, kMatCeramic);
   Vec3 top = Vec3Add(ib, Vec3{0, 0.205f, 0});
   for (float s : {-1.0f, 1.0f})
@@ -1332,38 +1334,42 @@ static void AddPhotoCluster(const PoleSpec &p, const PolePlan &pl, float side,
 
 static void AddPhotoCan(const PoleSpec &p, const PolePlan &pl, const Vec3 &c,
                         float canR, float canH, const Vec3 &tank, bool finned,
-                        float bushDz, int primA, int primB, float side) {
+                        float bushDz, int primA, int primB, float side,
+                        float tiltDeg = 0.0f) {
   const Vec3 trim = Vec3Scale(tank, 0.86f);
-  AddCylinder({c.x, c.y - canH * 0.5f, c.z}, {c.x, c.y + canH * 0.5f, c.z},
-              canR, canR * 0.985f, 18, tank, kMatEnamel);
-  AddCylinder({c.x, c.y + canH * 0.5f, c.z},
-              {c.x, c.y + canH * 0.5f + 0.07f, c.z}, canR * 0.94f, canR * 0.86f,
-              18, trim, kMatMetal);
-  AddCylinder({c.x, c.y - canH * 0.5f - 0.05f, c.z},
-              {c.x, c.y - canH * 0.5f + 0.015f, c.z}, canR * 0.92f, canR, 18,
+  // The barrel hangs along its own axis; tiltDeg leans that axis away from
+  // the shaft at the foot, the way the cans hang in the photo.
+  const float tr = tiltDeg * 0.0174533f;
+  const Vec3 ax{side * std::sin(tr), std::cos(tr), 0.0f};
+  const Vec3 bot = Vec3Add(c, Vec3Scale(ax, -canH * 0.5f));
+  const Vec3 top = Vec3Add(c, Vec3Scale(ax, canH * 0.5f));
+  AddCylinder(bot, top, canR, canR * 0.985f, 18, tank, kMatEnamel);
+  AddCylinder(top, Vec3Add(top, Vec3Scale(ax, 0.07f)), canR * 0.94f,
+              canR * 0.86f, 18, trim, kMatMetal);
+  AddCylinder(Vec3Add(bot, Vec3Scale(ax, -0.05f)),
+              Vec3Add(bot, Vec3Scale(ax, 0.015f)), canR * 0.92f, canR, 18,
               trim, kMatMetal);
   if (finned) {
-    for (int f = 0; f < 8; f++) {
-      const float fy = c.y - canH * 0.36f + canH * 0.72f * (float)f / 7.0f;
-      AddBox({c.x, fy, c.z + canR + 0.045f}, {canR * 0.78f, 0.022f, 0.050f},
-             tank, kMatEnamel);
-      AddBox({c.x, fy, c.z - canR - 0.045f}, {canR * 0.78f, 0.022f, 0.050f},
-             tank, kMatEnamel);
-      AddBox({c.x + canR + 0.040f, fy, c.z}, {0.042f, 0.022f, canR * 0.50f},
-             tank, kMatEnamel);
-      AddBox({c.x - canR - 0.040f, fy, c.z}, {0.042f, 0.022f, canR * 0.50f},
-             tank, kMatEnamel);
+    // Cooling ribs run the length of the barrel, so a ribbed transformer keeps
+    // its ribs when it hangs tilted from the bracket.
+    for (int f = 0; f < 10; f++) {
+      const float a = 6.2831853f * (float)f / 10.0f;
+      const Vec3 off{std::cos(a) * (canR + 0.006f), 0.0f,
+                     std::sin(a) * (canR + 0.006f)};
+      AddCylinder(Vec3Add(Vec3Add(bot, off), Vec3Scale(ax, canH * 0.12f)),
+                  Vec3Add(Vec3Add(top, off), Vec3Scale(ax, -canH * 0.12f)),
+                  0.026f, 0.026f, 5, trim, kMatEnamel);
     }
   } else {
     for (float ry : {-0.26f, 0.0f, 0.26f}) {
-      AddCylinder({c.x, c.y + ry * canH - 0.018f, c.z},
-                  {c.x, c.y + ry * canH + 0.018f, c.z}, canR + 0.010f,
+      AddCylinder(Vec3Add(c, Vec3Scale(ax, ry * canH - 0.018f)),
+                  Vec3Add(c, Vec3Scale(ax, ry * canH + 0.018f)), canR + 0.010f,
                   canR + 0.010f, 18, tank, kMatEnamel);
     }
   }
-  const float topY = c.y + canH * 0.5f + 0.07f;
+  const Vec3 topEnd = Vec3Add(top, Vec3Scale(ax, 0.07f));
   for (float bz : {-bushDz, bushDz}) {
-    const Vec3 bt{c.x, topY, c.z + bz};
+    const Vec3 bt{topEnd.x, topEnd.y, topEnd.z + bz};
     AddCylinder(bt, {bt.x, bt.y + 0.08f, bt.z}, 0.040f, 0.046f, 8, kCeramic,
                 kMatCeramic);
     AddCylinder({bt.x, bt.y + 0.08f, bt.z}, {bt.x, bt.y + 0.16f, bt.z},
@@ -1373,16 +1379,17 @@ static void AddPhotoCan(const PoleSpec &p, const PolePlan &pl, const Vec3 &c,
             kCable, kMatCable);
   }
   for (float bz : {-bushDz * 0.6f, bushDz * 0.6f}) {
-    const Vec3 lt{c.x + side * (canR - 0.02f), c.y + canH * 0.16f, c.z + bz};
+    const Vec3 lt = Vec3Add(c, Vec3Add(Vec3Scale(ax, canH * 0.16f),
+                                       Vec3{side * (canR - 0.02f), 0.0f, bz}));
     AddCylinder(lt, {lt.x + side * 0.09f, lt.y, lt.z}, 0.034f, 0.028f, 6,
                 kCeramic, kMatCeramic);
     AddWire({lt.x + side * 0.10f, lt.y, lt.z},
             {lt.x + side * 0.10f, lt.y - 0.70f, lt.z}, 0.02f, 0.008f, 5,
             kCable, kMatCable);
   }
-  AddBox({c.x + side * (canR + 0.02f), c.y + 0.05f, c.z},
+  AddBox(Vec3Add(c, Vec3{side * (canR + 0.02f), 0.05f, 0.0f}),
          {0.010f, 0.080f, 0.120f}, {0.560f, 0.545f, 0.500f}, kMatPaint);
-  AddWire({c.x + side * (canR + 0.01f), c.y - canH * 0.5f, c.z},
+  AddWire(Vec3Add(bot, Vec3{side * (canR + 0.01f), 0.0f, 0.0f}),
           PoleAxisAt(p, 3.05f), 0.10f, 0.008f, 6, kSteelGalv, kMatCable);
 }
 
@@ -1392,76 +1399,86 @@ static void AddPhotoTransformers(const PoleSpec &p, const PolePlan &pl,
   const Vec3 axis = PoleAxisAt(p, p.height);
   const float h = p.height;
   if (pl.style == 0) {
-    // Photo A: two dark barrel cans on the left and right of the shaft on a
-    // through-bolted cross bracket, with a diagonal stay and a switch box.
-    const Vec3 tank{0.235f, 0.238f, 0.246f};
-    const float canR = 0.285f, canH = 0.92f;
-    const float cy = h - 4.30f;
-    const float barY = h - 3.72f;
-    AddBox({axis.x, barY, axis.z}, {1.00f, 0.040f, 0.040f}, kSteelArm,
+    // Photo A: two dark barrel cans hugging the shaft on a through-bolted
+    // cross bracket just under the comm cluster, with a diagonal stay and a
+    // switch box.
+    const Vec3 tank{0.228f, 0.232f, 0.240f};
+    const float canR = 0.300f, canH = 1.00f;
+    const float cy = h - 4.34f;
+    const float barY = h - 3.76f;
+    AddBox({axis.x, barY, axis.z}, {0.92f, 0.040f, 0.040f}, kSteelArm,
            kMatSteel);
     for (float s2 : {-1.0f, 1.0f}) {
-      const Vec3 c{axis.x + side * s2 * 0.62f, cy, axis.z};
-      AddPhotoCan(p, pl, c, canR, canH, tank, false, 0.13f, 2, 3, side);
+      const Vec3 c{axis.x + side * s2 * 0.57f, cy, axis.z};
+      AddPhotoCan(p, pl, c, canR, canH, tank, false, 0.13f, 2, 3, side, 0.0f);
       for (float dx : {-0.12f, 0.12f})
         AddBox({c.x + dx, barY - 0.20f, c.z}, {0.035f, 0.24f, 0.045f},
                kSteelArm, kMatSteel);
       AddBox({c.x, cy + canH * 0.5f + 0.05f, c.z}, {0.22f, 0.035f, 0.30f},
              kSteelArm, kMatSteel);
     }
-    const float sby = h - 5.10f;
+    const float sby = h - 5.16f;
     const Vec3 sb = PoleAxisAt(p, sby);
     AddCylinder({sb.x + side * TrunkRadius(p, sby), sby, sb.z},
-                {axis.x + side * 0.98f, barY - 0.04f, axis.z}, 0.026f, 0.022f,
+                {axis.x + side * 0.88f, barY - 0.03f, axis.z}, 0.026f, 0.022f,
                 6, kSteelArm, kMatSteel);
     AddBox({axis.x + side * 0.22f, h - 2.44f, axis.z + 0.10f},
            {0.11f, 0.18f, 0.13f}, {0.30f, 0.30f, 0.29f}, kMatMetal);
   } else {
-    // Photo B: three light ribbed transformers hung on the road side under
-    // the lower bars, plus a small dark can low on the far side.
-    const Vec3 tank{0.430f, 0.445f, 0.440f};
-    struct CanSpec { float dx, dz, topY, r, hgt; };
+    // Photo B: three light ribbed transformers hung tilted on the road side
+    // under the lower bars, stepping down and out away from the shaft, plus a
+    // small dark can low on the far side.
+    const Vec3 tank{0.630f, 0.640f, 0.625f};
+    struct CanSpec { float dx, dz, topY, r, hgt, tilt; };
+    // They sit along the road-side bar, so they step sideways (dx) with only
+    // a small depth offset (dz) and hang clear below the comm cluster.
     const CanSpec cans[3] = {
-        {0.58f, -0.60f, h - 3.04f, 0.290f, 1.22f},
-        {0.52f, 0.08f, h - 3.28f, 0.280f, 1.16f},
-        {0.98f, 0.66f, h - 3.34f, 0.260f, 1.08f}};
+        {0.50f, -0.34f, h - 3.52f, 0.290f, 1.18f, 12.0f},
+        {0.96f, 0.30f, h - 3.94f, 0.280f, 1.14f, 20.0f},
+        {1.42f, -0.22f, h - 4.36f, 0.265f, 1.08f, 27.0f}};
     const float arm2Y = pl.lowY;
     const Vec3 arm2 = PoleAxisAt(p, arm2Y);
     const float arm2R = TrunkRadius(p, arm2Y);
     for (int i = 0; i < 3; i++) {
       const CanSpec &cs = cans[i];
-      const Vec3 c{axis.x + side * cs.dx, cs.topY - cs.hgt * 0.5f,
-                   axis.z + cs.dz};
-      AddPhotoCan(p, pl, c, cs.r, cs.hgt, tank, true, 0.12f, 2, 3, side);
-      AddBox({c.x, cs.topY + 0.18f, c.z}, {0.24f, 0.030f, 0.30f}, kSteelArm,
-             kMatSteel);
+      const float tr = cs.tilt * 0.0174533f;
+      const Vec3 ax{side * std::sin(tr), std::cos(tr), 0.0f};
+      const Vec3 top{axis.x + side * cs.dx, cs.topY, axis.z + cs.dz};
+      const Vec3 c = Vec3Add(top, Vec3Scale(ax, -cs.hgt * 0.5f));
+      AddPhotoCan(p, pl, c, cs.r, cs.hgt, tank, true, 0.12f, 2, 3, side,
+                  cs.tilt);
+      AddBox({top.x, cs.topY + 0.16f, top.z}, {0.24f, 0.030f, 0.30f},
+             kSteelArm, kMatSteel);
       AddCylinder({arm2.x + side * arm2R, arm2Y - 0.04f, arm2.z},
-                  {c.x, cs.topY + 0.15f, c.z}, 0.030f, 0.026f, 6, kSteelArm,
-                  kMatSteel);
-      const float footY = c.y - cs.hgt * 0.5f - 0.12f;
-      AddBox({c.x, footY, c.z}, {cs.r + 0.05f, 0.035f, 0.24f}, kSteelArm,
-             kMatSteel);
-      const float lowH = footY - 0.70f;
-      const Vec3 lb = PoleAxisAt(p, lowH);
-      AddCylinder({lb.x + side * TrunkRadius(p, lowH), lowH, lb.z},
-                  {c.x, footY - 0.02f, c.z}, 0.030f, 0.024f, 6, kSteelArm,
-                  kMatSteel);
+                  {top.x, cs.topY + 0.14f, top.z}, 0.030f, 0.026f, 6,
+                  kSteelArm, kMatSteel);
+      const Vec3 foot = Vec3Add(c, Vec3Scale(ax, -cs.hgt * 0.5f));
+      AddBox({foot.x, foot.y - 0.06f, foot.z}, {cs.r + 0.05f, 0.035f, 0.24f},
+             kSteelArm, kMatSteel);
+      if (i != 1) {
+        const float lowH = foot.y - 0.80f;
+        const Vec3 lb = PoleAxisAt(p, lowH);
+        AddCylinder({lb.x + side * TrunkRadius(p, lowH), lowH, lb.z},
+                    {foot.x, foot.y - 0.08f, foot.z}, 0.030f, 0.024f, 6,
+                    kSteelArm, kMatSteel);
+      }
     }
     {
-      const Vec3 dark{0.250f, 0.258f, 0.262f};
-      const Vec3 c{axis.x - side * 0.46f, h - 4.74f, axis.z + 0.18f};
-      AddPhotoCan(p, pl, c, 0.215f, 0.78f, dark, false, 0.09f, 1, 0, side);
-      AddBox({c.x, c.y + 0.50f, c.z}, {0.26f, 0.035f, 0.26f}, kSteelArm,
+      const Vec3 dark{0.235f, 0.240f, 0.248f};
+      const Vec3 c{axis.x - side * 0.44f, h - 4.72f, axis.z + 0.16f};
+      AddPhotoCan(p, pl, c, 0.215f, 0.80f, dark, false, 0.09f, 1, 0, side,
+                  0.0f);
+      AddBox({c.x, c.y + 0.52f, c.z}, {0.26f, 0.035f, 0.26f}, kSteelArm,
              kMatSteel);
-      const float by2 = h - 4.22f;
+      const float by2 = h - 4.20f;
       const Vec3 bb = PoleAxisAt(p, by2);
       AddCylinder({bb.x - side * TrunkRadius(p, by2), by2, bb.z},
-                  {c.x, c.y + 0.47f, c.z}, 0.028f, 0.024f, 6, kSteelArm,
+                  {c.x, c.y + 0.49f, c.z}, 0.028f, 0.024f, 6, kSteelArm,
                   kMatSteel);
     }
-    AddBox({axis.x + side * 0.26f, h - 4.58f, axis.z - 0.12f},
+    AddBox({axis.x + side * 0.26f, h - 4.70f, axis.z - 0.12f},
            {0.11f, 0.20f, 0.14f}, {0.36f, 0.37f, 0.36f}, kMatMetal);
-    AddBox({axis.x + side * 0.24f, h - 5.18f, axis.z + 0.10f},
+    AddBox({axis.x + side * 0.24f, h - 5.30f, axis.z + 0.10f},
            {0.10f, 0.16f, 0.12f}, {0.32f, 0.32f, 0.31f}, kMatMetal);
   }
 }
@@ -2852,9 +2869,13 @@ static void BuildSceneGeometry() {
   for (int i = 0; i < 8; i++) {
     float z = -4.0f + 19.0f * i + 3.0f * ((i * 7) % 3);
     float d = 5.2f + 1.2f * ((i * 5) % 3);
+    float w = 4.6f + 1.4f * ((i * 3) % 3);
+    // Keep the whole house behind the left property line: the fence walls sit
+    // at x = -10.2 and x = -9.0, so a house whose street face reached past
+    // them poked through the wall and read as a see-through fence panel.
     if (ClearOfCrossRoad(z, d))
-      AddHouse(-11.5f - 2.0f * (i % 3), z, 4.6f + 1.4f * ((i * 3) % 3),
-               d, 3.2f + 0.9f * ((i * 7) % 3), 1.0f);
+      AddHouse(-10.9f - w * 0.5f - 2.0f * (i % 3), z, w, d,
+               3.2f + 0.9f * ((i * 7) % 3), 1.0f);
   }
   for (int i = 0; i < 6; i++) {
     float z = 8.0f + 21.0f * i + 2.5f * ((i * 5) % 3);
