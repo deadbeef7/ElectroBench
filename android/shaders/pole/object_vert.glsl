@@ -15,7 +15,7 @@ uniform mat4 uModel;
 out highp vec3 vWorld;
 out highp vec3 vNormal;
 out highp vec3 vColor;
-out highp float vMat;
+flat out highp float vMat;
 out highp float vAlpha;
 
 void main() {
