@@ -43,7 +43,7 @@ EMBED_TOOL = $(BUILD)/embed_assets$(if $(filter windows,$(PLATFORM)),.exe,)
 EMBED_STAMP := $(EMBED_DIR)/embedded_assets.stamp
 EMBED_INC := $(EMBED_DIR)/embedded_assets_table.inc
 EMBED_ASM := $(EMBED_DIR)/embedded_assets.S
-ASSET_SOURCES := $(wildcard shaders/*/*) $(wildcard assets/*)
+ASSET_SOURCES := $(wildcard shaders/*/*) $(wildcard assets/*) $(wildcard assets/*/*)
 
 OBJS := $(OBJDIR)/main.o $(OBJDIR)/scene1.o $(OBJDIR)/scene2.o $(OBJDIR)/scene3.o \
         $(OBJDIR)/embedded_assets.o
@@ -195,7 +195,7 @@ $(OBJDIR)/embedded_assets.o: $(EMBED_ASM) $(EMBED_STAMP) | $(OBJDIR)
 # ElectroBench (the single binary: scenes 1-3)
 # ------------------------------------------------------------
 
-$(OBJDIR)/main.o: src/main.cxx src/font_atlas.hxx $(EMBED_STAMP) | $(OBJDIR)
+$(OBJDIR)/main.o: src/main.cxx src/card_font.hxx $(EMBED_STAMP) | $(OBJDIR)
 	$(CXX) $(CPPFLAGS) $(PKG_CFLAGS) $(GLEW_CFLAGS) $(CXXFLAGS) -c $< -o $@
 
 # The GL 3.3 scenes all include src/post.hxx (the shared HDR camera

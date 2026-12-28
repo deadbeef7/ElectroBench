@@ -11,7 +11,7 @@
 #include "../lib/runreport.hxx"
 #include "../lib/benchpause.hxx"
 #include "../lib/util.hxx" // owns the lodepng definitions the scenes decode with
-#include "font_atlas.hxx"
+#include "card_font.hxx"
 
 #include <cmath>
 #include <cstdio>
@@ -156,71 +156,103 @@ static bool gFusedTideRan = false;
 static bool gFusedPoleRan = false;
 
 // ------------------------------------------------------------------ results
-static bool gFontAtlasTexInit = false;
-static GLuint gFontAtlasTex = 0;
+// Results card and loading screen text: the anti-aliased Rajdhani atlas in
+// assets/fonts/rajdhani_card.png (metrics in card_font.hxx). The in-scene HUDs
+// keep the older pixel atlas in font_atlas.hxx; this one is only for the
+// GL 2.1 compatibility windows in this file.
+static bool gCardFontInit = false;
+static GLuint gCardFontTex = 0;
 
-static void EnsureFontAtlasTexture() {
-  if (gFontAtlasTexInit) return;
-  std::vector<unsigned char> px((size_t)kFontAtlasW * kFontAtlasH * 4);
-  FontAtlasFillRGBA(px.data(), px.size());
-  glGenTextures(1, &gFontAtlasTex);
-  glBindTexture(GL_TEXTURE_2D, gFontAtlasTex);
-  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, kFontAtlasW, kFontAtlasH, 0, GL_RGBA,
-               GL_UNSIGNED_BYTE, px.data());
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-  const GLint wrapMode = GLEW_VERSION_1_2 ? GL_CLAMP_TO_EDGE : GL_CLAMP;
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, wrapMode);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, wrapMode);
-  gFontAtlasTexInit = true;
+static void EnsureCardFontTexture() {
+  if (gCardFontInit) return;
+  gCardFontInit = true;
+  const std::string resolved =
+      resolveAssetPath("assets/fonts/rajdhani_card.png");
+  std::vector<unsigned char> bytes;
+  if (!readAssetBinary(resolved, bytes)) return;
+  unsigned char *rgba = nullptr;
+  unsigned w = 0, h = 0;
+  const unsigned err = lodepng_decode_memory(&rgba, &w, &h, bytes.data(),
+                                             bytes.size(), LCT_RGBA, 8);
+  if (err != 0 || !rgba) return;
+  if ((int)w == kCardFontW && (int)h == kCardFontH) {
+    glGenTextures(1, &gCardFontTex);
+    glBindTexture(GL_TEXTURE_2D, gCardFontTex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, (GLsizei)w, (GLsizei)h, 0, GL_RGBA,
+                 GL_UNSIGNED_BYTE, rgba);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    const GLint wrapMode = GLEW_VERSION_1_2 ? GL_CLAMP_TO_EDGE : GL_CLAMP;
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, wrapMode);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, wrapMode);
+  }
+  std::free(rgba);
 }
 
-static const float kGlyphW = (float)kFontAtlasGlyphW;
-static const float kGlyphH = (float)kFontAtlasCell;
-
-static void HudTextScaled(float x, float y, const char *text, float scale) {
-  EnsureFontAtlasTexture();
+// yTop is the top of the glyph cell; tracking is extra space after each glyph
+// as a fraction of the pixel size.
+static void CardTextRaw(float x, float yTop, const char *text, float px,
+                        float tracking) {
+  EnsureCardFontTexture();
+  if (!gCardFontTex || px <= 0.0f) return;
+  const float s = px / (float)kCardFontPx;
   glEnable(GL_TEXTURE_2D);
-  glBindTexture(GL_TEXTURE_2D, gFontAtlasTex);
+  glBindTexture(GL_TEXTURE_2D, gCardFontTex);
   glBegin(GL_QUADS);
   float pen = x;
   for (const char *p = text; *p; ++p) {
-    unsigned char c = (unsigned char)*p;
-    if (!FontAtlasHasGlyph(c)) {
-      pen += (float)kFontAtlasCell * scale * 0.75f;
+    const unsigned char c = (unsigned char)*p;
+    if (!CardFontHasGlyph(c)) {
+      pen += (float)kCardFontPx * 0.40f * s;
       continue;
     }
     float uv[4];
-    FontAtlasGlyphUV(c, uv);
-    float x0 = pen, y0 = y;
-    float x1 = pen + kGlyphW * scale, y1 = y + kGlyphH * scale;
+    CardFontGlyphUV(c, uv);
+    const float x0 = pen - (float)kCardFontPadX * s;
+    const float x1 = x0 + (float)kCardFontCellW * s;
+    const float y0 = yTop;
+    const float y1 = yTop + (float)kCardFontCellH * s;
     glTexCoord2f(uv[0], uv[1]); glVertex2f(x0, y0);
     glTexCoord2f(uv[2], uv[1]); glVertex2f(x1, y0);
     glTexCoord2f(uv[2], uv[3]); glVertex2f(x1, y1);
     glTexCoord2f(uv[0], uv[3]); glVertex2f(x0, y1);
-    pen += (float)kFontAtlasCell * scale;
+    pen += CardFontAdvance(c) * s;
+    if (p[1]) pen += tracking * px;
   }
   glEnd();
 }
 
-static float HudTextWidth(const char *text, float scale) {
+static float CardTextWidthRaw(const char *text, float px, float tracking) {
+  const float s = px / (float)kCardFontPx;
   float w = 0.0f;
-  for (const char *p = text; *p; ++p)
-    w += (float)kFontAtlasCell * scale *
-         (FontAtlasHasGlyph((unsigned char)*p) ? 1.0f : 0.75f);
-  return w;
+  for (const char *p = text; *p; ++p) {
+    const unsigned char c = (unsigned char)*p;
+    w += CardFontHasGlyph(c) ? CardFontAdvance(c) : (float)kCardFontPx * 0.40f;
+    if (p[1]) w += tracking * (float)kCardFontPx;
+  }
+  return w * s;
 }
 
-// Shrinks a text scale only as far as needed to keep the line inside maxWidth.
-static float FittedScale(const char *text, float scale, float maxWidth) {
-  const float w = HudTextWidth(text, 1.0f);
-  if (w <= 0.0f) return scale;
-  const float fit = maxWidth / w;
-  return fit < scale ? fit : scale;
+static void CardText(float x, float yTop, const char *text, float px) {
+  CardTextRaw(x, yTop, text, px, 0.0f);
 }
 
-static void HudText(float x, float y, const char *text) {
-  HudTextScaled(x, y, text, 1.0f);
+static float CardTextWidth(const char *text, float px) {
+  return CardTextWidthRaw(text, px, 0.0f);
+}
+
+// Top y for a text line whose capital letters are centred on capCentreY.
+static float CardYCaps(float capCentreY, float px) {
+  return capCentreY -
+         ((float)kCardFontBaseline - 0.5f * (float)kCardFontCap) * px /
+             (float)kCardFontPx;
+}
+
+// Shrinks the pixel size only as far as needed to keep the line inside maxWidth.
+static float CardFitPx(const char *text, float px, float maxWidth) {
+  const float w = CardTextWidth(text, px);
+  if (w <= 0.0f || w <= maxWidth) return px;
+  return px * (maxWidth / w);
 }
 
 static double NowSeconds() {
@@ -287,7 +319,7 @@ static void DrawFrameGraph(float x, float y, float w, float h,
   char lbl[48];
   std::snprintf(lbl, sizeof(lbl), "0..%.0f ms", ymax);
   glColor4f(0.45f, 0.55f, 0.65f, 0.9f);
-  HudTextScaled(x + 5.0f, y + 4.0f, lbl, 1.0f);
+  CardText(x + 6.0f, y + 3.0f, lbl, 12.0f);
 }
 
 static void RenderResults(bool savedFlash, const char *savedFile) {
@@ -360,43 +392,43 @@ static void RenderResults(bool savedFlash, const char *savedFile) {
   const float blockH = 500.0f;
   const float top = cy - 0.5f * blockH;
 
+  const float titleTrack = 0.16f;
   glColor4f(0.44f, 0.58f, 0.68f, 1.0f);
-  HudTextScaled(cx - HudTextWidth("ELECTROBENCH", 3.0f) * 0.5f, top,
-                "ELECTROBENCH", 3.0f);
+  CardTextRaw(cx - CardTextWidthRaw("ELECTROBENCH", 34.0f, titleTrack) * 0.5f,
+              top - 6.0f, "ELECTROBENCH", 34.0f, titleTrack);
   glColor4f(0.72f, 0.93f, 1.0f, 1.0f);
-  const float bigScale = FittedScale(big, 5.0f, 0.88f * (float)gWinW);
-  HudTextScaled(cx - HudTextWidth(big, bigScale) * 0.5f, top + 40.0f, big,
-                bigScale);
+  const float bigPx = CardFitPx(big, 58.0f, 0.88f * (float)gWinW);
+  CardText(cx - CardTextWidth(big, bigPx) * 0.5f, top + 36.0f, big, bigPx);
 
   if (runreport::compareValid()) {
     char cmp[160];
     runreport::formatCompare(cmp, sizeof(cmp));
     const bool up = runreport::compareDeltaPct() >= 0.0;
     glColor4f(up ? 0.50f : 0.95f, up ? 0.88f : 0.52f, up ? 0.58f : 0.52f, 1.0f);
-    const float cmpScale = FittedScale(cmp, 1.7f, 0.88f * (float)gWinW);
-    HudTextScaled(cx - HudTextWidth(cmp, cmpScale) * 0.5f, top + 92.0f, cmp,
-                  cmpScale);
+    const float cmpPx = CardFitPx(cmp, 19.0f, 0.88f * (float)gWinW);
+    CardText(cx - CardTextWidth(cmp, cmpPx) * 0.5f, top + 92.0f, cmp, cmpPx);
   }
 
   glColor4f(0.48f, 0.60f, 0.70f, 1.0f);
-  const float explainScale = FittedScale(explain, 1.3f, 0.90f * (float)gWinW);
-  const float explain2Scale = FittedScale(explain2, 1.3f, 0.90f * (float)gWinW);
-  HudTextScaled(cx - HudTextWidth(explain, explainScale) * 0.5f, top + 118.0f,
-                explain, explainScale);
-  HudTextScaled(cx - HudTextWidth(explain2, explain2Scale) * 0.5f, top + 142.0f,
-                explain2, explain2Scale);
+  const float explainPx = CardFitPx(explain, 17.0f, 0.90f * (float)gWinW);
+  const float explain2Px = CardFitPx(explain2, 17.0f, 0.90f * (float)gWinW);
+  CardText(cx - CardTextWidth(explain, explainPx) * 0.5f, top + 118.0f,
+           explain, explainPx);
+  CardText(cx - CardTextWidth(explain2, explain2Px) * 0.5f, top + 146.0f,
+           explain2, explain2Px);
 
   const float labelX = cx - 398.0f;
   const float barX = cx - 82.0f;
   const float barW = 260.0f;
   const float barH = 18.0f;
   const float valueX = barX + barW + 26.0f;
-  const float rowTextDy = 2.5f;
+  const float rowPx = 22.0f;
   for (int i = 0; i < 3; i++) {
     const float y = top + 180.0f + (float)i * 46.0f;
+    const float rowTextY = CardYCaps(y + 11.0f, rowPx);
     const ResultsRow &row = rows[i];
     glColor4f(0.60f, 0.72f, 0.82f, 1.0f);
-    if (row.ran) HudTextScaled(labelX, y + rowTextDy, row.label, 1.6f);
+    if (row.ran) CardText(labelX, rowTextY, row.label, rowPx);
 
     FillRect(barX, y + 2.0f, barW, barH, 0.10f, 0.13f, 0.17f, 1.0f);
     if (row.ran) {
@@ -406,10 +438,10 @@ static void RenderResults(bool savedFlash, const char *savedFile) {
       char value[64];
       std::snprintf(value, sizeof(value), "%.0f  (%.1f FPS)", row.score, row.fps);
       glColor4f(0.82f, 0.90f, 0.96f, 1.0f);
-      HudTextScaled(valueX, y + rowTextDy, value, 1.6f);
+      CardText(valueX, rowTextY, value, rowPx);
     } else {
       glColor4f(0.38f, 0.42f, 0.48f, 1.0f);
-      HudTextScaled(barX + 8.0f, y + 3.5f, "did not run", 1.4f);
+      CardText(barX + 8.0f, CardYCaps(y + 11.0f, 18.0f), "did not run", 18.0f);
     }
   }
 
@@ -434,28 +466,28 @@ static void RenderResults(bool savedFlash, const char *savedFile) {
       }
       glColor4f(row.ran ? 0.74f : 0.40f, row.ran ? 0.82f : 0.44f,
                 row.ran ? 0.90f : 0.50f, 1.0f);
-      const float tScale = FittedScale(title, 1.25f, panelW);
-      HudTextScaled(px, top + 308.0f, title, tScale);
+      const float titlePx = CardFitPx(title, 16.0f, panelW);
+      CardText(px, top + 306.0f, title, titlePx);
       if (row.ran && !series.empty()) {
         DrawFrameGraph(px, panelY, panelW, panelH, series, row.r, row.g, row.b);
       } else {
         FillRect(px, panelY, panelW, panelH, 0.055f, 0.070f, 0.100f, 1.0f);
         glColor4f(0.38f, 0.42f, 0.48f, 1.0f);
-        HudTextScaled(px + 8.0f, panelY + 8.0f, "no frame data", 1.2f);
+        CardText(px + 8.0f, panelY + 7.0f, "no frame data", 14.5f);
       }
     }
   }
 
   glColor4f(savedFlash ? 0.55f : 0.38f, savedFlash ? 0.90f : 0.48f,
              savedFlash ? 0.55f : 0.55f, 1.0f);
-  HudTextScaled(cx - HudTextWidth(hint, 1.6f) * 0.5f, top + 448.0f, hint, 1.6f);
+  CardText(cx - CardTextWidth(hint, 19.0f) * 0.5f, top + 446.0f, hint, 19.0f);
   if (savedFlash && savedFile != nullptr) {
     char savedMsg[320];
     std::snprintf(savedMsg, sizeof(savedMsg), "%s written", savedFile);
     glColor4f(0.55f, 0.90f, 0.60f, 1.0f);
-    const float sScale = FittedScale(savedMsg, 1.4f, 0.90f * (float)gWinW);
-    HudTextScaled(cx - HudTextWidth(savedMsg, sScale) * 0.5f, top + 472.0f,
-                  savedMsg, sScale);
+    const float sPx = CardFitPx(savedMsg, 16.0f, 0.90f * (float)gWinW);
+    CardText(cx - CardTextWidth(savedMsg, sPx) * 0.5f, top + 472.0f,
+             savedMsg, sPx);
   }
 
   glEnable(GL_DEPTH_TEST);
@@ -508,8 +540,8 @@ static void OpenResultsWindow() {
   glMatrixMode(GL_MODELVIEW);
   glLoadIdentity();
   glewInit();
-  gFontAtlasTexInit = false;
-  gFontAtlasTex = 0;
+  gCardFontInit = false;
+  gCardFontTex = 0;
 }
 
 // Writes the finished results card to electrobench-results.png. The window is
@@ -572,6 +604,156 @@ static void RunResultsScreen(const char *autoSavePath) {
   }
 }
 
+// ----------------------------------------------------------- loading screen
+static const double kSceneLoadingSeconds = 5.0;
+
+static void DrawLoadingCard(int sceneNo, int sceneCount, const char *title,
+                            float ar, float ag, float ab, double elapsed) {
+  const float W = (float)gWinW, H = (float)gWinH;
+  const float cx = 0.5f * W, cy = 0.5f * H;
+
+  glDisable(GL_DEPTH_TEST);
+  glDisable(GL_LIGHTING);
+  if (GLEW_VERSION_1_3) glActiveTexture(GL_TEXTURE0);
+  glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+  glDisable(GL_TEXTURE_2D);
+  glEnable(GL_BLEND);
+  glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+  glClearColor(0.006f, 0.008f, 0.014f, 1.0f);
+  glClear(GL_COLOR_BUFFER_BIT);
+
+  // Vertical gradient with a faint tint of the coming scene at the top.
+  glShadeModel(GL_SMOOTH);
+  glBegin(GL_QUADS);
+  glColor3f(0.018f + ar * 0.012f, 0.022f + ag * 0.012f, 0.038f + ab * 0.012f);
+  glVertex2f(0.0f, 0.0f);
+  glVertex2f(W, 0.0f);
+  glColor3f(0.006f, 0.008f, 0.014f);
+  glVertex2f(W, H);
+  glVertex2f(0.0f, H);
+  glEnd();
+  glShadeModel(GL_FLAT);
+
+  const float prog = (float)std::fmin(std::fmax(elapsed / kSceneLoadingSeconds,
+                                               0.0),
+                                      1.0);
+  char tag[48], status[64];
+  std::snprintf(tag, sizeof(tag), "SCENE %d / %d", sceneNo, sceneCount);
+  std::snprintf(status, sizeof(status), "LOADING %d%%", (int)(prog * 100.0f));
+
+  glColor4f(0.42f, 0.54f, 0.64f, 1.0f);
+  CardTextRaw(cx - CardTextWidthRaw("ELECTROBENCH", 20.0f, 0.22f) * 0.5f,
+              cy - 168.0f, "ELECTROBENCH", 20.0f, 0.22f);
+
+  glColor4f(ar, ag, ab, 1.0f);
+  CardTextRaw(cx - CardTextWidthRaw(tag, 21.0f, 0.12f) * 0.5f, cy - 128.0f,
+              tag, 21.0f, 0.12f);
+
+  const float titlePx = CardFitPx(title, 68.0f, 0.86f * W);
+  glColor4f(0.88f, 0.94f, 0.99f, 1.0f);
+  CardTextRaw(cx - CardTextWidthRaw(title, titlePx, 0.03f) * 0.5f, cy - 96.0f,
+              title, titlePx, 0.03f);
+
+  // Progress track and accent fill.
+  const float barW = W * 0.5f < 560.0f ? W * 0.5f : 560.0f;
+  const float barX = cx - barW * 0.5f, barY = cy + 36.0f, barH = 6.0f;
+  FillRect(barX, barY, barW, barH, 0.10f, 0.13f, 0.17f, 1.0f);
+  const float fill = barW * prog;
+  if (fill > 0.0f) FillRect(barX, barY, fill, barH, ar, ag, ab, 0.95f);
+
+  glColor4f(0.50f, 0.62f, 0.72f, 1.0f);
+  CardTextRaw(cx - CardTextWidthRaw(status, 17.0f, 0.10f) * 0.5f,
+              cy + 58.0f, status, 17.0f, 0.10f);
+
+  glColor4f(0.32f, 0.38f, 0.45f, 1.0f);
+  CardTextRaw(cx - CardTextWidthRaw("ESC to skip", 14.0f, 0.06f) * 0.5f,
+              H - 52.0f, "ESC to skip", 14.0f, 0.06f);
+
+  // Ease in from black and out to black so the cut to the scene is soft.
+  float fade = 0.0f;
+  if (elapsed < 0.30) fade = 1.0f - (float)(elapsed / 0.30);
+  const double left = kSceneLoadingSeconds - elapsed;
+  if (left < 0.30) fade = 1.0f - (float)(left / 0.30);
+  if (fade > 0.0f) FillRect(0.0f, 0.0f, W, H, 0.0f, 0.0f, 0.0f, fade);
+}
+
+// Opens a short-lived GL 2.1 compatibility window and shows the loading card
+// for the next scene for five seconds. Returns false only when the user closed
+// the window. If no compatibility context exists, the scene starts at once.
+static bool ShowLoadingScreen(int sceneNo, int sceneCount, const char *title,
+                              float ar, float ag, float ab) {
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 1);
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK,
+                      SDL_GL_CONTEXT_PROFILE_COMPATIBILITY);
+  SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+  SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
+  SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, 0);
+  SDL_GL_SetAttribute(SDL_GL_SAMPLES, 0);
+
+  // Ordinary window first (never the create-fullscreen path, which belongs to
+  // scene 1 on macOS); switch it to borderless fullscreen once it exists.
+  window = SDL_CreateWindow("ElectroBench - Loading", SDL_WINDOWPOS_UNDEFINED,
+                            SDL_WINDOWPOS_UNDEFINED, gWinW, gWinH,
+                            SDL_WINDOW_OPENGL | SDL_WINDOW_SHOWN);
+  if (!window) {
+    SDL_GL_ResetAttributes();
+    return true;
+  }
+  glContext = SDL_GL_CreateContext(window);
+  if (!glContext) {
+    SDL_GL_ResetAttributes();
+    glContext = SDL_GL_CreateContext(window);
+  }
+  if (!glContext) {
+    SDL_DestroyWindow(window);
+    window = nullptr;
+    SDL_GL_ResetAttributes();
+    return true;
+  }
+  BenchApplyDesktopFullscreen(window);
+  SDL_GL_SetSwapInterval(0);
+  SDL_GetWindowSize(window, &gWinW, &gWinH);
+  glViewport(0, 0, gWinW, gWinH);
+  glMatrixMode(GL_PROJECTION);
+  glLoadIdentity();
+  glOrtho(0.0, (double)gWinW, (double)gWinH, 0.0, -1.0, 1.0);
+  glMatrixMode(GL_MODELVIEW);
+  glLoadIdentity();
+  glewInit();
+  gCardFontInit = false;
+  gCardFontTex = 0;
+
+  bool quit = false, skip = false;
+  const double start = NowSeconds();
+  for (;;) {
+    const double elapsed = NowSeconds() - start;
+    if (elapsed >= kSceneLoadingSeconds || skip) break;
+    SDL_Event event;
+    while (SDL_PollEvent(&event) != 0) {
+      if (event.type == SDL_QUIT) quit = true;
+      if (event.type == SDL_KEYDOWN) {
+        const SDL_Keycode key = event.key.keysym.sym;
+        if (key == SDLK_ESCAPE || key == SDLK_RETURN || key == SDLK_SPACE)
+          skip = true;
+      }
+    }
+    if (quit) break;
+    DrawLoadingCard(sceneNo, sceneCount, title, ar, ag, ab, elapsed);
+    SDL_GL_SwapWindow(window);
+    SDL_Delay(1);
+  }
+
+  SDL_GL_DeleteContext(glContext);
+  glContext = nullptr;
+  SDL_DestroyWindow(window);
+  window = nullptr;
+  SDL_GL_ResetAttributes();   // the scene asks for its own 3.3 core attributes
+  gCardFontInit = false;
+  gCardFontTex = 0;
+  return !quit;
+}
+
 // ------------------------------------------------------------------ console
 // Windows -mwindows builds are GUI-subsystem programs: launched from cmd they
 // have no console and printf/fprintf go nowhere. Attach to the parent console
@@ -609,7 +791,9 @@ static void PrintHelp(FILE *out) {
 "  shaders and models are found; the current folder wins over the executable\n"
 "  folder when it contains shaders/. With no options ElectroBench runs all\n"
 "  three scenes in order at 1280x720 borderless fullscreen, prints per-scene\n"
-"  results, then shows the fused results card.\n"
+"  results, then shows the fused results card. A five-second loading card\n"
+"  (title, scene name and progress bar) comes before each scene; automated\n"
+"  capture runs (--screenshot or --shot-times) skip it.\n"
 "\n"
 "SCENES\n"
 "  1  Armory of the Abyss   60 s  264 MP5s in a helical core above a flooded mirror basin\n"
@@ -678,6 +862,7 @@ static void PrintHelp(FILE *out) {
 "                           per pixel).\n"
 "\n"
 "CONTROLS\n"
+"  ESC                      Loading card: skip the remaining wait.\n"
 "  ESC                      Scene: open the pause menu (Resume / Restart /\n"
 "                           Quit). In the pause menu: resume.\n"
 "  Space                    Scene: pause or resume (same pause menu).\n"
@@ -827,6 +1012,7 @@ int main(int argc, char **argv) {
   if (PoleSceneParseArgs(argc, argv) != EXIT_SUCCESS) return EXIT_FAILURE;
 
   benchpause::SetFocusPause(!autoCapture);
+  const bool showLoading = !autoCapture; // shots start at once, no loading card
 
   if (gShotPath != nullptr) {
     GunSceneSetScreenshot(gShotPath);
@@ -881,6 +1067,11 @@ int main(int argc, char **argv) {
 
   if (gPoleOnly) {
     PoleSceneSetStandalone(true);
+    if (showLoading &&
+        !ShowLoadingScreen(3, 3, "LAIN", 0.95f, 0.78f, 0.46f)) {
+      SDL_Quit();
+      return 0;
+    }
     bool gaveUp = false;
     int rc = RunPoleScene(&gaveUp);
     if (rc == 1) {
@@ -893,6 +1084,11 @@ int main(int argc, char **argv) {
 
   if (gSceneOnly) {
     OceanSceneSetStandalone(true);
+    if (showLoading &&
+        !ShowLoadingScreen(2, 3, "DUSK OCEAN", 0.36f, 0.76f, 1.00f)) {
+      SDL_Quit();
+      return 0;
+    }
     bool gaveUp = false;
     int rc = RunOceanScene(&gaveUp);
     if (rc == 1) {
@@ -912,6 +1108,11 @@ int main(int argc, char **argv) {
     // ---- scene 1: the range -----------------------------------------------
     std::printf("Scene 1/3 : Armory of the Abyss (GL 3.3)\n");
     std::fflush(stdout);
+    if (showLoading &&
+        !ShowLoadingScreen(1, 3, "ARMORY OF THE ABYSS", 1.00f, 0.62f, 0.28f)) {
+      SDL_Quit();
+      return 0;
+    }
     GunSceneSetStandalone(gOgOnly);
     bool gaveUpGun = false;
     int rcGun = RunGunScene(&gaveUpGun);
@@ -932,6 +1133,11 @@ int main(int argc, char **argv) {
     bool gaveUp = false;
     std::printf("Scene 2/3 : Dusk Ocean (GL 3.3)\n");
     std::fflush(stdout);
+    if (showLoading &&
+        !ShowLoadingScreen(2, 3, "DUSK OCEAN", 0.36f, 0.76f, 1.00f)) {
+      SDL_Quit();
+      return 0;
+    }
     int rc = RunOceanScene(&gaveUp);
     if (rc == 2) return 0;
     if (rc == 0) gFusedTideRan = true;
@@ -941,6 +1147,11 @@ int main(int argc, char **argv) {
     bool gaveUpPole = false;
     std::printf("Scene 3/3 : Lain (GL 3.3)\n");
     std::fflush(stdout);
+    if (showLoading &&
+        !ShowLoadingScreen(3, 3, "LAIN", 0.95f, 0.78f, 0.46f)) {
+      SDL_Quit();
+      return 0;
+    }
     int rcPole = RunPoleScene(&gaveUpPole);
     if (rcPole == 2) return 0;
     if (rcPole == 0) gFusedPoleRan = true;
