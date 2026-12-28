@@ -1,6 +1,8 @@
 #version 300 es
+// Android GLES 3.00 port of master shaders/dusk/splash_ring_vert.glsl.
 precision highp float;
 precision highp int;
+
 // Foam ribbon left by an impact. The unit grid is laid on the water and every
 // vertex is pushed onto the wave surface, so the foam rides the swell instead
 // of floating on a flat disc.
@@ -41,7 +43,7 @@ float waveHeight(vec2 p, float t, float dist) {
         if (fade <= 0.0) continue;
         float phase = dot(p, uWaveDir[i]) * uWaveK[i] + t * uWaveOmega[i] + uWavePhase[i];
         float c = sin(phase);
-        h += uWaveAmp[i] * fade * (c + 0.10 * c * abs(c));
+        h += uWaveAmp[i] * fade * (c + 0.20 * c * abs(c));
     }
     return h;
 }

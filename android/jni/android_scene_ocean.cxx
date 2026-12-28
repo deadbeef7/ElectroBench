@@ -1391,9 +1391,9 @@ static void DrawSplashCrown(double t, const Mat4 &view) {
     const float rise = SmoothStepF(0.0f, 0.14f, k) * (1.0f - SmoothStepF(0.34f, 0.94f, k));
     if (rise > 0.001f) {
       const float scale = 0.55f + 0.030f * speed;
-      const float baseR = (0.55f + 1.05f * std::sqrt(k)) * scale * sc;
-      const float height = (1.05f + 0.10f * speed) * strength * sc;
-      const float alpha = strength * 0.70f * (1.0f - SmoothStepF(0.72f, 1.0f, k));
+      const float baseR = (0.85f + 1.35f * std::sqrt(k)) * scale * sc;
+      const float height = (0.95f + 0.050f * speed) * strength * sc;
+      const float alpha = strength * 0.95f * (1.0f - SmoothStepF(0.72f, 1.0f, k));
       glUniform1f(gCrownProg.loc("uRadius"), baseR);
       glUniform1f(gCrownProg.loc("uHeight"), height);
       glUniform1f(gCrownProg.loc("uRise"), rise);
@@ -1409,12 +1409,12 @@ static void DrawSplashCrown(double t, const Mat4 &view) {
       const float jk = jAge / jLife;
       const float jRise = SmoothStepF(0.0f, 0.30f, jk) * (1.0f - SmoothStepF(0.45f, 1.0f, jk));
       const float jScale = 0.55f + 0.030f * speed;
-      const float baseR = (0.55f + 1.05f * std::sqrt(k)) * jScale * sc;
-      const float height = (1.05f + 0.10f * speed) * strength * sc;
-      glUniform1f(gCrownProg.loc("uRadius"), baseR * 0.55f);
+      const float baseR = (0.85f + 1.35f * std::sqrt(k)) * jScale * sc;
+      const float height = (0.95f + 0.050f * speed) * strength * sc;
+      glUniform1f(gCrownProg.loc("uRadius"), baseR * 0.58f);
       glUniform1f(gCrownProg.loc("uHeight"), height * 1.45f);
       glUniform1f(gCrownProg.loc("uRise"), jRise);
-      glUniform1f(gCrownProg.loc("uAlpha"), strength * 0.55f * (1.0f - jk));
+      glUniform1f(gCrownProg.loc("uAlpha"), strength * 0.90f * (1.0f - 0.55f * jk));
       glUniform1f(gCrownProg.loc("uJet"), 1.0f);
       glDrawElements(GL_TRIANGLES, gCrownIndexCount, GL_UNSIGNED_INT, nullptr);
     }
@@ -1433,7 +1433,7 @@ static void DrawSplashParticles(double t, const Mat4 &view) {
   static std::vector<float> verts;
   verts.clear();
   const float life = 2.1f;
-  const int kDrops = 150;
+  const int kDrops = 240;
 
   // Every ball that is on screen, so no drop can sit in one of them.
   MetalBody balls[kMetalCount];
@@ -1494,18 +1494,18 @@ static void DrawSplashParticles(double t, const Mat4 &view) {
 
       const float fade = std::pow(std::fmax(0.0f, 1.0f - age / dropLife), 1.5f);
       // A few fat blobs among a lot of fine spray.
-      const float size = sc * (a3 > 0.86f ? 0.075f + 0.055f * a1
-                                          : 0.016f + 0.040f * a1 * a1);
+      const float size = sc * (a3 > 0.82f ? 0.130f + 0.110f * a1
+                                          : 0.032f + 0.060f * a1 * a1);
       verts.push_back(p.x);
       verts.push_back(p.y);
       verts.push_back(p.z);
-      verts.push_back(fade * strength * 0.90f);
+      verts.push_back(fade * strength * 0.95f);
       verts.push_back(size);
       verts.push_back(0.0f); // hard droplet
     }
 
     // Mist: fine atomised water that swells and drifts off the impact point.
-    for (int j = 0; j < 26; j++) {
+    for (int j = 0; j < 44; j++) {
       const float b1 = Hash01(j, 11, seed);
       const float b2 = Hash01(j, 12, seed);
       const float b3 = Hash01(j, 13, seed);
@@ -1522,8 +1522,8 @@ static void DrawSplashParticles(double t, const Mat4 &view) {
       verts.push_back(p.x);
       verts.push_back(p.y);
       verts.push_back(p.z);
-      verts.push_back(fade * strength * 0.45f);
-      verts.push_back(sc * (0.40f + 0.75f * (0.6f + age)));
+      verts.push_back(fade * strength * 0.55f);
+      verts.push_back(sc * (0.50f + 0.95f * (0.6f + age)));
       verts.push_back(1.0f); // soft mist
     }
   }
@@ -1533,7 +1533,8 @@ static void DrawSplashParticles(double t, const Mat4 &view) {
   Mat4Multiply(vp, gProj, view);
   glUseProgram(gSplashProg.handle);
   glUniformMatrix4fv(gSplashProg.loc("uViewProj"), 1, GL_FALSE, vp.data());
-  glUniform1f(gSplashProg.loc("uPxScale"), (float)gWindowHeight * 1.20711f);
+  glUniform1f(gSplashProg.loc("uPxScale"),
+              (float)gWindowHeight * 1.20711f);
 
   glBindBuffer(GL_ARRAY_BUFFER, gSplashVbo);
   glBufferData(GL_ARRAY_BUFFER, verts.size() * sizeof(float), verts.data(), GL_DYNAMIC_DRAW);

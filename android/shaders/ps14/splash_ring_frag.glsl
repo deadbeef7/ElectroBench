@@ -1,6 +1,8 @@
 #version 300 es
+// Android GLES 3.00 port of master shaders/dusk/splash_ring_frag.glsl.
 precision highp float;
 precision highp int;
+
 in vec2  vUV;
 in float vR;
 in vec3  vWorld;
@@ -25,8 +27,7 @@ void main() {
 
     if (uStyle == 0) {
         // Bright waterline where the crown meets the surface.
-        float rd = (r - 0.88) / 0.075;
-        float band = exp(-rd * rd);
+        float band = exp(-pow((r - 0.88) / 0.075, 2.0));
         float a = uAlpha * band * smoothstep(0.12, 0.44, lace);
         vec3 col = mix(vec3(0.45, 0.55, 0.62), vec3(0.72, 0.76, 0.78), lace);
         fragColor = vec4(col, a);
