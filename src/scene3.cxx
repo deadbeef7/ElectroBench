@@ -1182,26 +1182,26 @@ static void AddRiserDuct(const PoleSpec &p, float side) {
          {0.240f, 0.238f, 0.230f}, kMatPaint);
 }
 
-// Small white control box strapped low on the shaft, with its door latch on
+// White control box strapped low on the shaft, with its door latch on
 // the street face. Returns the cable gland under the lid for the link wire.
 static Vec3 AddWhiteBox(const PoleSpec &p, float side) {
   const float h = 3.02f;
   const Vec3 axis = PoleAxisAt(p, h);
   const float r = TrunkRadius(p, h);
-  const Vec3 c{axis.x + side * (r + 0.105f), h, axis.z};
-  AddBox(c, {0.095f, 0.155f, 0.125f}, {0.820f, 0.828f, 0.812f}, kMatEnamel);
-  AddBox({c.x + side * 0.097f, h, c.z}, {0.008f, 0.125f, 0.098f},
+  const Vec3 c{axis.x + side * (r + 0.150f), h, axis.z};
+  AddBox(c, {0.145f, 0.235f, 0.190f}, {0.820f, 0.828f, 0.812f}, kMatEnamel);
+  AddBox({c.x + side * 0.147f, h, c.z}, {0.008f, 0.190f, 0.150f},
          {0.775f, 0.782f, 0.768f}, kMatPaint);
-  AddBox({c.x + side * 0.105f, h - 0.02f, c.z + 0.060f},
-         {0.006f, 0.032f, 0.022f}, {0.365f, 0.370f, 0.362f}, kMatMetal);
-  for (float dy : {-0.115f, 0.115f}) {
+  AddBox({c.x + side * 0.156f, h - 0.03f, c.z + 0.090f},
+         {0.007f, 0.050f, 0.034f}, {0.365f, 0.370f, 0.362f}, kMatMetal);
+  for (float dy : {-0.175f, 0.175f}) {
     const Vec3 b = PoleAxisAt(p, h + dy);
     const float br = TrunkRadius(p, h + dy) + 0.010f;
-    AddCylinder({b.x, h + dy - 0.022f, b.z}, {b.x, h + dy + 0.022f, b.z},
+    AddCylinder({b.x, h + dy - 0.026f, b.z}, {b.x, h + dy + 0.026f, b.z},
                 br, br, 10, kSteelArm, kMatSteel);
   }
-  Vec3 gland{axis.x + side * (r + 0.175f), h + 0.185f, axis.z};
-  AddCylinder({c.x, h + 0.155f, c.z}, gland, 0.024f, 0.020f, 6, kMetal,
+  Vec3 gland{axis.x + side * (r + 0.265f), h + 0.285f, axis.z};
+  AddCylinder({c.x, h + 0.235f, c.z}, gland, 0.030f, 0.025f, 6, kMetal,
               kMatMetal);
   return gland;
 }
@@ -1215,7 +1215,7 @@ static void AddWhiteBoxRun(const std::vector<PoleSpec> &line, const int *idx,
     const PoleSpec &p = line[idx[i]];
     const Vec3 node = AddWhiteBox(p, PoleRoadSide(p));
     if (i > 0)
-      AddWire(prev, node, 0.42f, 0.008f, 16, kCableOld, kMatCable);
+      AddWire(prev, node, 0.42f, 0.011f, 16, kCableOld, kMatCable);
     prev = node;
   }
 }
