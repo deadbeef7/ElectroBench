@@ -1,44 +1,46 @@
 // ElectroBench - shared text font atlas.
 //
-// Baked from Rajdhani SemiBold (SIL Open Font License 1.1, Indian Type
-// Foundry) at 64 px into assets/fonts/rajdhani_card.png; the license text
-// ships beside it as assets/fonts/Rajdhani-OFL.txt. Every piece of ElectroBench
-// text uses this atlas: main.cxx draws the GL 2.1 results card and loading
-// screens, and the three GL 3.3 scenes draw their HUD, pause menu and
-// per-scene results through the scene HUD shaders (see lib/hud_font.hxx).
+// Baked from Michroma Regular (SIL Open Font License 1.1, Vernon Adams)
+// at 64 px into assets/fonts/mw2_card.png; the license text ships beside it
+// as assets/fonts/Michroma-OFL.txt. Michroma is a squared, wide display face
+// in the spirit of the Bank Gothic / ITC Conduit lettering of Call of Duty:
+// Modern Warfare 2 (2009). Every piece of ElectroBench text uses this atlas:
+// main.cxx draws the GL 2.1 results card and loading screens, and the three
+// GL 3.3 scenes draw their HUD, pause menu and per-scene results through the
+// scene HUD shaders (see lib/hud_font.hxx).
 //
-// Layout: 16 columns x 6 rows of 61x65 cells (96 printable ASCII glyphs,
-// 32..126) in a 1024x512 RGBA8 texture. Every glyph is drawn with its pen
+// Layout: 8 columns x 12 rows of 130x78 cells (96 printable ASCII glyphs,
+// 32..126) in a 2048x1024 RGBA8 texture. Every glyph is drawn with its pen
 // origin at (padX, baseline) inside its cell, so drawing a cell at scale s
 // puts the pen at x + padX*s and the baseline at yTop + baseline*s.
 #pragma once
 
 static const int kCardFontPx = 64;        // glyphs were baked at this pixel size
-static const int kCardFontCols = 16;
-static const int kCardFontCellW = 61;
-static const int kCardFontCellH = 65;
-static const int kCardFontW = 1024;
-static const int kCardFontH = 512;
-static const int kCardFontPadX = 7;       // pen origin inside the cell
-static const int kCardFontBaseline = 51;    // baseline row inside the cell
-static const int kCardFontAscent = 48;      // tallest glyph top above baseline
-static const int kCardFontDescent = 11;     // deepest glyph bottom below baseline
-static const int kCardFontCap = 42;         // capital letter height
+static const int kCardFontCols = 8;
+static const int kCardFontCellW = 130;
+static const int kCardFontCellH = 78;
+static const int kCardFontW = 2048;
+static const int kCardFontH = 1024;
+static const int kCardFontPadX = 5;       // pen origin inside the cell
+static const int kCardFontBaseline = 61;    // baseline row inside the cell
+static const int kCardFontAscent = 58;      // tallest glyph top above baseline
+static const int kCardFontDescent = 14;     // deepest glyph bottom below baseline
+static const int kCardFontCap = 48;         // capital letter height
 
 // Advance width of each glyph in 1/16 pixel units at kCardFontPx.
 static const unsigned short kCardFontAdvance16[96] = {
-    240, 240, 352, 688, 528, 752, 624, 192,
-    304, 304, 416, 560, 208, 320, 208, 416,
-    544, 336, 496, 512, 544, 512, 528, 416,
-    544, 528, 208, 208, 560, 560, 560, 480,
-    768, 560, 560, 560, 576, 496, 464, 560,
-    592, 256, 528, 560, 464, 736, 592, 560,
-    544, 576, 560, 560, 448, 576, 528, 816,
-    544, 528, 512, 320, 416, 320, 512, 384,
-    288, 528, 528, 416, 528, 512, 336, 528,
-    528, 240, 240, 464, 240, 800, 528, 512,
-    528, 528, 336, 448, 352, 528, 464, 704,
-    448, 480, 448, 320, 224, 320, 560, 608,
+    288, 288, 384, 768, 1072, 1936, 1216, 224,
+    384, 384, 704, 704, 224, 512, 224, 512,
+    976, 976, 976, 976, 1024, 976, 976, 992,
+    976, 992, 224, 224, 704, 704, 704, 928,
+    1120, 1088, 1056, 1072, 1104, 896, 864, 1088,
+    1088, 288, 864, 1008, 832, 1408, 1168, 1072,
+    992, 1072, 1040, 1072, 960, 1056, 1024, 1664,
+    1088, 1088, 1024, 416, 512, 416, 544, 544,
+    480, 784, 816, 784, 816, 784, 528, 800,
+    800, 224, 336, 704, 288, 1232, 800, 800,
+    816, 816, 496, 800, 656, 800, 800, 1120,
+    816, 784, 736, 480, 224, 480, 704, 896,
 };
 
 inline bool CardFontHasGlyph(int c) { return c >= 32 && c <= 126; }
@@ -60,9 +62,9 @@ inline float CardFontTextWidth(const char *text, float px) {
 }
 
 // Scene HUD text scale unit: 1.0 is the old 8 px glyph cell, now drawn about
-// 10.5 px tall so the HUD lines, pause menu and per-scene results keep their
+// 9 px tall so the HUD lines, pause menu and per-scene results keep their
 // former visual weight.
-inline float CardFontPxForScale(float scale) { return 10.5f * scale; }
+inline float CardFontPxForScale(float scale) { return 9.0f * scale; }
 
 // UV rect [u0 v0 u1 v1] of the whole glyph cell for ASCII char c (32..126).
 // Cell borders are fully transparent (3 px padding), so LINEAR filtering

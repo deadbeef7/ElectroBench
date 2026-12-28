@@ -156,8 +156,8 @@ static bool gFusedTideRan = false;
 static bool gFusedPoleRan = false;
 
 // ------------------------------------------------------------------ results
-// Results card and loading screen text: the anti-aliased Rajdhani atlas in
-// assets/fonts/rajdhani_card.png (metrics in lib/card_font.hxx). The GL 3.3
+// Results card and loading screen text: the anti-aliased Michroma atlas in
+// assets/fonts/mw2_card.png (metrics in lib/card_font.hxx). The GL 3.3
 // scenes draw their HUDs from the same atlas (lib/hud_font.hxx); only the GL
 // calls differ, because these windows use the GL 2.1 fixed-function path.
 static bool gCardFontInit = false;
@@ -166,8 +166,7 @@ static GLuint gCardFontTex = 0;
 static void EnsureCardFontTexture() {
   if (gCardFontInit) return;
   gCardFontInit = true;
-  const std::string resolved =
-      resolveAssetPath("assets/fonts/rajdhani_card.png");
+  const std::string resolved = resolveAssetPath("assets/fonts/mw2_card.png");
   std::vector<unsigned char> bytes;
   if (!readAssetBinary(resolved, bytes)) return;
   unsigned char *rgba = nullptr;

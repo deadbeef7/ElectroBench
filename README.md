@@ -262,10 +262,11 @@ previous-run score with the percent change.
 
 # The results screen
 
-All text in ElectroBench uses the anti-aliased **Rajdhani SemiBold** font: the results card,
-the loading cards and each scene's HUD, pause menu and per-scene results screen (SIL Open
-Font License 1.1; the license ships in `assets/fonts/Rajdhani-OFL.txt`, the baked glyph
-atlas is `assets/fonts/rajdhani_card.png`).
+All text in ElectroBench uses the anti-aliased **Michroma Regular** font: the results card,
+the loading cards and each scene's HUD, pause menu and per-scene results screen. Michroma
+is a squared, wide display face in the style of the Bank Gothic and ITC Conduit lettering
+of Call of Duty: Modern Warfare 2 (2009) (SIL Open Font License 1.1; the license ships in
+`assets/fonts/Michroma-OFL.txt`, the baked glyph atlas is `assets/fonts/mw2_card.png`).
 
 When all scenes have finished, the benchmark shows a results card: the average score,
 a **bar per scene** scaled to the fastest one, each scene's score and average FPS, the

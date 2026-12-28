@@ -152,7 +152,7 @@ inline bool TakeCapture() {
 }
 
 inline float TextWidth(const char *text, float scale) {
-  // Same proportional Rajdhani metrics the scenes draw with.
+  // Same proportional Michroma metrics the scenes draw with.
   return CardFontTextWidth(text, CardFontPxForScale(scale));
 }
 

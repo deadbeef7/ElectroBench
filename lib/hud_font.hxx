@@ -1,8 +1,8 @@
-// ElectroBench - scene HUD text on the smooth Rajdhani atlas.
+// ElectroBench - scene HUD text on the shared Michroma atlas.
 //
 // The three GL 3.3 scenes draw their HUD, pause menu and per-scene results in
-// the same Rajdhani SemiBold atlas that main.cxx uses for the results card
-// (assets/fonts/rajdhani_card.png, metrics in lib/card_font.hxx). This header
+// the same squared Michroma atlas that main.cxx uses for the results card
+// (assets/fonts/mw2_card.png, metrics in lib/card_font.hxx). This header
 // loads the atlas PNG as a GL texture and builds the glyph quads; the scenes
 // upload and draw them through their HUD shaders.
 #pragma once
@@ -29,10 +29,9 @@ unsigned lodepng_decode_memory(unsigned char **out, unsigned *w, unsigned *h,
                                const unsigned char *in, size_t insize,
                                LodePNGColorType colorType, unsigned bitdepth);
 
-// Loads assets/fonts/rajdhani_card.png as the HUD glyph texture.
+// Loads assets/fonts/mw2_card.png as the HUD glyph texture.
 inline GLuint LoadHudFontTexture() {
-  const std::string resolved =
-      resolveAssetPath("assets/fonts/rajdhani_card.png");
+  const std::string resolved = resolveAssetPath("assets/fonts/mw2_card.png");
   std::vector<unsigned char> bytes;
   if (!readAssetBinary(resolved, bytes)) {
     std::fprintf(stderr, "Cannot read HUD font %s (not on disk and not packed "
