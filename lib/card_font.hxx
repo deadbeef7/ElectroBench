@@ -1,10 +1,11 @@
-// ElectroBench - results card and loading screen font atlas.
+// ElectroBench - shared text font atlas.
 //
 // Baked from Rajdhani SemiBold (SIL Open Font License 1.1, Indian Type
 // Foundry) at 64 px into assets/fonts/rajdhani_card.png; the license text
-// ships beside it as assets/fonts/Rajdhani-OFL.txt. main.cxx loads this atlas
-// for the GL 2.1 results card and loading screen; the in-scene HUDs keep
-// the shared pixel atlas in font_atlas.hxx.
+// ships beside it as assets/fonts/Rajdhani-OFL.txt. Every piece of ElectroBench
+// text uses this atlas: main.cxx draws the GL 2.1 results card and loading
+// screens, and the three GL 3.3 scenes draw their HUD, pause menu and
+// per-scene results through the scene HUD shaders (see lib/hud_font.hxx).
 //
 // Layout: 16 columns x 6 rows of 61x65 cells (96 printable ASCII glyphs,
 // 32..126) in a 1024x512 RGBA8 texture. Every glyph is drawn with its pen
@@ -46,6 +47,22 @@ inline float CardFontAdvance(int c) {
   if (!CardFontHasGlyph(c)) return (float)kCardFontPx * 0.40f;
   return (float)kCardFontAdvance16[c - 32] / 16.0f;
 }
+
+// Advance width of a whole line in pixels at font pixel size `px`.
+inline float CardFontTextWidth(const char *text, float px) {
+  const float s = px / (float)kCardFontPx;
+  float w = 0.0f;
+  for (const char *p = text; *p; ++p) {
+    const unsigned char c = (unsigned char)*p;
+    w += CardFontHasGlyph(c) ? CardFontAdvance(c) : (float)kCardFontPx * 0.40f;
+  }
+  return w * s;
+}
+
+// Scene HUD text scale unit: 1.0 is the old 8 px glyph cell, now drawn about
+// 10.5 px tall so the HUD lines, pause menu and per-scene results keep their
+// former visual weight.
+inline float CardFontPxForScale(float scale) { return 10.5f * scale; }
 
 // UV rect [u0 v0 u1 v1] of the whole glyph cell for ASCII char c (32..126).
 // Cell borders are fully transparent (3 px padding), so LINEAR filtering

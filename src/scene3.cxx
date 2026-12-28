@@ -35,7 +35,7 @@
 extern bool gWindowedMode;
 Uint32 BenchCreateFullscreenFlag();
 void BenchApplyDesktopFullscreen(SDL_Window *win);
-#include "font_atlas.hxx"
+#include "../lib/hud_font.hxx" // shared smooth HUD font
 // --------------------------------------------------------------- math block
 struct Vec3 {
   float x, y, z;
@@ -3256,40 +3256,17 @@ static GLuint gHudVao = 0, gHudVbo = 0;
 static int gHudVertexFloats = 0;
 
 static void BuildFontAtlas() {
-  std::vector<unsigned char> px((size_t)kFontAtlasW * kFontAtlasH * 4);
-  FontAtlasFillRGBA(px.data(), px.size());
-  glGenTextures(1, &gFontTex);
-  glBindTexture(GL_TEXTURE_2D, gFontTex);
-  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, kFontAtlasW, kFontAtlasH, 0,
-               GL_RGBA, GL_UNSIGNED_BYTE, px.data());
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+  gFontTex = LoadHudFontTexture();
+}
+
+static float TextWidth(const char *text, float scale) {
+  return HudFontTextWidth(text, scale);
 }
 
 static void RenderText(float x, float y, const char *text, float scale = 2.0f) {
   static std::vector<float> buf;
   buf.clear();
-  float pen = x;
-  for (const char *p = text; *p; ++p) {
-    unsigned char c = (unsigned char)*p;
-    if (!FontAtlasHasGlyph(c)) {
-      pen += (float)kFontAtlasCell * scale * 0.75f;
-      continue;
-    }
-    float uv[4];
-    FontAtlasGlyphUV(c, uv);
-    const float u0 = uv[0], v0 = uv[1], u1 = uv[2], v1 = uv[3];
-    const float glyphSize = (float)kFontAtlasCell * scale;
-    float x0 = pen, y0 = y, x1 = pen + glyphSize, y1 = y + glyphSize;
-    auto push = [&](float px, float py, float u, float v) {
-      buf.push_back(px); buf.push_back(py); buf.push_back(u); buf.push_back(v);
-    };
-    push(x0, y0, u0, v0); push(x1, y0, u1, v0); push(x1, y1, u1, v1);
-    push(x0, y0, u0, v0); push(x1, y1, u1, v1); push(x0, y1, u0, v1);
-    pen += (float)kFontAtlasCell * scale;
-  }
+  HudFontBuildQuads(buf, x, y, text, scale);
   gHudVertexFloats = (int)buf.size();
   if (!gHudVertexFloats) return;
   glBindBuffer(GL_ARRAY_BUFFER, gHudVbo);
@@ -3369,25 +3346,27 @@ static void RenderResults() {
 
   float cx = 0.5f * (float)gWindowWidth;
   float cy = 0.5f * (float)gWindowHeight;
-  RenderText(cx - (float)std::strlen(big) * 8.0f * 2.0f, cy - 42.0f, big, 4.0f);
-  RenderText(cx - (float)std::strlen(timeLine) * 8.0f, cy + 30.0f, timeLine);
-  RenderText(cx - (float)std::strlen(hint) * 8.0f, cy + 64.0f, hint);
+  RenderText(cx - TextWidth(big, 4.0f) * 0.5f, cy - 42.0f, big, 4.0f);
+  RenderText(cx - TextWidth(timeLine, 2.0f) * 0.5f, cy + 30.0f, timeLine);
+  RenderText(cx - TextWidth(hint, 2.0f) * 0.5f, cy + 64.0f, hint);
   // Narrow windows take a smaller face rather than running off the edge.
   const float frameScale = std::min(
-      2.0f, ((float)gWindowWidth - 40.0f) / (8.0f * (float)std::strlen(frameLine)));
-  RenderText(cx - 4.0f * frameScale * (float)std::strlen(frameLine), cy + 98.0f,
+      2.0f, ((float)gWindowWidth - 40.0f) /
+                std::max(TextWidth(frameLine, 1.0f), 1.0f));
+  RenderText(cx - TextWidth(frameLine, frameScale) * 0.5f, cy + 98.0f,
              frameLine, frameScale);
   const float gpuScale = std::min(
-      2.0f, ((float)gWindowWidth - 40.0f) / (8.0f * (float)std::strlen(gpuLine)));
-  RenderText(cx - 4.0f * gpuScale * (float)std::strlen(gpuLine), cy + 132.0f,
+      2.0f, ((float)gWindowWidth - 40.0f) /
+                std::max(TextWidth(gpuLine, 1.0f), 1.0f));
+  RenderText(cx - TextWidth(gpuLine, gpuScale) * 0.5f, cy + 132.0f,
              gpuLine, gpuScale);
   if (runreport::compareValid()) {
     char cmp[160];
     runreport::formatCompare(cmp, sizeof(cmp));
     const float cmpScale = std::min(
         2.0f, ((float)gWindowWidth - 40.0f) /
-                  std::max(8.0f * (float)std::strlen(cmp), 1.0f));
-    RenderText(cx - 4.0f * cmpScale * (float)std::strlen(cmp), cy + 166.0f, cmp,
+                  std::max(TextWidth(cmp, 1.0f), 1.0f));
+    RenderText(cx - TextWidth(cmp, cmpScale) * 0.5f, cy + 166.0f, cmp,
                cmpScale);
   }
 }

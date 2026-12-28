@@ -262,9 +262,10 @@ previous-run score with the percent change.
 
 # The results screen
 
-Results card text and the loading cards use the anti-aliased **Rajdhani SemiBold** font
-(SIL Open Font License 1.1; the license ships in `assets/fonts/Rajdhani-OFL.txt`, the baked
-glyph atlas is `assets/fonts/rajdhani_card.png`). The in-scene HUDs keep the pixel font.
+All text in ElectroBench uses the anti-aliased **Rajdhani SemiBold** font: the results card,
+the loading cards and each scene's HUD, pause menu and per-scene results screen (SIL Open
+Font License 1.1; the license ships in `assets/fonts/Rajdhani-OFL.txt`, the baked glyph
+atlas is `assets/fonts/rajdhani_card.png`).
 
 When all scenes have finished, the benchmark shows a results card: the average score,
 a **bar per scene** scaled to the fastest one, each scene's score and average FPS, the

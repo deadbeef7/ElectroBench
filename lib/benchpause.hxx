@@ -19,6 +19,7 @@
 #include <SDL2/SDL.h>
 
 #include "runreport.hxx"
+#include "card_font.hxx"
 
 // PNG writer owned by main.cxx's lodepng definitions (the scenes only take
 // the decoder declarations themselves).
@@ -151,7 +152,8 @@ inline bool TakeCapture() {
 }
 
 inline float TextWidth(const char *text, float scale) {
-  return (float)std::strlen(text) * 8.0f * scale; // kFontAtlasCell = 8
+  // Same proportional Rajdhani metrics the scenes draw with.
+  return CardFontTextWidth(text, CardFontPxForScale(scale));
 }
 
 // Opaque dark panel behind the menu text; restores the GL scissor and clear

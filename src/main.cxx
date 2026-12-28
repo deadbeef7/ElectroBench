@@ -11,7 +11,7 @@
 #include "../lib/runreport.hxx"
 #include "../lib/benchpause.hxx"
 #include "../lib/util.hxx" // owns the lodepng definitions the scenes decode with
-#include "card_font.hxx"
+#include "../lib/card_font.hxx"
 
 #include <cmath>
 #include <cstdio>
@@ -157,9 +157,9 @@ static bool gFusedPoleRan = false;
 
 // ------------------------------------------------------------------ results
 // Results card and loading screen text: the anti-aliased Rajdhani atlas in
-// assets/fonts/rajdhani_card.png (metrics in card_font.hxx). The in-scene HUDs
-// keep the older pixel atlas in font_atlas.hxx; this one is only for the
-// GL 2.1 compatibility windows in this file.
+// assets/fonts/rajdhani_card.png (metrics in lib/card_font.hxx). The GL 3.3
+// scenes draw their HUDs from the same atlas (lib/hud_font.hxx); only the GL
+// calls differ, because these windows use the GL 2.1 fixed-function path.
 static bool gCardFontInit = false;
 static GLuint gCardFontTex = 0;
 

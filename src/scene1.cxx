@@ -30,19 +30,7 @@
 extern bool gWindowedMode;
 Uint32 BenchCreateFullscreenFlag();
 void BenchApplyDesktopFullscreen(SDL_Window *win);
-#include "font_atlas.hxx"
-
-// lodepng.c is pulled in by lib/lodepng.h, which lib/process_image.h includes;
-// main.cxx already owns those definitions, so this unit only uses the decoder
-// (the same trick the other scene modules use for their PNG loading).
-enum LodePNGColorType { LCT_GREY = 0, LCT_RGB = 2, LCT_PALETTE = 3,
-                        LCT_GREY_ALPHA = 4, LCT_RGBA = 6 };
-unsigned lodepng_decode_file(unsigned char **out, unsigned *w, unsigned *h,
-                             const char *filename, LodePNGColorType colorType,
-                             unsigned bitdepth);
-unsigned lodepng_decode_memory(unsigned char **out, unsigned *w, unsigned *h,
-                               const unsigned char *in, size_t insize,
-                               LodePNGColorType colorType, unsigned bitdepth);
+#include "../lib/hud_font.hxx" // shared smooth HUD font (also declares the PNG decoder)
 
 // ------------------------------------------------------------------ constants
 #define NAME "ElectroBench - Scene 1 (Armory of the Abyss)"
@@ -1453,16 +1441,7 @@ static void CreateReflectionTarget(int w, int h) {
 
 // ------------------------------------------------------------------- setup
 static void BuildFontAtlas() {
-  std::vector<unsigned char> px((size_t)kFontAtlasW * kFontAtlasH * 4);
-  FontAtlasFillRGBA(px.data(), px.size());
-  glGenTextures(1, &gFontTex);
-  glBindTexture(GL_TEXTURE_2D, gFontTex);
-  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, kFontAtlasW, kFontAtlasH, 0, GL_RGBA,
-               GL_UNSIGNED_BYTE, px.data());
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+  gFontTex = LoadHudFontTexture();
 }
 
 static void Setup() {
@@ -1930,34 +1909,13 @@ static void RenderScene() {
 }
 // ------------------------------------------------------------------ HUD text
 static float TextWidth(const char *text, float scale) {
-  float w = 0.0f;
-  for (const char *p = text; *p; ++p)
-    w += (float)kFontAtlasCell * scale *
-         (FontAtlasHasGlyph((unsigned char)*p) ? 1.0f : 0.75f);
-  return w;
+  return HudFontTextWidth(text, scale);
 }
 
 static void RenderText(float x, float y, const char *text, float scale) {
   static std::vector<float> buf;
   buf.clear();
-  float pen = x;
-  for (const char *p = text; *p; ++p) {
-    unsigned char c = (unsigned char)*p;
-    if (!FontAtlasHasGlyph(c)) {
-      pen += (float)kFontAtlasCell * scale * 0.75f;
-      continue;
-    }
-    float uv[4];
-    FontAtlasGlyphUV(c, uv);
-    const float gs = (float)kFontAtlasCell * scale;
-    float x0 = pen, y0 = y, x1 = pen + gs, y1 = y + gs;
-    auto push = [&](float px, float py, float u, float v) {
-      buf.push_back(px); buf.push_back(py); buf.push_back(u); buf.push_back(v);
-    };
-    push(x0, y0, uv[0], uv[1]); push(x1, y0, uv[2], uv[1]); push(x1, y1, uv[2], uv[3]);
-    push(x0, y0, uv[0], uv[1]); push(x1, y1, uv[2], uv[3]); push(x0, y1, uv[0], uv[3]);
-    pen += gs;
-  }
+  HudFontBuildQuads(buf, x, y, text, scale);
   gHudVertexFloats = (int)buf.size();
   if (!gHudVertexFloats) return;
   glBindBuffer(GL_ARRAY_BUFFER, gHudVbo);

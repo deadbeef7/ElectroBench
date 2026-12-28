@@ -8,8 +8,8 @@ uniform sampler2D uAtlas;
 out vec4 fragColor;
 
 void main() {
-    float a = texture(uAtlas, vUV).r;
-    a = smoothstep(0.25, 0.75, a);
-    if (a < 0.02) discard;
+    // The atlas is an anti-aliased RGBA glyph sheet: coverage is in alpha.
+    float a = texture(uAtlas, vUV).a;
+    if (a < 0.004) discard;
     fragColor = vec4(vec3(1.0, 0.86, 0.55), a * 0.9);
 }

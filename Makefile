@@ -195,7 +195,7 @@ $(OBJDIR)/embedded_assets.o: $(EMBED_ASM) $(EMBED_STAMP) | $(OBJDIR)
 # ElectroBench (the single binary: scenes 1-3)
 # ------------------------------------------------------------
 
-$(OBJDIR)/main.o: src/main.cxx src/card_font.hxx $(EMBED_STAMP) | $(OBJDIR)
+$(OBJDIR)/main.o: src/main.cxx lib/card_font.hxx $(EMBED_STAMP) | $(OBJDIR)
 	$(CXX) $(CPPFLAGS) $(PKG_CFLAGS) $(GLEW_CFLAGS) $(CXXFLAGS) -c $< -o $@
 
 # The GL 3.3 scenes all include src/post.hxx (the shared HDR camera
@@ -203,13 +203,13 @@ $(OBJDIR)/main.o: src/main.cxx src/card_font.hxx $(EMBED_STAMP) | $(OBJDIR)
 # the pipeline's shaders relinks the executable from stale objects and the
 # scenes keep running the previous revision of the composite - which looks
 # exactly like the change having no effect.
-$(OBJDIR)/scene1.o: src/scene1.cxx src/font_atlas.hxx src/post.hxx $(EMBED_STAMP) | $(OBJDIR)
+$(OBJDIR)/scene1.o: src/scene1.cxx lib/hud_font.hxx lib/card_font.hxx src/post.hxx $(EMBED_STAMP) | $(OBJDIR)
 	$(CXX) $(CPPFLAGS) $(PKG_CFLAGS) $(GLEW_CFLAGS) $(CXXFLAGS) -c $< -o $@
 
-$(OBJDIR)/scene2.o: src/scene2.cxx src/font_atlas.hxx src/post.hxx $(EMBED_STAMP) | $(OBJDIR)
+$(OBJDIR)/scene2.o: src/scene2.cxx lib/hud_font.hxx lib/card_font.hxx src/post.hxx $(EMBED_STAMP) | $(OBJDIR)
 	$(CXX) $(CPPFLAGS) $(PKG_CFLAGS) $(GLEW_CFLAGS) $(CXXFLAGS) -c $< -o $@
 
-$(OBJDIR)/scene3.o: src/scene3.cxx src/font_atlas.hxx src/post.hxx $(EMBED_STAMP) | $(OBJDIR)
+$(OBJDIR)/scene3.o: src/scene3.cxx lib/hud_font.hxx lib/card_font.hxx src/post.hxx $(EMBED_STAMP) | $(OBJDIR)
 	$(CXX) $(CPPFLAGS) $(PKG_CFLAGS) $(GLEW_CFLAGS) $(CXXFLAGS) -c $< -o $@
 
 $(BIN): $(OBJS) | $(OBJDIR)
