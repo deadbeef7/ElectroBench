@@ -4119,7 +4119,10 @@ int RunPoleScene(bool *gaveUpOut) {
       } else if (event.type == SDL_WINDOWEVENT) {
         if (event.window.event == SDL_WINDOWEVENT_RESIZED) {
           ChangeSize(event.window.data1, event.window.data2);
-        } else if (event.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
+        } else if (event.window.event == SDL_WINDOWEVENT_FOCUS_LOST &&
+                   event.window.windowID == SDL_GetWindowID(gWindow)) {
+          // Only this window counts: a focus event left over from the loading
+          // window or another scene's window must not pause the run.
           if (!gResultsShown) benchpause::OnFocusLost();
         }
       }

@@ -2217,7 +2217,10 @@ int RunGunScene(bool *gaveUpOut) {
           if (gWindowHeight < 1) gWindowHeight = 1;
           glViewport(0, 0, gWindowWidth, gWindowHeight);
           CreateReflectionTarget(gWindowWidth / 2, gWindowHeight / 2);
-        } else if (event.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
+        } else if (event.window.event == SDL_WINDOWEVENT_FOCUS_LOST &&
+                   event.window.windowID == SDL_GetWindowID(gWindow)) {
+          // Only this window counts: a focus event left over from the loading
+          // window or another scene's window must not pause the run.
           if (!gResultsShown) benchpause::OnFocusLost();
         }
       }

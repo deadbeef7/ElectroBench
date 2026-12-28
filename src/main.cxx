@@ -747,6 +747,11 @@ static bool ShowLoadingScreen(int sceneNo, int sceneCount, const char *title,
   glContext = nullptr;
   SDL_DestroyWindow(window);
   window = nullptr;
+  // Destroying the loading window queues a focus-lost event for it. Drop all
+  // queued events now; otherwise the scene that starts next would read that
+  // stale event and open its pause menu at frame one.
+  SDL_PumpEvents();
+  SDL_FlushEvents(SDL_FIRSTEVENT, SDL_LASTEVENT);
   SDL_GL_ResetAttributes();   // the scene asks for its own 3.3 core attributes
   gCardFontInit = false;
   gCardFontTex = 0;
