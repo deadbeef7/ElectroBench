@@ -864,7 +864,7 @@ static size_t gNextShot = 0;
 static bool gResultsShown = false;
 static double gResultsElapsed = 0.0, gResultsFps = 0.0, gResultsScore = 0.0;
 static double gResultsShownAt = 0.0;
-static const double kResultsScreenSeconds = 4.0;
+static const double kResultsScreenSeconds = 8.0;
 double gFusedOgScore = 0.0; // read by main.cxx for the combined results screen
 double gFusedOgFps = 0.0;
 static framestats::Stats gStats;

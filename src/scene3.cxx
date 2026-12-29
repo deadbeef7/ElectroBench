@@ -259,7 +259,7 @@ static bool gStandaloneScene = false;
 static double gResultsShownAt = 0.0;
 static bool gResultsShown = false;
 static double gResultsElapsed = 0.0, gResultsFps = 0.0, gResultsScore = 0.0;
-static const double kResultsScreenSeconds = 4.0;
+static const double kResultsScreenSeconds = 8.0;
 double gFusedPoleScore = 0.0;
 double gFusedPoleFps = 0.0;
 static framestats::Stats gStats;
