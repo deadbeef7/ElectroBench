@@ -19,6 +19,7 @@ layout(location = 10) in vec4 aInst2; // material override (<0 keep), emissive
 
 uniform mat4 uViewProj;
 uniform sampler2D uTrailTex;
+uniform float uTime;
 
 out vec3 vWorld;
 out vec3 vNormal;
@@ -34,6 +35,13 @@ void main() {
     mat4 model = mat4(aM0, aM1, aM2, aM3);
     vec3 wp = (model * vec4(aPos, 1.0)).xyz;
     vec3 wn = normalize(mat3(model) * aNormal);
+
+    // Gentle wind sway on pine trees.
+    if (aMat > 10.5) {
+        float sway = sin(uTime * 1.7 + aInst.a * 9.1) * 0.06 * aPos.y;
+        wp.x += sway;
+        wp.z += sway * 0.4;
+    }
 
     float trail = 0.0;
     if (aMat < 0.5) {

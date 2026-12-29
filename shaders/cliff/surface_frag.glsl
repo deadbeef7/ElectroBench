@@ -130,6 +130,26 @@ void main() {
         float rockMask = smoothstep(0.82, 0.46, N.y + (n1 - 0.5) * 0.22);
         rockMask = max(rockMask, smoothstep(0.48, 0.22, N.y));
         albedo = mix(snowCol * (0.88 + 0.16 * n2), rock, rockMask);
+        // Altitude tint: higher snow is whiter, low snow is dirtier.
+        float altT = clamp((vWorld.y - 8.0) / 55.0, 0.0, 1.0);
+        albedo = mix(albedo, snowCol * 1.06, altT * 0.18 * (1.0 - rockMask));
+        // Explosion scorch marks on the ground.
+        vec2 scorchPos[8];
+        scorchPos[0] = vec2(48.0, -8.0); scorchPos[1] = vec2(-25.5, -24.0);
+        scorchPos[2] = vec2(21.5, -28.0); scorchPos[3] = vec2(52.0, 2.0);
+        scorchPos[4] = vec2(-46.0, -48.0); scorchPos[5] = vec2(-10.0, 30.0);
+        scorchPos[6] = vec2(11.0, 61.0); scorchPos[7] = vec2(-6.0, 87.0);
+        float scorchT[8];
+        scorchT[0]=11.2;scorchT[1]=15.6;scorchT[2]=20.2;scorchT[3]=24.2;
+        scorchT[4]=28.6;scorchT[5]=33.2;scorchT[6]=38.8;scorchT[7]=43.2;
+        for (int i=0;i<8;i++){
+            float age = uTime - scorchT[i];
+            if (age < 0.0) continue;
+            float r = distance(vWorld.xz, scorchPos[i]);
+            float k = exp(-r*r*0.018) * (1.0 - exp(-age*0.6));
+            albedo = mix(albedo, vec3(0.05,0.045,0.04), k*0.55);
+            rough = mix(rough, 0.95, k*0.4);
+        }
         // Wind scoured blue-grey patches and shallow troughs in the snow.
         float drift = smoothstep(0.52, 0.86, vnoise(vec2(vWorld.x * 0.42 + vWorld.z * 0.31,
                                                            vWorld.z * 1.65 - vWorld.x * 1.15) + vSeed));
@@ -212,6 +232,9 @@ void main() {
         snowAccum = 0.5;
     } else if (mat < 11.5) {
         albedo = vColor.rgb * (0.60 + 0.70 * n2);
+        // Bark grain on the lower trunk.
+        float bark = smoothstep(0.45, 0.85, vnoise(vec2(vWorld.x * 14.0 + vWorld.z * 6.0, vWorld.y * 3.0)));
+        albedo *= mix(0.78, 1.05, bark);
         rough = 0.86;
         snowAccum = 1.0;
     } else if (mat < 12.5) {
@@ -320,7 +343,7 @@ void main() {
         if (cuv.x > 0.0 && cuv.x < 1.0 && cuv.y > 0.0 && cuv.y < 1.0)
             contact = texture(uContactTex, cuv).r;
     }
-    total *= mix(0.52, 1.0, contact);
+    total *= mix(0.42, 1.0, contact);
 
     // Contact darkening at the foot of walls, poles, crates and vehicles.
     if (mat > 0.5 && mat < 14.5) {

@@ -83,6 +83,7 @@ void main() {
     if (vKind > 0.5 && vKind < 1.5) {
         // Explosion smoke: heavy dark soot with warm under-lighting.
         albedo *= 0.48 + 0.42 * n + 0.16 * n2;
+        albedo *= mix(0.85, 1.22, edge);
         rough = 0.98;
     } else if (vKind >= 1.5) {
         // Snow kicked up by the blast front.
@@ -90,6 +91,7 @@ void main() {
     } else {
         // Smoke grenade: pale billows with darker hollows.
         albedo *= 0.76 + 0.22 * n;
+        albedo *= mix(0.88, 1.15, edge);
     }
 
     // Sun and sky light, plus strong forward scattering when the sun is behind
