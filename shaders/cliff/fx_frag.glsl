@@ -41,6 +41,7 @@ float fbm(vec2 p) {
 void main() {
     float r = length(vLocal);
     if (vKind < 1.5 && r > 1.0) discard;
+    if (vKind > 2.5 && r > 1.0) discard;
     vec3 col = vec3(0.0);
 
     if (vKind < 0.5) {
@@ -76,13 +77,18 @@ void main() {
         float inner = exp(-rb * rb) * 0.18;
         col = vTint * (ring * 1.35 + inner * 0.6) * vAlpha;
         col *= smoothstep(1.0, 0.86, r);
-    } else {
+    } else if (vKind < 2.5) {
         // Elongated embers and sparks with a white-hot head.
         float sx = exp(-vLocal.x * vLocal.x * 60.0);
         float sy = smoothstep(1.0, 0.0, abs(vLocal.y) / 3.2) * exp(-vLocal.y * vLocal.y * 1.1);
         float core = exp(-vLocal.x * vLocal.x * 25.0 - vLocal.y * vLocal.y * 4.0);
         vec3 hot = mix(vTint, vec3(1.0, 0.84, 0.58), 0.55 * core);
         col = hot * (sx * sy * 1.5 + core * 0.65) * vAlpha * 7.0;
+    } else {
+        // Soft lamp, flare and headlight glow.
+        float glow = exp(-r * r * 6.0) * (1.0 - smoothstep(0.82, 1.0, r));
+        float halo = exp(-r * r * 1.8) * 0.20;
+        col = vTint * (glow + halo) * vAlpha;
     }
     fragColor = vec4(col, 1.0);
 }

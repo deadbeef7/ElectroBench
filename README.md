@@ -203,8 +203,10 @@ hangars are built from panels that tear loose when the blast reaches them and tu
 surfaces use procedural PBR snow, rock, painted metal, concrete and glass with a dynamic 2048 sun
 shadow map, baked ground contact shadows and up to 12 dynamic lights.
 The forest uses CPU frustum culling and near/far instanced LODs, snowmobile tracks carve the terrain
-through a live vertex texture, 48,000 snow streaks are generated on the GPU, and a per-frame
-ray-marched blizzard pass is limited by the scene depth. A final detail: each scene's results card is
+through a live vertex texture, 56,000 snow streaks (including low blowing snow) are generated on the
+GPU, and a per-frame ray-marched blizzard pass is limited by the scene depth. Snow-laden pines,
+glowing runway lamps, printed hangar cladding, corrugated doors, stained concrete, weathered tanks,
+slush-covered tarmac, burning wreckage and snowmobile spray add surface and motion detail. A final detail: each scene's results card is
 shown for 8 seconds.
 
 Controls : `ESC` or `Space` opens the pause menu; `F12` saves a screenshot.

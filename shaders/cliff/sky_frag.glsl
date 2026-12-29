@@ -49,14 +49,17 @@ void main() {
     float h = max(dir.y, 0.0);
 
     // Heavy overcast snow sky: dark steel-blue zenith, pale cold horizon.
-    vec3 zenith = vec3(0.042, 0.072, 0.135);
-    vec3 horizon = vec3(0.34, 0.43, 0.56);
+    vec3 zenith = vec3(0.040, 0.068, 0.130);
+    vec3 horizon = vec3(0.36, 0.45, 0.57);
     vec3 sky = mix(horizon, zenith, pow(h, 0.48));
 
     // Low winter sun glowing through the cloud deck.
     float sd = max(dot(dir, uSunDir), 0.0);
     vec3 sun = uSunColor;
     sky += sun * (pow(sd, 1400.0) * 16.0 + pow(sd, 38.0) * 0.85 + pow(sd, 5.0) * 0.16);
+    // Warm band of light on the sun side of the horizon.
+    float lowSun = pow(sd, 2.5) * exp(-h * 4.0);
+    sky += sun * lowSun * 0.10 * vec3(1.0, 0.72, 0.48);
 
     // Broken cloud deck projected on a high plane, drifting with the wind.
     if (dir.y > 0.015) {
@@ -66,18 +69,18 @@ void main() {
         float detail = fbm(cp * 2.8 + 9.7);
         float cover = smoothstep(0.32, 0.78, n * 0.72 + detail * 0.38);
         float thick = smoothstep(0.42, 0.90, n);
-        vec3 cloudLit = vec3(0.42, 0.47, 0.56) + uSunColor * (pow(sd, 5.0) * 0.34 + 0.06);
-        vec3 cloudDark = vec3(0.105, 0.135, 0.190);
-        vec3 cloud = mix(cloudLit, cloudDark, thick * 0.72);
+        vec3 cloudLit = vec3(0.45, 0.50, 0.59) + uSunColor * (pow(sd, 5.0) * 0.38 + 0.07);
+        vec3 cloudDark = vec3(0.090, 0.120, 0.170);
+        vec3 cloud = mix(cloudLit, cloudDark, thick * 0.78);
         // Thin backlit rims near the sun.
-        cloud += uSunColor * pow(sd, 9.0) * (1.0 - thick) * 0.55;
+        cloud += uSunColor * pow(sd, 9.0) * (1.0 - thick) * 0.60;
         float horizonFade = smoothstep(0.015, 0.20, dir.y);
         sky = mix(sky, cloud, cover * horizonFade * 0.88);
     }
 
     // Snow haze sits low against the mountains.
     float haze = exp(-h * 11.0);
-    sky = mix(sky, vec3(0.40, 0.48, 0.58) + sun * pow(sd, 3.0) * 0.26, haze * 0.58);
+    sky = mix(sky, vec3(0.36, 0.44, 0.55) + sun * pow(sd, 3.0) * 0.26, haze * 0.45);
     if (dir.y < 0.0) {
         sky = mix(vec3(0.34, 0.41, 0.50), vec3(0.22, 0.26, 0.32), clamp(-dir.y * 3.0, 0.0, 1.0));
     }

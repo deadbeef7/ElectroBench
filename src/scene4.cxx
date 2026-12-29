@@ -410,7 +410,7 @@ static const Grenade kGrenades[] = {
     {20.5f, V3(14.0f, 0.4f, 8.0f)},
     {24.0f, V3(-6.0f, 0.4f, 20.0f)},
     {28.5f, V3(8.0f, 0.4f, 26.0f)},
-    {32.0f, V3(-7.0f, 0.4f, 42.0f)},
+    {32.0f, V3(-12.0f, 0.4f, 46.0f)},
     {36.0f, V3(6.0f, 0.4f, 56.0f)},
     {39.5f, V3(-5.0f, 0.4f, 72.0f)},
 };
@@ -526,11 +526,11 @@ static float SnowmobilePitch(float t) {
 
 // ------------------------------------------------------------------ GL state
 static const Vec3 kSunDir = VNorm(V3(-0.42f, 0.31f, 0.85f));
-static const Vec3 kSunColor = V3(4.1f, 3.15f, 2.15f);
-static const Vec3 kSkyColor = V3(0.30f, 0.40f, 0.58f);
-static const Vec3 kGroundColor = V3(0.16f, 0.19f, 0.24f);
-static const Vec3 kFogColor = V3(0.20f, 0.26f, 0.35f);
-static const float kFogDensity = 0.0034f;
+static const Vec3 kSunColor = V3(4.25f, 3.25f, 2.20f);
+static const Vec3 kSkyColor = V3(0.33f, 0.43f, 0.60f);
+static const Vec3 kGroundColor = V3(0.19f, 0.22f, 0.27f);
+static const Vec3 kFogColor = V3(0.19f, 0.25f, 0.34f);
+static const float kFogDensity = 0.0030f;
 static const float kNear = 0.15f;
 static const float kFar = 900.0f;
 
@@ -595,7 +595,7 @@ struct HangarPanel {
 };
 static std::vector<HangarPanel> gHangarPanels;
 
-static const int kSnowInstanceCount = 48000;
+static const int kSnowInstanceCount = 56000;
 static const int kMaxLights = 12;
 static int gLightCount = 0;
 static float gLightPos[kMaxLights * 4];
@@ -665,6 +665,17 @@ static void AddWorldProps(MeshData &d) {
   mb.Box(V3(26.0f, 15.7f, -52.55f), V3(4.0f, 1.55f, 0.07f), V3(0.05f, 0.07f, 0.09f), 4.0f);
   mb.Box(V3(21.55f, 15.7f, -57.0f), V3(0.07f, 1.55f, 4.0f), V3(0.05f, 0.07f, 0.09f), 4.0f);
   mb.Box(V3(30.45f, 15.7f, -57.0f), V3(0.07f, 1.55f, 4.0f), V3(0.05f, 0.07f, 0.09f), 4.0f);
+  mb.Box(V3(26.0f, 15.7f, -61.45f), V3(4.0f, 1.55f, 0.07f), V3(0.05f, 0.07f, 0.09f), 4.0f);
+  // Balcony deck and rail around the cab.
+  mb.Box(V3(26.0f, 13.25f, -57.0f), V3(4.8f, 0.16f, 4.8f), concrete, 3.0f);
+  for (int sx = -1; sx <= 1; sx += 2)
+    for (int sz = -1; sz <= 1; sz += 2)
+      mb.Cylinder(V3(26.0f + sx * 4.55f, 13.4f, -57.0f + sz * 4.55f),
+                  V3(26.0f + sx * 4.55f, 14.35f, -57.0f + sz * 4.55f), 0.055f, 0.055f, 6, darkMetal, 2.0f);
+  mb.Box(V3(26.0f, 14.35f, -52.45f), V3(4.6f, 0.055f, 0.055f), darkMetal, 2.0f);
+  mb.Box(V3(26.0f, 14.35f, -61.55f), V3(4.6f, 0.055f, 0.055f), darkMetal, 2.0f);
+  mb.Box(V3(21.45f, 14.35f, -57.0f), V3(0.055f, 0.055f, 4.6f), darkMetal, 2.0f);
+  mb.Box(V3(30.55f, 14.35f, -57.0f), V3(0.055f, 0.055f, 4.6f), darkMetal, 2.0f);
   mb.Box(V3(26.0f, 18.1f, -57.0f), V3(5.0f, 0.32f, 5.0f), darkMetal, 2.0f);
   mb.Cylinder(V3(26.0f, 18.3f, -57.0f), V3(26.0f, 27.0f, -57.0f), 0.11f, 0.07f, 8, darkMetal, 2.0f);
   mb.Box(V3(26.0f, 27.2f, -57.0f), V3(0.18f, 0.18f, 0.18f), V3(1.0f, 0.2f, 0.1f), 15.0f);
@@ -673,6 +684,11 @@ static void AddWorldProps(MeshData &d) {
   mb.Box(V3(-52.0f, 1.6f, -55.0f), V3(5.0f, 1.6f, 5.0f), concrete, 3.0f);
   mb.Cylinder(V3(-52.0f, 3.2f, -55.0f), V3(-52.0f, 7.6f, -55.0f), 1.25f, 0.95f, 12, darkMetal, 2.0f);
   mb.Cylinder(V3(-52.0f, 8.2f, -55.0f), V3(-49.2f, 10.6f, -53.2f), 4.3f, 4.0f, 20, tankCol, 12.0f);
+  for (int sx = -1; sx <= 1; sx += 2)
+    for (int sz = -1; sz <= 1; sz += 2)
+      mb.Cylinder(V3(-52.0f + sx * 4.3f, 3.2f, -55.0f + sz * 4.3f),
+                  V3(-52.0f + sx * 0.55f, 6.6f, -55.0f + sz * 0.55f), 0.11f, 0.08f, 6, darkMetal, 2.0f);
+  mb.Box(V3(-45.9f, 1.1f, -50.6f), V3(0.75f, 1.1f, 0.5f), V3(0.20f, 0.23f, 0.22f), 1.0f);
 
   // Fuel depot: three tanks, red hazard bands, pipes and a bund wall.
   const Vec3 tankPos[3] = {V3(48.0f, 0.0f, -8.0f), V3(55.0f, 0.0f, -2.0f), V3(50.0f, 0.0f, 5.0f)};
@@ -682,6 +698,20 @@ static void AddWorldProps(MeshData &d) {
     mb.Cylinder(VAdd(b, V3(0, 3.0f, 0)), VAdd(b, V3(0, 3.7f, 0)), 3.29f, 3.29f, 20, redCol, 8.0f);
     mb.Cylinder(VAdd(b, V3(0, 7.2f, 0)), VAdd(b, V3(0, 8.1f, 0)), 3.25f, 1.2f, 20, tankCol, 12.0f);
     mb.Cylinder(VAdd(b, V3(0, 7.8f, 0)), VAdd(b, V3(0, 9.8f, 0)), 0.16f, 0.12f, 8, darkMetal, 2.0f);
+    if (i == 0) {
+      // Access ladder and top handrail on the nearest tank.
+      for (int r = 0; r < 16; r++)
+        mb.Box(VAdd(b, V3(-3.38f, 0.45f + (float)r * 0.44f, 0.0f)),
+               V3(0.045f, 0.035f, 0.32f), darkMetal, 2.0f);
+      mb.Cylinder(VAdd(b, V3(-3.38f, 0.2f, -0.32f)), VAdd(b, V3(-3.38f, 7.4f, -0.32f)),
+                  0.045f, 0.045f, 6, darkMetal, 2.0f);
+      mb.Cylinder(VAdd(b, V3(-3.38f, 0.2f, 0.32f)), VAdd(b, V3(-3.38f, 7.4f, 0.32f)),
+                  0.045f, 0.045f, 6, darkMetal, 2.0f);
+      mb.Box(VAdd(b, V3(0.0f, 7.55f, 3.08f)), V3(2.9f, 0.05f, 0.05f), darkMetal, 2.0f);
+      mb.Box(VAdd(b, V3(0.0f, 7.55f, -3.08f)), V3(2.9f, 0.05f, 0.05f), darkMetal, 2.0f);
+      mb.Box(VAdd(b, V3(3.08f, 7.55f, 0.0f)), V3(0.05f, 0.05f, 2.9f), darkMetal, 2.0f);
+      mb.Box(VAdd(b, V3(-3.08f, 7.55f, 0.0f)), V3(0.05f, 0.05f, 2.9f), darkMetal, 2.0f);
+    }
   }
   mb.Cylinder(V3(48.0f, 5.2f, -8.0f), V3(55.0f, 5.2f, -2.0f), 0.18f, 0.18f, 8, darkMetal, 2.0f);
   mb.Cylinder(V3(55.0f, 5.2f, -2.0f), V3(50.0f, 5.2f, 5.0f), 0.18f, 0.18f, 8, darkMetal, 2.0f);
@@ -792,19 +822,30 @@ static void BuildPineMesh(MeshData &d, bool nearLod) {
   MeshBuilder mb;
   mb.d = &d;
   const Vec3 trunk{0.15f, 0.11f, 0.075f};
-  const Vec3 pine{0.032f, 0.070f, 0.042f};
-  const Vec3 pine2{0.040f, 0.085f, 0.050f};
-  mb.Cylinder(V3(0, 0, 0), V3(0, nearLod ? 2.4f : 2.0f, 0), 0.20f, 0.12f, nearLod ? 8 : 5, trunk, 10.0f);
+  const Vec3 pine{0.028f, 0.062f, 0.038f};
+  const Vec3 pine2{0.036f, 0.078f, 0.046f};
+  const Vec3 pineSnow{0.72f, 0.79f, 0.88f};
+  mb.Cylinder(V3(0, 0, 0), V3(0, nearLod ? 2.4f : 2.0f, 0), 0.20f, 0.12f,
+              nearLod ? 8 : 5, trunk, 10.0f);
   if (nearLod) {
-    mb.Cone(V3(0, 1.4f, 0), 1.75f, 2.7f, 9, pine, 11.0f);
-    mb.Cone(V3(0, 2.9f, 0), 1.38f, 2.5f, 9, pine2, 11.0f);
-    mb.Cone(V3(0, 4.3f, 0), 1.02f, 2.25f, 8, pine, 11.0f);
-    mb.Cone(V3(0, 5.65f, 0), 0.66f, 2.05f, 8, pine2, 11.0f);
+    // Six irregular bough tiers, each capped with a load of snow.
+    static const float tierY[6] = {1.20f, 2.30f, 3.40f, 4.50f, 5.50f, 6.40f};
+    static const float tierR[6] = {1.88f, 1.58f, 1.28f, 0.98f, 0.70f, 0.44f};
+    static const float tierH[6] = {2.15f, 2.05f, 1.95f, 1.85f, 1.72f, 1.55f};
+    for (int i = 0; i < 6; i++) {
+      float jx = ((i % 2) ? 0.07f : -0.06f) * (1.0f - 0.12f * (float)i);
+      float jz = ((i % 3) ? 0.05f : -0.04f) * (1.0f - 0.12f * (float)i);
+      mb.Cone(V3(jx, tierY[i], jz), tierR[i], tierH[i], 9, (i % 2) ? pine : pine2, 11.0f);
+      mb.Cone(V3(jx * 0.7f, tierY[i] + tierH[i] * 0.30f, jz * 0.7f),
+              tierR[i] * 0.72f, tierH[i] * 0.68f, 8, pineSnow, 7.0f);
+    }
   } else {
-    mb.Cone(V3(0, 1.4f, 0), 1.85f, 3.4f, 6, pine, 11.0f);
-    mb.Cone(V3(0, 3.8f, 0), 1.15f, 3.6f, 6, pine2, 11.0f);
+    mb.Cone(V3(0, 1.4f, 0), 1.95f, 3.4f, 6, pine, 11.0f);
+    mb.Cone(V3(0, 3.3f, 0), 1.55f, 3.6f, 6, pine2, 11.0f);
+    mb.Cone(V3(0, 5.2f, 0), 1.00f, 3.2f, 6, pine, 11.0f);
+    mb.Cone(V3(0, 2.0f, 0), 1.25f, 2.1f, 6, pineSnow, 7.0f);
+    mb.Cone(V3(0, 4.2f, 0), 0.95f, 2.3f, 6, pineSnow, 7.0f);
   }
-  (void)nearLod;
 }
 
 static void BuildCubeMesh(MeshData &d) {
@@ -1106,6 +1147,9 @@ static void GatherDynamicCubes(float t, std::vector<float> &cubeRec) {
         {V3(0.0f, 0.72f, 1.39f), V3(0.14f, 0.10f, 0.04f), V3(1.0f, 0.84f, 0.55f), 15.0f, 0.0f},
         {V3(-0.30f, 1.38f, 0.22f), V3(0.10f, 0.11f, 0.40f), V3(0.40f, 0.43f, 0.46f), 1.0f, 0.0f},
         {V3(0.30f, 1.38f, 0.22f), V3(0.10f, 0.11f, 0.40f), V3(0.40f, 0.43f, 0.46f), 1.0f, 0.0f},
+        {V3(0.0f, 1.20f, 0.58f), V3(0.30f, 0.26f, 0.03f), V3(0.035f, 0.05f, 0.07f), 9.0f, -0.45f},
+        {V3(0.0f, 0.78f, -1.16f), V3(0.24f, 0.07f, 0.035f), V3(1.0f, 0.16f, 0.07f), 15.0f, 0.0f},
+        {V3(0.38f, 0.35f, -0.85f), V3(0.07f, 0.07f, 0.55f), V3(0.08f, 0.08f, 0.09f), 2.0f, 0.0f},
     };
     for (const Part &part : parts) {
       Mat4 local = MakeModel(part.off, 0.0f, part.pitch, 0.0f, VScale(part.half, 2.0f));
@@ -1376,13 +1420,13 @@ static void Setup() {
   glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
   gPostSettings = postproc::Settings{};
-  gPostSettings.exposure = 0.88f;
-  gPostSettings.bloom = 0.11f;
+  gPostSettings.exposure = 0.92f;
+  gPostSettings.bloom = 0.100f;
   gPostSettings.aberration = 0.008f;
-  gPostSettings.vignette = 0.26f;
-  gPostSettings.grain = 0.018f;
-  gPostSettings.flare = 0.85f;
-  gPostSettings.threshold = 1.05f;
+  gPostSettings.vignette = 0.23f;
+  gPostSettings.grain = 0.013f;
+  gPostSettings.flare = 0.90f;
+  gPostSettings.threshold = 1.08f;
   gPostSettings.knee = 0.55f;
   // Custom 2x SSAA in every scene by default; ELECTROBENCH_MSAA=4 selects
   // hardware MSAA instead.
@@ -1492,8 +1536,9 @@ static void GatherLights(float t, const Vec3 &snowPos) {
     float age = t - kExplosions[e].t;
     if (age < 0.0f || age > 10.0f) continue;
     float flash = std::exp(-age * 5.0f);
-    float fire = SmoothStepF(0.0f, 0.15f, age) * std::exp(-age * 0.50f);
-    float intensity = (flash * 32.0f + fire * 4.2f) * kExplosions[e].strength;
+    float fire = SmoothStepF(0.0f, 0.15f, age) * std::exp(-age * 0.42f);
+    float flick = 0.84f + 0.16f * std::sin(t * 21.0f + (float)e * 1.7f);
+    float intensity = (flash * 32.0f + fire * 5.2f * flick) * kExplosions[e].strength;
     if (intensity < 0.15f) continue;
     AddLight(VAdd(kExplosions[e].pos, V3(0.0f, 1.8f, 0.0f)),
              kExplosions[e].radius * (1.25f + 0.45f * flash),
@@ -1533,10 +1578,10 @@ static void GatherSmokeAndFx(float t, const Vec3 &eye, std::vector<SmokeInst> &s
       si.center = p;
       si.size = 0.46f + age * (0.95f + 0.25f * s4) + s4 * 0.45f;
       si.rot = s2 * 6.2831853f + age * 0.09f * (s1 - 0.5f);
-      si.alpha = SmoothStepF(0.0f, 0.42f, age) * (1.0f - SmoothStepF(5.2f, 8.2f, age)) * 0.42f;
+      si.alpha = SmoothStepF(0.0f, 0.42f, age) * (1.0f - SmoothStepF(5.2f, 8.2f, age)) * 0.40f;
       si.seed = s1;
       si.kind = 0.0f;
-      si.tint = V3(0.80f + 0.08f * s4, 0.85f + 0.07f * s4, 0.92f + 0.05f * s4);
+      si.tint = V3(0.68f + 0.06f * s4, 0.73f + 0.06f * s4, 0.80f + 0.05f * s4);
       smoke.push_back(si);
     }
   }
@@ -1694,7 +1739,87 @@ static void GatherSmokeAndFx(float t, const Vec3 &eye, std::vector<SmokeInst> &s
       si.alpha = SmoothStepF(0.0f, 0.30f, a) * (1.0f - SmoothStepF(3.2f + s1 * 1.5f, 5.5f, a)) * 0.34f;
       si.seed = s2;
       si.kind = 0.0f;
-      si.tint = V3(0.62f + 0.08f * s2, 0.64f + 0.07f * s2, 0.66f + 0.06f * s2);
+      si.tint = V3(0.54f + 0.07f * s2, 0.56f + 0.06f * s2, 0.59f + 0.05f * s2);
+      smoke.push_back(si);
+    }
+  }
+
+  // Runway lamp glows and the snowmobile headlight halo.
+  for (int i = 0; i < 8; i++) {
+    float z = -70.0f + (float)i * 20.0f;
+    for (int s = -1; s <= 1; s += 2) {
+      float lx = 10.5f * (float)s - 0.92f * (float)s;
+      float fl = 0.92f + 0.08f * std::sin(t * 13.0f + (float)i * 2.1f + (float)s);
+      FxInst g;
+      g.center = V3(lx, 6.48f, z);
+      g.size = 1.15f;
+      g.rot = 0.0f;
+      g.alpha = 0.32f * fl;
+      g.seed = 0.2f;
+      g.kind = 3.0f;
+      g.tint = V3(1.0f, 0.64f, 0.30f);
+      fx.push_back(g);
+    }
+  }
+  if (t > 27.0f) {
+    Vec3 p = SnowmobilePos(t);
+    Vec3 ahead = VNorm(VSub(SnowmobilePos(t + 0.08f), SnowmobilePos(t - 0.08f)));
+    FxInst g;
+    g.center = VAdd(p, VAdd(V3(0.0f, 0.80f, 0.0f), VScale(ahead, 1.55f)));
+    g.size = 0.95f;
+    g.rot = 0.0f;
+    g.alpha = 0.55f;
+    g.seed = 0.1f;
+    g.kind = 3.0f;
+    g.tint = V3(1.0f, 0.90f, 0.72f);
+    fx.push_back(g);
+  }
+
+  // Small flames flickering on the burning wreckage after the fireball dies.
+  for (int e = 0; e < kExplosionCount; e++) {
+    float age = t - kExplosions[e].t;
+    if (age < 1.4f || age > 9.5f) continue;
+    float life = 1.0f - SmoothStepF(7.0f, 9.5f, age);
+    for (int k = 0; k < 4; k++) {
+      float s1 = Hash01(e * 19 + k, 3, 911);
+      float s2 = Hash01(e * 19 + k, 7, 912);
+      float s3 = Hash01(e * 19 + k, 11, 913);
+      float flick = 0.72f + 0.28f * std::sin(t * (7.0f + 4.0f * s1) + (float)k * 2.1f);
+      float fxX = kExplosions[e].pos.x + (s1 - 0.5f) * 4.2f;
+      float fxZ = kExplosions[e].pos.z + (s3 - 0.5f) * 4.2f;
+      FxInst f;
+      f.center = V3(fxX, TerrainHeight(fxX, fxZ) + 0.55f + s2 * 0.7f + 0.15f * flick, fxZ);
+      f.size = (0.85f + 0.75f * s2) * (0.75f + 0.25f * flick);
+      f.rot = s3 * 6.2831853f + t * 0.25f;
+      f.alpha = life * SmoothStepF(1.4f, 2.4f, age) * (0.55f + 0.35f * flick);
+      f.seed = s1;
+      f.kind = 0.0f;
+      f.tint = V3(1.0f, 0.55f + 0.2f * s2, 0.24f);
+      fx.push_back(f);
+    }
+  }
+
+  // Rooster tail of thrown snow behind the snowmobile.
+  if (t > 30.2f && t < 43.4f) {
+    for (int k = 0; k < 26; k++) {
+      float a = ((float)k / 26.0f) * 0.62f;
+      float tt = t - a;
+      if (tt < 30.2f || tt > 43.2f) continue;
+      Vec3 sp = SnowmobilePos(tt);
+      Vec3 prev = SnowmobilePos(tt - 0.07f);
+      Vec3 fwd = VNorm(VSub(sp, prev));
+      float s1 = Hash01(k, 71, 931), s2 = Hash01(k, 73, 932), s3 = Hash01(k, 79, 933);
+      Vec3 p = VSub(sp, VScale(fwd, 0.55f + a * 1.3f + s1 * 0.4f));
+      p.x += (s2 - 0.5f) * (0.35f + a * 1.5f);
+      p.y = sp.y - 0.15f + a * (0.8f + s3 * 0.9f) + s1 * 0.25f;
+      SmokeInst si;
+      si.center = p;
+      si.size = 0.30f + a * 0.95f + s3 * 0.25f;
+      si.rot = s2 * 6.2831853f + a * 2.0f;
+      si.alpha = SmoothStepF(0.0f, 0.06f, a) * (1.0f - SmoothStepF(0.30f, 0.62f, a)) * 0.26f;
+      si.seed = s1;
+      si.kind = 2.0f;
+      si.tint = V3(0.84f, 0.90f, 0.97f);
       smoke.push_back(si);
     }
   }
@@ -1882,7 +2007,7 @@ static void DrawScene(float t, const Vec3 &eye, const Vec3 &target, float fov,
     glUniform1f(gFogProg.loc("uTime"), t);
     glUniform1f(gFogProg.loc("uNear"), kNear);
     glUniform1f(gFogProg.loc("uFar"), kFar);
-    glUniform1f(gFogProg.loc("uDensity"), 0.0042f);
+    glUniform1f(gFogProg.loc("uDensity"), 0.0026f);
     glUniform1f(gFogProg.loc("uHdrOut"), 1.0f);
     glBindVertexArray(gFullVao);
     glDrawElementsInstanced(GL_TRIANGLES, 3, GL_UNSIGNED_INT, nullptr, 1);

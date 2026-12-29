@@ -142,28 +142,48 @@ void main() {
         float grain = vnoise(vWorld.xz * 32.0 + vWorld.y * 23.0);
         albedo *= 0.92 + 0.15 * grain * clamp(1.0 - foot * 4.0, 0.0, 1.0);
     } else if (mat < 1.5) {
-        albedo = vColor.rgb * (0.80 + 0.30 * n2);
-        rough = 0.52 + 0.16 * n1;
+        // Painted steel cladding: horizontal ribs, seams, rust bleed and frost.
+        float wallness = 1.0 - smoothstep(0.35, 0.75, abs(N.y));
+        float ribs = 0.5 + 0.5 * sin(vWorld.y * 9.5 + n2 * 0.8);
+        float seams = smoothstep(0.46, 0.50, abs(fract(vWorld.y * 0.72 + vWorld.x * 0.05) - 0.5));
+        float streak = smoothstep(0.50, 0.86, vnoise(vec2((vWorld.x + vWorld.z) * 1.7, vWorld.y * 0.22 + 3.1)));
+        float rust = smoothstep(0.60, 0.90, vnoise(vec2((vWorld.x - vWorld.z) * 2.8, vWorld.y * 1.1))) * wallness;
+        float frost = smoothstep(0.55, 0.90, vnoise(vec2((vWorld.x + vWorld.z) * 0.9, vWorld.y * 2.2 + 7.0))) * wallness;
+        albedo = vColor.rgb * (0.78 + 0.26 * n2);
+        albedo *= mix(1.0, 0.80 + 0.16 * ribs - 0.22 * seams + 0.08 * streak, wallness);
+        albedo = mix(albedo, vec3(0.16, 0.075, 0.035), rust * 0.32);
+        albedo = mix(albedo, snowCol * 0.92, frost * 0.30);
+        rough = 0.48 + 0.16 * n1 + 0.20 * rust - 0.10 * frost;
         metal = 0.35;
         snowAccum = 1.0;
     } else if (mat < 2.5) {
-        albedo = vColor.rgb * (0.72 + 0.35 * n2);
-        rough = 0.34 + 0.14 * n1;
-        metal = 0.85;
+        // Corrugated dark steel: door leaves, vents and beams.
+        float corr = 0.5 + 0.5 * sin((vWorld.x + vWorld.z) * 22.0);
+        float wear = smoothstep(0.55, 0.88, n3) * 0.35;
+        albedo = vColor.rgb * (0.70 + 0.28 * n2) * (0.86 + 0.20 * corr);
+        albedo = mix(albedo, vec3(0.20, 0.16, 0.12), wear);
+        rough = 0.34 + 0.18 * n1 + wear;
+        metal = 0.82;
         snowAccum = 0.7;
     } else if (mat < 3.5) {
-        albedo = vColor.rgb * (0.76 + 0.34 * n2);
-        rough = 0.90;
-        snowAccum = 0.75;
+        // Cast concrete: stains, pores and hairline cracks.
+        float stain = smoothstep(0.48, 0.82, vnoise(vec2(vWorld.x * 0.8 + vWorld.z * 0.5, vWorld.z * 0.35)));
+        float cracks = smoothstep(0.74, 0.80, vnoise(vec2(vWorld.x * 2.4, vWorld.z * 0.8) + vWorld.y)) * 0.35;
+        albedo = vColor.rgb * (0.76 + 0.32 * n2) * (0.90 + 0.15 * stain) * (1.0 - cracks * 0.5);
+        rough = 0.88;
+        snowAccum = 0.78;
     } else if (mat < 4.5) {
         albedo = vec3(0.018, 0.024, 0.032);
         rough = 0.08;
         metal = 0.15;
         float lit = smoothstep(0.25, 0.55, n2 + vSeed * 0.2);
-        emission = vec3(1.0, 0.56, 0.24) * (0.35 + 1.9 * lit) * (0.5 + vEmissive);
+        emission = vec3(1.0, 0.56, 0.24) * (0.25 + 1.25 * lit) * (0.50 + vEmissive);
         snowAccum = 0.0;
     } else if (mat < 5.5) {
-        albedo = vColor.rgb * (0.78 + 0.36 * n2);
+        // Timber crates: planks, grain and dark seams.
+        float planks = 0.5 + 0.5 * sin((vWorld.x + vWorld.z + vWorld.y * 0.7) * 11.0);
+        float grain2 = vnoise(vec2(vWorld.x * 7.0 + vWorld.z * 3.0, vWorld.y * 9.0));
+        albedo = vColor.rgb * (0.76 + 0.34 * n2) * (0.88 + 0.18 * planks) * (0.90 + 0.18 * grain2);
         rough = 0.86;
         snowAccum = 1.0;
     } else if (mat < 6.5) {
@@ -175,8 +195,11 @@ void main() {
         rough = 0.60;
         snowAccum = 1.0;
     } else if (mat < 8.5) {
+        // Painted red hazard steel with chipped, weathered patches.
+        float chip = smoothstep(0.62, 0.86, vnoise(vec2(vWorld.x * 5.0 + vWorld.z * 3.0, vWorld.y * 4.0)));
         albedo = vColor.rgb * (0.80 + 0.28 * n2);
-        rough = 0.30;
+        albedo = mix(albedo, vec3(0.17, 0.16, 0.15), chip * 0.35);
+        rough = 0.30 + chip * 0.25;
         metal = 0.45;
         snowAccum = 0.15;
     } else if (mat < 9.5) {
@@ -192,16 +215,26 @@ void main() {
         rough = 0.86;
         snowAccum = 1.0;
     } else if (mat < 12.5) {
-        albedo = vColor.rgb * (0.86 + 0.20 * n2);
-        rough = 0.32 + 0.15 * n1;
-        metal = 0.72;
+        // Storage tanks: rolled steel, weld seams, weather streaks and frost.
+        float bands = 0.5 + 0.5 * sin(vWorld.y * 4.4 + 0.6);
+        float seamsV = smoothstep(0.94, 1.0, abs(sin((vWorld.x + vWorld.z) * 2.8 + vWorld.y * 0.4)));
+        float weather = smoothstep(0.52, 0.86, vnoise(vec2((vWorld.x - vWorld.z) * 1.9, vWorld.y * 0.6)));
+        float frost = smoothstep(0.58, 0.90, vnoise(vec2((vWorld.x + vWorld.z) * 1.4, vWorld.y * 2.4)));
+        albedo = vColor.rgb * (0.82 + 0.18 * n2 + 0.04 * bands) * (1.0 - seamsV * 0.22);
+        albedo = mix(albedo, vec3(0.45, 0.33, 0.20), weather * 0.18);
+        albedo = mix(albedo, snowCol * 0.94, frost * 0.22);
+        rough = 0.28 + 0.16 * n1 + weather * 0.18;
+        metal = 0.78;
         snowAccum = 1.0;
     } else if (mat < 13.5) {
-        // Ploughed runway and apron: wet dark tarmac with only thin snow veil.
-        albedo = vColor.rgb * (0.72 + 0.42 * n2);
-        rough = 0.58 + 0.25 * n1;
-        float patch = smoothstep(0.62, 0.84, n1 * 0.65 + n2 * 0.35);
-        albedo = mix(albedo, snowCol * 0.85, patch * 0.25);
+        // Ploughed runway and apron: wet dark tarmac with slush and ice sheen.
+        float plowed = vnoise(vec2(vWorld.x * 0.85 + 3.0, vWorld.z * 0.12));
+        float slush = smoothstep(0.46, 0.78, plowed * 0.65 + n2 * 0.35);
+        float wet = smoothstep(0.55, 0.85, n1 * 0.6 + n3 * 0.4);
+        albedo = vColor.rgb * (0.70 + 0.40 * n2);
+        albedo = mix(albedo, snowCol * 0.72, slush * 0.50);
+        rough = mix(0.26, 0.62, slush);
+        rough += 0.18 * wet * (1.0 - slush);
         snowAccum = 0.0;
     } else if (mat < 14.5) {
         albedo = vColor.rgb * (0.78 + 0.25 * n2);
@@ -242,7 +275,7 @@ void main() {
             float hC = fbm2(vWorld.xz * 1.7 + vWorld.y * 1.1);
             float hX = fbm2((vWorld.xz + vec2(eps, 0.0)) * 1.7 + vWorld.y * 1.1);
             float hZ = fbm2((vWorld.xz + vec2(0.0, eps)) * 1.7 + vWorld.y * 1.1);
-            float strength = (mat < 6.5) ? 0.30 : 0.12;
+            float strength = (mat < 3.5) ? 0.38 : (mat < 6.5 ? 0.30 : 0.14);
             vec3 bump = vec3(hC - hX, 0.0, hC - hZ) * (strength / eps);
             vec3 Np = N + bump * clamp(1.0 - foot * 0.8, 0.0, 1.0);
             float nl = length(Np);

@@ -89,7 +89,7 @@ void main() {
         albedo = mix(albedo, vec3(0.88, 0.93, 1.0), 0.55);
     } else {
         // Smoke grenade: pale billows with darker hollows.
-        albedo *= 0.84 + 0.20 * n;
+        albedo *= 0.76 + 0.22 * n;
     }
 
     // Sun and sky light, plus strong forward scattering when the sun is behind

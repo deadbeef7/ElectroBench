@@ -60,7 +60,7 @@ void main() {
     float t = jitter * stepLen * 0.85;
     float trans = 1.0;
     vec3 acc = vec3(0.0);
-    float sunPhase = pow(max(dot(dir, uSunDir), 0.0), 6.0);
+    float sunPhase = pow(max(dot(dir, uSunDir), 0.0), 10.0);
 
     for (int i = 0; i < STEPS; i++) {
         vec3 p = uEyePos + dir * t;
@@ -75,7 +75,8 @@ void main() {
         float dd = dens * stepLen;
         if (dd > 0.0005) {
             float a = 1.0 - exp(-dd);
-            vec3 scat = uFogColor + uSunColor * (0.14 + 0.62 * sunPhase);
+            vec3 scat = uFogColor * (0.92 + 0.22 * n) +
+                        uSunColor * (0.07 + 0.55 * sunPhase) * (1.0 - 0.35 * h);
             acc += trans * a * scat;
             trans *= exp(-dd);
         }
