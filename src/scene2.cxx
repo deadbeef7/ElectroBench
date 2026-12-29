@@ -33,6 +33,7 @@ extern bool gWindowedMode;
 Uint32 BenchCreateFullscreenFlag();
 void BenchApplyDesktopFullscreen(SDL_Window *win);
 #include "../lib/hud_font.hxx" // shared smooth HUD font
+#include "../lib/loading_card.hxx"
 
 
 #define NAME "ElectroBench - Scene 2"
@@ -584,6 +585,7 @@ static double gFpsTimer = 0.0;
 static double gSmoothFps = 0.0;
 
 static bool gQuit = false;
+static bool gWarmRender = false;
 
 static const char *gScreenshotPath = nullptr; // current capture target
 static std::vector<float> gShotTimes;         // seconds at which to capture
@@ -1927,6 +1929,11 @@ static void RenderScene() {
     gGpu.End();
     gGpu.Collect();
   }
+  if (gWarmRender) {
+    // Hidden warm-up frame: the loading card is drawn over it next.
+    glBindVertexArray(0);
+    return;
+  }
   RenderHUD();
   if (paused) DrawPauseMenu();
   if (benchpause::TakeCapture()) {
@@ -2141,11 +2148,64 @@ int RunOceanScene(bool *gaveUpOut) {
                 gpuVersion ? gpuVersion : "(unknown)");
   }
 
+  // The loading card runs in this scene's GL 3.3 context. Setup() compiles
+  // the shaders and loads the assets while the card is already on screen,
+  // then one hidden scene frame pre-warms the pipelines. Automated captures
+  // (--screenshot / --shot-times) skip the card and the warm-up.
+  const bool skipLoading = gScreenshotPath != nullptr || !gShotTimes.empty();
+  loading_card::Renderer loadingCard;
+  const bool loadingScreen = !skipLoading && loadingCard.Init();
+  const double loadingStart = loading_card::NowSeconds();
+  if (loadingScreen) {
+    loadingCard.Draw(gWindowWidth, gWindowHeight, 0.35, 2, 3,
+                     "DUSK OCEAN", 0.36f, 0.76f, 1.00f);
+    SDL_GL_SwapWindow(gWindow);
+  }
+
   Setup();
 
   gStartTime = NowSeconds();
   gFpsTimer = gStartTime;
   benchpause::ResetAll();
+
+  if (loadingScreen) {
+    gWarmRender = true;
+    gStartTime = NowSeconds() - 5.5;
+    gFpsTimer = gStartTime;
+    RenderScene();
+    gWarmRender = false;
+    glFinish();
+    auto onLoadingResize = [](int w, int h) { ChangeSize(w, h); };
+    const bool loaded = loading_card::FinishLoading(
+        loadingCard, gWindow, gWindowWidth, gWindowHeight, loadingStart,
+        2, 3, "DUSK OCEAN", 0.36f, 0.76f, 1.00f, onLoadingResize);
+    loadingCard.Shutdown();
+    if (!loaded) {
+      SDL_GL_DeleteContext(gContext);
+      SDL_DestroyWindow(gWindow);
+      SDL_Quit();
+      return 2;
+    }
+    gStartTime = NowSeconds();
+    gFpsTimer = gStartTime;
+    gSceneTime = 0.0;
+    gEnvLastT = -1e30;
+    gResultsShown = false;
+    gFusedDone = false;
+    gQuit = false;
+    gFrame = 0;
+    gFps = 0;
+    gFrameAccum = 0;
+    gSmoothFps = 0.0;
+    gStats.Reset();
+    gGpu.lastMs = 0.0;
+    gGpu.totalMs = 0.0;
+    gGpu.samples = 0;
+    gGpu.head = 0;
+    gGpu.pending = 0;
+    benchpause::ResetAll();
+    SDL_SetWindowTitle(gWindow, NAME);
+  }
 
   SDL_Event event;
   while (!gQuit && !gFusedDone) {

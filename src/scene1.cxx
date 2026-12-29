@@ -31,6 +31,7 @@ extern bool gWindowedMode;
 Uint32 BenchCreateFullscreenFlag();
 void BenchApplyDesktopFullscreen(SDL_Window *win);
 #include "../lib/hud_font.hxx" // shared smooth HUD font (also declares the PNG decoder)
+#include "../lib/loading_card.hxx"
 
 // ------------------------------------------------------------------ constants
 #define NAME "ElectroBench - Scene 1 (Armory of the Abyss)"
@@ -856,6 +857,7 @@ static double gSimTime = 0.0;
 static double gStartTime = 0.0, gFpsTimer = 0.0, gSmoothFps = 0.0;
 static int gFrameCount = 0, gFps = 0, gFrameAccum = 0;
 static bool gQuit = false, gFusedDone = false, gStandaloneScene = false;
+static bool gWarmRender = false;
 static const char *gScreenshotPath = nullptr;
 static std::vector<float> gShotTimes;
 static size_t gNextShot = 0;
@@ -1911,6 +1913,13 @@ static void RenderScene() {
     gGpu.End();
     gGpu.Collect();
   }
+  if (gWarmRender) {
+    // The hidden warm-up frame has exercised the scene and post pipelines;
+    // the loading card is drawn over it next. Do not count it.
+    lastFrame = -1.0;
+    glBindVertexArray(0);
+    return;
+  }
   RenderHUD();
   if (paused) DrawPauseMenu();
   if (benchpause::TakeCapture()) {
@@ -2256,6 +2265,20 @@ int RunGunScene(bool *gaveUpOut) {
                 gpuVersion ? gpuVersion : "(unknown)");
   }
 
+  // The loading card lives in the scene's own GL 3.3 context, so Setup()
+  // compiles the shaders and loads the assets while the card is already on
+  // screen. Automated captures (--screenshot / --shot-times) skip both the
+  // card and the warm-up frame and go straight to the scene.
+  const bool skipLoading = gScreenshotPath != nullptr || !gShotTimes.empty();
+  loading_card::Renderer loadingCard;
+  const bool loadingScreen = !skipLoading && loadingCard.Init();
+  const double loadingStart = loading_card::NowSeconds();
+  if (loadingScreen) {
+    loadingCard.Draw(gWindowWidth, gWindowHeight, 0.35, 1, 3,
+                     "ARMORY OF THE ABYSS", 1.00f, 0.62f, 0.28f);
+    SDL_GL_SwapWindow(gWindow);
+  }
+
   Setup();
 
   gStartTime = NowSeconds();
@@ -2271,6 +2294,51 @@ int RunGunScene(bool *gaveUpOut) {
   gFps = 0;
   gSmoothFps = 0.0;
   benchpause::ResetAll();
+
+  if (loadingScreen) {
+    // One real frame at the collapse (splashes active) warms every shader,
+    // target and buffer without showing the frame or timing it.
+    gWarmRender = true;
+    gSimTime = 57.5;
+    RenderScene();
+    gWarmRender = false;
+    glFinish();
+    auto onLoadingResize = [](int w, int h) {
+      glViewport(0, 0, w, h);
+      CreateReflectionTarget(w / 2, h / 2);
+    };
+    const bool loaded = loading_card::FinishLoading(
+        loadingCard, gWindow, gWindowWidth, gWindowHeight, loadingStart,
+        1, 3, "ARMORY OF THE ABYSS", 1.00f, 0.62f, 0.28f,
+        onLoadingResize);
+    loadingCard.Shutdown();
+    if (!loaded) {
+      SDL_GL_DeleteContext(gContext);
+      SDL_DestroyWindow(gWindow);
+      SDL_Quit();
+      gWindow = nullptr;
+      gContext = nullptr;
+      return 2;
+    }
+    gStartTime = NowSeconds();
+    gFpsTimer = gStartTime;
+    gSimTime = (double)gSimStart;
+    gResultsShown = false;
+    gFusedDone = false;
+    gQuit = false;
+    gFrameCount = 0;
+    gFrameAccum = 0;
+    gStats.Reset();
+    gGpu.lastMs = 0.0;
+    gGpu.totalMs = 0.0;
+    gGpu.samples = 0;
+    gGpu.head = 0;
+    gGpu.pending = 0;
+    gFps = 0;
+    gSmoothFps = 0.0;
+    benchpause::ResetAll();
+    SDL_SetWindowTitle(gWindow, NAME);
+  }
 
   SDL_Event event;
   while (!gQuit && !gFusedDone) {

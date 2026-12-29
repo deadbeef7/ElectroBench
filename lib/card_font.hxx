@@ -5,9 +5,9 @@
 // as assets/fonts/Michroma-OFL.txt. Michroma is a squared, wide display face
 // in the spirit of the Bank Gothic / ITC Conduit lettering of Call of Duty:
 // Modern Warfare 2 (2009). Every piece of ElectroBench text uses this atlas:
-// main.cxx draws the GL 2.1 results card and loading screens, and the three
-// GL 3.3 scenes draw their HUD, pause menu and per-scene results through the
-// scene HUD shaders (see lib/hud_font.hxx).
+// main.cxx draws the GL 2.1 results card, and the three GL 3.3 scenes draw
+// their loading cards, HUD, pause menu and per-scene results through the
+// scene shaders (see lib/hud_font.hxx and lib/loading_card.hxx).
 //
 // Layout: 8 columns x 12 rows of 130x78 cells (96 printable ASCII glyphs,
 // 32..126) in a 2048x1024 RGBA8 texture. Every glyph is drawn with its pen

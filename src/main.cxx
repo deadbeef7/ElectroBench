@@ -156,10 +156,11 @@ static bool gFusedTideRan = false;
 static bool gFusedPoleRan = false;
 
 // ------------------------------------------------------------------ results
-// Results card and loading screen text: the anti-aliased Michroma atlas in
+// Results card text: the anti-aliased Michroma atlas in
 // assets/fonts/mw2_card.png (metrics in lib/card_font.hxx). The GL 3.3
-// scenes draw their HUDs from the same atlas (lib/hud_font.hxx); only the GL
-// calls differ, because these windows use the GL 2.1 fixed-function path.
+// scenes draw their HUDs and loading cards from the same atlas
+// (lib/hud_font.hxx); only the GL calls differ, because this window uses the
+// GL 2.1 fixed-function path.
 static bool gCardFontInit = false;
 static GLuint gCardFontTex = 0;
 
@@ -603,161 +604,6 @@ static void RunResultsScreen(const char *autoSavePath) {
   }
 }
 
-// ----------------------------------------------------------- loading screen
-static const double kSceneLoadingSeconds = 5.0;
-
-static void DrawLoadingCard(int sceneNo, int sceneCount, const char *title,
-                            float ar, float ag, float ab, double elapsed) {
-  const float W = (float)gWinW, H = (float)gWinH;
-  const float cx = 0.5f * W, cy = 0.5f * H;
-
-  glDisable(GL_DEPTH_TEST);
-  glDisable(GL_LIGHTING);
-  if (GLEW_VERSION_1_3) glActiveTexture(GL_TEXTURE0);
-  glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
-  glDisable(GL_TEXTURE_2D);
-  glEnable(GL_BLEND);
-  glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-  glClearColor(0.006f, 0.008f, 0.014f, 1.0f);
-  glClear(GL_COLOR_BUFFER_BIT);
-
-  // Vertical gradient with a faint tint of the coming scene at the top.
-  glShadeModel(GL_SMOOTH);
-  glBegin(GL_QUADS);
-  glColor3f(0.018f + ar * 0.012f, 0.022f + ag * 0.012f, 0.038f + ab * 0.012f);
-  glVertex2f(0.0f, 0.0f);
-  glVertex2f(W, 0.0f);
-  glColor3f(0.006f, 0.008f, 0.014f);
-  glVertex2f(W, H);
-  glVertex2f(0.0f, H);
-  glEnd();
-  glShadeModel(GL_FLAT);
-
-  const float prog = (float)std::fmin(std::fmax(elapsed / kSceneLoadingSeconds,
-                                               0.0),
-                                      1.0);
-  char tag[48], status[64];
-  std::snprintf(tag, sizeof(tag), "SCENE %d / %d", sceneNo, sceneCount);
-  std::snprintf(status, sizeof(status), "LOADING %d%%", (int)(prog * 100.0f));
-
-  glColor4f(0.42f, 0.54f, 0.64f, 1.0f);
-  CardTextRaw(cx - CardTextWidthRaw("ELECTROBENCH", 20.0f, 0.22f) * 0.5f,
-              cy - 168.0f, "ELECTROBENCH", 20.0f, 0.22f);
-
-  glColor4f(ar, ag, ab, 1.0f);
-  CardTextRaw(cx - CardTextWidthRaw(tag, 21.0f, 0.12f) * 0.5f, cy - 128.0f,
-              tag, 21.0f, 0.12f);
-
-  const float titlePx = CardFitPx(title, 68.0f, 0.86f * W);
-  glColor4f(0.88f, 0.94f, 0.99f, 1.0f);
-  CardTextRaw(cx - CardTextWidthRaw(title, titlePx, 0.03f) * 0.5f, cy - 96.0f,
-              title, titlePx, 0.03f);
-
-  // Progress track and accent fill.
-  const float barW = W * 0.5f < 560.0f ? W * 0.5f : 560.0f;
-  const float barX = cx - barW * 0.5f, barY = cy + 36.0f, barH = 6.0f;
-  FillRect(barX, barY, barW, barH, 0.10f, 0.13f, 0.17f, 1.0f);
-  const float fill = barW * prog;
-  if (fill > 0.0f) FillRect(barX, barY, fill, barH, ar, ag, ab, 0.95f);
-
-  glColor4f(0.50f, 0.62f, 0.72f, 1.0f);
-  CardTextRaw(cx - CardTextWidthRaw(status, 17.0f, 0.10f) * 0.5f,
-              cy + 58.0f, status, 17.0f, 0.10f);
-
-  glColor4f(0.32f, 0.38f, 0.45f, 1.0f);
-  CardTextRaw(cx - CardTextWidthRaw("ESC to skip", 14.0f, 0.06f) * 0.5f,
-              H - 52.0f, "ESC to skip", 14.0f, 0.06f);
-
-  // Ease in from black and out to black so the cut to the scene is soft.
-  float fade = 0.0f;
-  if (elapsed < 0.30) fade = 1.0f - (float)(elapsed / 0.30);
-  const double left = kSceneLoadingSeconds - elapsed;
-  if (left < 0.30) fade = 1.0f - (float)(left / 0.30);
-  if (fade > 0.0f) FillRect(0.0f, 0.0f, W, H, 0.0f, 0.0f, 0.0f, fade);
-}
-
-// Opens a short-lived GL 2.1 compatibility window and shows the loading card
-// for the next scene for five seconds. Returns false only when the user closed
-// the window. If no compatibility context exists, the scene starts at once.
-static bool ShowLoadingScreen(int sceneNo, int sceneCount, const char *title,
-                              float ar, float ag, float ab) {
-  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
-  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 1);
-  SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK,
-                      SDL_GL_CONTEXT_PROFILE_COMPATIBILITY);
-  SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
-  SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
-  SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, 0);
-  SDL_GL_SetAttribute(SDL_GL_SAMPLES, 0);
-
-  // Ordinary window first (never the create-fullscreen path, which belongs to
-  // scene 1 on macOS); switch it to borderless fullscreen once it exists.
-  window = SDL_CreateWindow("ElectroBench - Loading", SDL_WINDOWPOS_UNDEFINED,
-                            SDL_WINDOWPOS_UNDEFINED, gWinW, gWinH,
-                            SDL_WINDOW_OPENGL | SDL_WINDOW_SHOWN);
-  if (!window) {
-    SDL_GL_ResetAttributes();
-    return true;
-  }
-  glContext = SDL_GL_CreateContext(window);
-  if (!glContext) {
-    SDL_GL_ResetAttributes();
-    glContext = SDL_GL_CreateContext(window);
-  }
-  if (!glContext) {
-    SDL_DestroyWindow(window);
-    window = nullptr;
-    SDL_GL_ResetAttributes();
-    return true;
-  }
-  BenchApplyDesktopFullscreen(window);
-  SDL_GL_SetSwapInterval(0);
-  SDL_GetWindowSize(window, &gWinW, &gWinH);
-  glViewport(0, 0, gWinW, gWinH);
-  glMatrixMode(GL_PROJECTION);
-  glLoadIdentity();
-  glOrtho(0.0, (double)gWinW, (double)gWinH, 0.0, -1.0, 1.0);
-  glMatrixMode(GL_MODELVIEW);
-  glLoadIdentity();
-  glewInit();
-  gCardFontInit = false;
-  gCardFontTex = 0;
-
-  bool quit = false, skip = false;
-  const double start = NowSeconds();
-  for (;;) {
-    const double elapsed = NowSeconds() - start;
-    if (elapsed >= kSceneLoadingSeconds || skip) break;
-    SDL_Event event;
-    while (SDL_PollEvent(&event) != 0) {
-      if (event.type == SDL_QUIT) quit = true;
-      if (event.type == SDL_KEYDOWN) {
-        const SDL_Keycode key = event.key.keysym.sym;
-        if (key == SDLK_ESCAPE || key == SDLK_RETURN || key == SDLK_SPACE)
-          skip = true;
-      }
-    }
-    if (quit) break;
-    DrawLoadingCard(sceneNo, sceneCount, title, ar, ag, ab, elapsed);
-    SDL_GL_SwapWindow(window);
-    SDL_Delay(1);
-  }
-
-  SDL_GL_DeleteContext(glContext);
-  glContext = nullptr;
-  SDL_DestroyWindow(window);
-  window = nullptr;
-  // Destroying the loading window queues a focus-lost event for it. Drop all
-  // queued events now; otherwise the scene that starts next would read that
-  // stale event and open its pause menu at frame one.
-  SDL_PumpEvents();
-  SDL_FlushEvents(SDL_FIRSTEVENT, SDL_LASTEVENT);
-  SDL_GL_ResetAttributes();   // the scene asks for its own 3.3 core attributes
-  gCardFontInit = false;
-  gCardFontTex = 0;
-  return !quit;
-}
-
 // ------------------------------------------------------------------ console
 // Windows -mwindows builds are GUI-subsystem programs: launched from cmd they
 // have no console and printf/fprintf go nowhere. Attach to the parent console
@@ -796,8 +642,10 @@ static void PrintHelp(FILE *out) {
 "  folder when it contains shaders/. With no options ElectroBench runs all\n"
 "  three scenes in order at 1280x720 borderless fullscreen, prints per-scene\n"
 "  results, then shows the fused results card. A five-second loading card\n"
-"  (title, scene name and progress bar) comes before each scene; automated\n"
-"  capture runs (--screenshot or --shot-times) skip it.\n"
+"  (title, scene name and progress bar) comes before each scene. It compiles\n"
+"  the scene shaders, loads its assets and pre-warms it with a hidden scene\n"
+"  frame; the card cannot be skipped with a key. Automated capture runs\n"
+"  (--screenshot or --shot-times) skip the loading card and warm-up.\n"
 "\n"
 "SCENES\n"
 "  1  Armory of the Abyss   60 s  264 MP5s in a helical core above a flooded mirror basin\n"
@@ -866,7 +714,6 @@ static void PrintHelp(FILE *out) {
 "                           per pixel).\n"
 "\n"
 "CONTROLS\n"
-"  ESC                      Loading card: skip the remaining wait.\n"
 "  ESC                      Scene: open the pause menu (Resume / Restart /\n"
 "                           Quit). In the pause menu: resume.\n"
 "  Space                    Scene: pause or resume (same pause menu).\n"
@@ -1016,7 +863,6 @@ int main(int argc, char **argv) {
   if (PoleSceneParseArgs(argc, argv) != EXIT_SUCCESS) return EXIT_FAILURE;
 
   benchpause::SetFocusPause(!autoCapture);
-  const bool showLoading = !autoCapture; // shots start at once, no loading card
 
   if (gShotPath != nullptr) {
     GunSceneSetScreenshot(gShotPath);
@@ -1071,11 +917,6 @@ int main(int argc, char **argv) {
 
   if (gPoleOnly) {
     PoleSceneSetStandalone(true);
-    if (showLoading &&
-        !ShowLoadingScreen(3, 3, "LAIN", 0.95f, 0.78f, 0.46f)) {
-      SDL_Quit();
-      return 0;
-    }
     bool gaveUp = false;
     int rc = RunPoleScene(&gaveUp);
     if (rc == 1) {
@@ -1088,11 +929,6 @@ int main(int argc, char **argv) {
 
   if (gSceneOnly) {
     OceanSceneSetStandalone(true);
-    if (showLoading &&
-        !ShowLoadingScreen(2, 3, "DUSK OCEAN", 0.36f, 0.76f, 1.00f)) {
-      SDL_Quit();
-      return 0;
-    }
     bool gaveUp = false;
     int rc = RunOceanScene(&gaveUp);
     if (rc == 1) {
@@ -1112,11 +948,6 @@ int main(int argc, char **argv) {
     // ---- scene 1: the range -----------------------------------------------
     std::printf("Scene 1/3 : Armory of the Abyss (GL 3.3)\n");
     std::fflush(stdout);
-    if (showLoading &&
-        !ShowLoadingScreen(1, 3, "ARMORY OF THE ABYSS", 1.00f, 0.62f, 0.28f)) {
-      SDL_Quit();
-      return 0;
-    }
     GunSceneSetStandalone(gOgOnly);
     bool gaveUpGun = false;
     int rcGun = RunGunScene(&gaveUpGun);
@@ -1137,11 +968,6 @@ int main(int argc, char **argv) {
     bool gaveUp = false;
     std::printf("Scene 2/3 : Dusk Ocean (GL 3.3)\n");
     std::fflush(stdout);
-    if (showLoading &&
-        !ShowLoadingScreen(2, 3, "DUSK OCEAN", 0.36f, 0.76f, 1.00f)) {
-      SDL_Quit();
-      return 0;
-    }
     int rc = RunOceanScene(&gaveUp);
     if (rc == 2) return 0;
     if (rc == 0) gFusedTideRan = true;
@@ -1151,11 +977,6 @@ int main(int argc, char **argv) {
     bool gaveUpPole = false;
     std::printf("Scene 3/3 : Lain (GL 3.3)\n");
     std::fflush(stdout);
-    if (showLoading &&
-        !ShowLoadingScreen(3, 3, "LAIN", 0.95f, 0.78f, 0.46f)) {
-      SDL_Quit();
-      return 0;
-    }
     int rcPole = RunPoleScene(&gaveUpPole);
     if (rcPole == 2) return 0;
     if (rcPole == 0) gFusedPoleRan = true;

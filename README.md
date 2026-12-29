@@ -13,8 +13,9 @@ fullscreen is suppressed automatically whenever `--screenshot` or `--width` is g
 headless capture pipeline can still pin the framebuffer exactly.
 
 Each scene starts with a **5-second loading card** (scene number, scene name and a progress bar)
-in its own small GL 2.1 compatibility window; `ESC`, `Enter` or `Space` skips the wait. Automated
-capture runs (`--screenshot` or `--shot-times`) skip the loading card.
+in the scene's own GL 3.3 window. The card compiles the scene shaders, loads the assets and draws
+one hidden warm-up frame before the run starts, and it cannot be skipped with a key. Automated
+capture runs (`--screenshot` or `--shot-times`) skip the loading card and warm-up.
 
 | Scene | Renderer | Contents |
 |---|---|---|
@@ -32,7 +33,6 @@ During a run, `ESC` or `Space` opens the pause menu:
 | `Up` / `Down` (or `W` / `S`), `Enter` | Pick Resume, Restart or Quit |
 | `F12` | Save the current frame as `electrobench-capture-YYYY-MM-DD_HH-MM-SS.png` |
 | `S` (results card) | Save the results card as `electrobench-results-YYYY-MM-DD_HH-MM-SS.png` |
-| `ESC` / `Enter` / `Space` (loading card) | Skip the rest of the 5-second loading wait |
 
 `Resume` continues the run, `Restart` starts the scene clock, statistics and GPU timer from zero, and `Quit` exits. While the menu is open the scene clock stops and the GPU timer is skipped, so paused time does not count in the score. Losing window focus opens the same menu, except in automated capture runs with `--screenshot` or `--shot-times` (there the benchmark keeps running so a capture cannot stall).
 

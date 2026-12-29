@@ -36,6 +36,7 @@ extern bool gWindowedMode;
 Uint32 BenchCreateFullscreenFlag();
 void BenchApplyDesktopFullscreen(SDL_Window *win);
 #include "../lib/hud_font.hxx" // shared smooth HUD font
+#include "../lib/loading_card.hxx"
 // --------------------------------------------------------------- math block
 struct Vec3 {
   float x, y, z;
@@ -252,6 +253,7 @@ static int gFrame = 0, gFps = 0, gFrameAccum = 0;
 static double gFpsTimer = 0.0;
 static double gStartTime = 0.0;
 static bool gQuit = false;
+static bool gWarmRender = false;
 static bool gFusedDone = false;
 static bool gStandaloneScene = false;
 static double gResultsShownAt = 0.0;
@@ -3843,6 +3845,12 @@ static void RenderScene() {
     gGpu.End();
     gGpu.Collect();
   }
+  if (gWarmRender) {
+    // Hidden warm-up frame: the loading card is drawn over it next.
+    lastFrame = -1.0;
+    glBindVertexArray(0);
+    return;
+  }
   RenderHUD();
   if (paused) DrawPauseMenu();
   if (benchpause::TakeCapture()) {
@@ -4152,12 +4160,63 @@ int RunPoleScene(bool *gaveUpOut) {
                 gpuVersion ? gpuVersion : "(unknown)");
   }
 
+  // The loading card runs in this scene's GL 3.3 context. Setup() compiles
+  // the shaders and loads the assets while the card is already on screen,
+  // then one hidden scene frame pre-warms the pipelines. Automated captures
+  // (--screenshot / --shot-times) skip the card and the warm-up.
+  const bool skipLoading = gScreenshotPath != nullptr || !gShotTimes.empty();
+  loading_card::Renderer loadingCard;
+  const bool loadingScreen = !skipLoading && loadingCard.Init();
+  const double loadingStart = loading_card::NowSeconds();
+  if (loadingScreen) {
+    loadingCard.Draw(gWindowWidth, gWindowHeight, 0.35, 3, 3,
+                     "LAIN", 0.95f, 0.78f, 0.46f);
+    SDL_GL_SwapWindow(gWindow);
+  }
+
   Setup();
 
   gStartTime = NowSeconds();
   gFpsTimer = gStartTime;
   gSimTime = 0.0;
   benchpause::ResetAll();
+
+  if (loadingScreen) {
+    gWarmRender = true;
+    gSimTime = 10.0;
+    RenderScene();
+    gWarmRender = false;
+    glFinish();
+    auto onLoadingResize = [](int w, int h) { ChangeSize(w, h); };
+    const bool loaded = loading_card::FinishLoading(
+        loadingCard, gWindow, gWindowWidth, gWindowHeight, loadingStart,
+        3, 3, "LAIN", 0.95f, 0.78f, 0.46f, onLoadingResize);
+    loadingCard.Shutdown();
+    if (!loaded) {
+      SDL_GL_DeleteContext(gContext);
+      SDL_DestroyWindow(gWindow);
+      SDL_Quit();
+      return 2;
+    }
+    gStartTime = NowSeconds();
+    gFpsTimer = gStartTime;
+    gSimTime = 0.0;
+    gSkyEnvLastT = -1e30;
+    gResultsShown = false;
+    gFusedDone = false;
+    gQuit = false;
+    gFrame = 0;
+    gFps = 0;
+    gFrameAccum = 0;
+    gStats.Reset();
+    gGpu.lastMs = 0.0;
+    gGpu.totalMs = 0.0;
+    gGpu.samples = 0;
+    gGpu.head = 0;
+    gGpu.pending = 0;
+    benchpause::ResetAll();
+    SDL_SetWindowTitle(gWindow, gName);
+  }
 
   SDL_Event event;
   while (!gQuit && !gFusedDone) {
