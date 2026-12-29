@@ -2,9 +2,9 @@
 # ElectroBench Makefile
 # Windows (MSYS2), macOS (Homebrew), Linux
 #
-# ONE executable: build/ElectroBench contains ALL THREE scenes (the GL 3.3
-# range in src/scene1.cxx, and the GL 3.3 scenes in src/scene2.cxx and
-# src/scene3.cxx). There is no second binary and no child process: the scene
+# ONE executable: build/ElectroBench contains ALL FOUR scenes (the GL 3.3
+# range in src/scene1.cxx, and the GL 3.3 scenes in src/scene2.cxx,
+# src/scene3.cxx and src/scene4.cxx). There is no second binary and no child process: the scene
 # modules are linked straight into this program and handed the same SDL
 # session by src/main.cxx.
 #
@@ -46,7 +46,7 @@ EMBED_ASM := $(EMBED_DIR)/embedded_assets.S
 ASSET_SOURCES := $(wildcard shaders/*/*) $(wildcard assets/*) $(wildcard assets/*/*)
 
 OBJS := $(OBJDIR)/main.o $(OBJDIR)/scene1.o $(OBJDIR)/scene2.o $(OBJDIR)/scene3.o \
-        $(OBJDIR)/embedded_assets.o
+        $(OBJDIR)/scene4.o $(OBJDIR)/embedded_assets.o
 
 BIN = $(BUILD)/ElectroBench$(STATIC_SUFFIX)
 
@@ -192,7 +192,7 @@ $(OBJDIR)/embedded_assets.o: $(EMBED_ASM) $(EMBED_STAMP) | $(OBJDIR)
 	$(CXX) -c $(EMBED_ASM) -o $@
 
 # ------------------------------------------------------------
-# ElectroBench (the single binary: scenes 1-3)
+# ElectroBench (the single binary: scenes 1-4)
 # ------------------------------------------------------------
 
 $(OBJDIR)/main.o: src/main.cxx lib/card_font.hxx $(EMBED_STAMP) | $(OBJDIR)
@@ -212,9 +212,12 @@ $(OBJDIR)/scene2.o: src/scene2.cxx lib/hud_font.hxx lib/card_font.hxx lib/loadin
 $(OBJDIR)/scene3.o: src/scene3.cxx lib/hud_font.hxx lib/card_font.hxx lib/loading_card.hxx src/post.hxx $(EMBED_STAMP) | $(OBJDIR)
 	$(CXX) $(CPPFLAGS) $(PKG_CFLAGS) $(GLEW_CFLAGS) $(CXXFLAGS) -c $< -o $@
 
+$(OBJDIR)/scene4.o: src/scene4.cxx lib/hud_font.hxx lib/card_font.hxx lib/loading_card.hxx src/post.hxx $(EMBED_STAMP) | $(OBJDIR)
+	$(CXX) $(CPPFLAGS) $(PKG_CFLAGS) $(GLEW_CFLAGS) $(CXXFLAGS) -c $< -o $@
+
 $(BIN): $(OBJS) | $(OBJDIR)
 	@echo "========================================"
-	@echo " Building ElectroBench (all three scenes in one binary)"
+	@echo " Building ElectroBench (all four scenes in one binary)"
 	@echo " Platform: $(PLATFORM)"
 	@echo "========================================"
 ifeq ($(STATIC),1)

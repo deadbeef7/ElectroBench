@@ -3,12 +3,12 @@
 
 **PS : For the Android, PSVITA and PSP versions check here : [ports repo](https://github.com/deadbeef7/ElectroBench-ports)** or the **[ports branch](https://github.com/deadbeef7/ElectroBench/tree/ports)**
 
-ElectroBench is a 60+45+45 second long three-scene benchmark specifically designed to run on old and modern PCs.
-All three scenes use OpenGL 3.3 core, GLSL 3.30, and C++, and make for compilation. It is designed to be a replacement for glmark (even though it is great and I used it before) and maybe 3DMark.
+ElectroBench is a 60+45+45+45 second long four-scene benchmark specifically designed to run on old and modern PCs.
+All four scenes use OpenGL 3.3 core, GLSL 3.30, and C++, and make for compilation. It is designed to be a replacement for glmark (even though it is great and I used it before) and maybe 3DMark.
 
-It ships **one** executable that contains **all three** scenes:
+It ships **one** executable that contains **all four** scenes:
 
-All three scenes present at **1280x720 fullscreen**. Pass `--windowed` to run in a window instead;
+All four scenes present at **1280x720 fullscreen**. Pass `--windowed` to run in a window instead;
 fullscreen is suppressed automatically whenever `--screenshot` or `--width` is given, so the
 headless capture pipeline can still pin the framebuffer exactly.
 
@@ -22,6 +22,7 @@ capture runs (`--screenshot` or `--shot-times`) skip the loading card and warm-u
 | **Scene 1 — Armory of the Abyss** | OpenGL 3.3 core, GLSL 3.30 | **264 MP5s** suspended in a double-helix **helical conveyor core** inside a towering brutalist concrete shaft. |
 | **Scene 2** | OpenGL 3.3 core, pixel-shader workloads | An ocean at dusk (3DMark2001 SE "Pixel Shader" benchmark recreation): a **big rolling sea swell** with tall dark waves and breaking whitecaps, built from a **Phillips-spectrum wave set** with deep-water dispersion, ray-marched **screen-space sea reflections**, and a cloud deck with second-order light transport |
 | **Scene 3** | OpenGL 3.3 core, analytic shaders | A utility corridor with **mixed Japanese utility poles** (spun concrete, steel tube, timber and H-frame pairs), pole transformers, switchgear and a dense wire web, that runs from a **blue afternoon sky with a yellow sun and wind-blown cumulus** down to a **low sun on the horizon** (it sinks along a turning arc but never sets, so the shadows swing round their casters) while the sky turns **orange** and the clouds drift, all under a **physically-based atmosphere** (Rayleigh + Mie, limb-darkened sun disc, billowy cumulus). |
+| **Scene 4 — Cliffhanger** | OpenGL 3.3 core, heavy effects | A snowy mountain airbase in a blizzard: fuel-tank and hangar explosions, white smoke grenades, instanced pine forest with culling and LOD, a GPU-driven snow streak field, a depth-limited volumetric blizzard, dynamic explosion lights, blast shockwave distortion and a snowmobile jump off the cliff at the runway end. |
 
 # Pause menu and screenshots
 
@@ -87,7 +88,7 @@ Dependencies : `make`, `g++`, SDL2, GLEW, GLU (+ dev headers). On Debian/Ubuntu 
 `libsdl2-dev libglew-dev libglu1-mesa-dev`; on Windows use MSYS2 (`pacman -S mingw-w64-x86_64-{gcc,SDL2,glew} make`, not mingw64-make, just `make`); on macOS `brew install sdl2 glew` (you may need `brew install make` for a GNU make).
 
 ```sh
-make            # builds the single ElectroBench binary (all three scenes linked in)
+make            # builds the single ElectroBench binary (all four scenes linked in)
 make run        # builds it and runs it
 ```
 
@@ -191,6 +192,23 @@ shadows turn with it, and the clouds drift across the changing sky.
 
 Controls : `ESC` or `Space` opens the pause menu; `F12` saves a screenshot.
 
+# Scene 4 — Cliffhanger
+
+**Scene 4** is the MW2 "Cliffhanger" tribute, written in **OpenGL 3.3 core**. The camera drops into a
+snowy mountain airbase in a heavy blizzard, sweeps past a fuel depot, hangars, control tower, radar
+station and a pine forest, and follows a snowmobile down the runway and over the cliff at the end.
+Explosions fire white-hot flashes, dark smoke columns, debris and expanding shock fronts; smoke
+grenades lay billowing white clouds that drift with the wind. All surfaces use procedural PBR snow,
+rock, painted metal, concrete and glass with a static 2048 sun shadow map and up to 12 dynamic lights.
+The forest uses CPU frustum culling and near/far instanced LODs, snowmobile tracks carve the terrain
+through a live vertex texture, 48,000 snow streaks are generated on the GPU, and a per-frame
+ray-marched blizzard pass is limited by the scene depth. A final detail: each scene's results card is
+shown for 8 seconds.
+
+Controls : `ESC` or `Space` opens the pause menu; `F12` saves a screenshot.
+
+# Screenshots and capture flags
+
 - `--screenshot FILE --shot-time S` writes a frame straight out of the
   framebuffer, before the buffer swap. This is what the committed screenshots in
   `docs/screenshots/` were made with, they generate PPM files.
@@ -209,6 +227,7 @@ Headless visual-test flags (used to verify the render output in CI-like environm
 ./build/ElectroBench --og-only   --screenshot /tmp/shot.ppm --shot-time 3
 ./build/ElectroBench --scene-only --width 960 --screenshot /tmp/shot.ppm --shot-times 6,20,38
 ./build/ElectroBench --pole-only  --width 960 --screenshot /tmp/shot.ppm --shot-times 2,9
+./build/ElectroBench --cliff-only --width 960 --screenshot /tmp/shot.ppm --shot-times 8,16,34
 ```
 
 # How the score is calculated ?
@@ -253,7 +272,7 @@ History: saved to /home/user/.local/share/deadbeef7/ElectroBench/history.tsv
 
 `--history` prints the saved history and exits: the best run per mode and resolution,
 then the latest runs. A subset run is saved as its own mode (`scenes 1,3`), while a
-single-scene run uses `scene1`, `scene2` or `scene3`.
+single-scene run uses `scene1`, `scene2`, `scene3` or `scene4`.
 
 `--json FILE` writes the finished run to FILE as JSON: version, timestamp, mode,
 average score, resolution, hardware (CPU, threads, RAM, OS, GPU renderer/vendor/driver),
@@ -286,11 +305,12 @@ key press - the layout check that the card's geometry is verified with. Without
 Benchmark Results - Time : 45.0s, Average FPS : 12.4, Score : 308
 ```
 
-# One executable, three scenes
+# One executable, four scenes
 
 Scene selection flags: `--og-only` runs just the Armory of the Abyss,
 `--scene-only` runs just the ocean scene,
 `--pole-only` runs just the power-line scene,
+`--cliff-only` runs just Cliffhanger,
 `--scenes LIST` runs any subset, for example `--scenes 1,3` or `--scenes 2` for the
 ocean alone. A bad list exits with an error.
 
@@ -312,9 +332,9 @@ make
 ```
 (press enter to the first question then press "y" then enter) 
 
-All three scenes are linked into that one binary: `src/scene1.cxx`, `src/scene2.cxx` and
-`src/scene3.cxx` are scene modules (they have no `main()` of their own) that `src/main.cxx` hands the
-same SDL session to. For
+All four scenes are linked into that one binary: `src/scene1.cxx`, `src/scene2.cxx`,
+`src/scene3.cxx` and `src/scene4.cxx` are scene modules (they have no `main()` of their own) that
+`src/main.cxx` hands the same SDL session to. For
 the static build, prefer
 `make STATIC=1`: it passes `-DGLEW_STATIC`, uses `pkg-config --static`, and keeps the static object
 files separate from the normal build. If invoking `g++` directly, use the same define and static

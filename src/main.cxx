@@ -1,10 +1,10 @@
 // ElectroBench -- the harness.
 //
-// This file owns the command line, the three scene entry points and the final
+// This file owns the command line, the four scene entry points and the final
 // results screen. It contains no scene geometry any more: scene 1 now lives in
-// src/scene1.cxx (OpenGL 3.3 core, like scenes 2-3), which is why the only
+// src/scene1.cxx (OpenGL 3.3 core, like scenes 2-4), which is why the only
 // fixed-function code left here is the results card, drawn in its own small
-// OpenGL 2.1 compatibility context after the three scenes have finished.
+// OpenGL 2.1 compatibility context after the four scenes have finished.
 
 #include "../lib/asset_path.hxx"
 #include "../lib/hardware.hxx"
@@ -146,14 +146,24 @@ void PoleSceneSetScreenshot(const char *path);
 void PoleSceneSetShotTime(float t);
 void PoleSceneSetStandalone(bool standalone);
 
+int RunCliffScene(bool *gaveUpOut);            // scene 4 (GL 3.3 cliffhanger)
+extern double gFusedCliffScore;
+extern double gFusedCliffFps;
+int  CliffSceneParseArgs(int argc, char **argv);
+void CliffSceneSetScreenshot(const char *path);
+void CliffSceneSetShotTime(float t);
+void CliffSceneSetStandalone(bool standalone);
+
 bool gTimingsVerbose = false; // read by every scene (see lib/framestats.hxx)
 
 static bool gResultsOnly = false;
 static bool gSceneOnly = false;
 static bool gPoleOnly = false;
+static bool gCliffOnly = false;
 static bool gOgOnly = false;
 static bool gFusedTideRan = false;
 static bool gFusedPoleRan = false;
+static bool gFusedCliffRan = false;
 
 // ------------------------------------------------------------------ results
 // Results card text: the anti-aliased Michroma atlas in
@@ -347,13 +357,15 @@ static void RenderResults(bool savedFlash, const char *savedFile) {
   glClearColor(0.012f, 0.012f, 0.022f, 1.0f);
   glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
-  ResultsRow rows[3] = {
+  ResultsRow rows[4] = {
       {"Scene 1  Abyss", gFusedOgScore, gFusedOgFps,
        gFusedOgScore > 0.0, 1.00f, 0.62f, 0.28f},
       {"Scene 2  Dusk", gFusedTideScore, gFusedTideFps,
        gFusedTideRan, 0.36f, 0.76f, 1.00f},
       {"Scene 3  Lain", gFusedPoleScore, gFusedPoleFps,
        gFusedPoleRan, 0.95f, 0.78f, 0.46f},
+      {"Scene 4  Cliff", gFusedCliffScore, gFusedCliffFps,
+       gFusedCliffRan, 0.72f, 0.84f, 1.00f},
   };
 
   int scenesRan = 0;
@@ -387,9 +399,9 @@ static void RenderResults(bool savedFlash, const char *savedFile) {
   const float cy = 0.5f * (float)gWinH;
 
   // The card is laid out as one centred block: title, score, two explanation
-  // lines, the three score rows, then the key hint. Keeping the block centred
+  // lines, the four score rows, then the key hint. Keeping the block centred
   // keeps the margins balanced at any window height.
-  const float blockH = 500.0f;
+  const float blockH = 546.0f;
   const float top = cy - 0.5f * blockH;
 
   const float titleTrack = 0.16f;
@@ -423,8 +435,8 @@ static void RenderResults(bool savedFlash, const char *savedFile) {
   const float barH = 18.0f;
   const float valueX = barX + barW + 26.0f;
   const float rowPx = 22.0f;
-  for (int i = 0; i < 3; i++) {
-    const float y = top + 180.0f + (float)i * 46.0f;
+  for (int i = 0; i < 4; i++) {
+    const float y = top + 172.0f + (float)i * 40.0f;
     const float rowTextY = CardYCaps(y + 11.0f, rowPx);
     const ResultsRow &row = rows[i];
     glColor4f(0.60f, 0.72f, 0.82f, 1.0f);
@@ -449,11 +461,11 @@ static void RenderResults(bool savedFlash, const char *savedFile) {
   // the raw per-frame time series each scene handed over when it finished.
   {
     const float cardW = 796.0f;
-    const float gap = 18.0f;
-    const float panelW = (cardW - 2.0f * gap) / 3.0f;
-    const float panelY = top + 330.0f;
-    const float panelH = 92.0f;
-    for (int i = 0; i < 3; i++) {
+    const float gap = 14.0f;
+    const float panelW = (cardW - 3.0f * gap) / 4.0f;
+    const float panelY = top + 368.0f;
+    const float panelH = 86.0f;
+    for (int i = 0; i < 4; i++) {
       const float px = cx - 0.5f * cardW + (float)i * (panelW + gap);
       const ResultsRow &row = rows[i];
       const std::vector<float> &series = runreport::frameSeries()[i];
@@ -466,8 +478,8 @@ static void RenderResults(bool savedFlash, const char *savedFile) {
       }
       glColor4f(row.ran ? 0.74f : 0.40f, row.ran ? 0.82f : 0.44f,
                 row.ran ? 0.90f : 0.50f, 1.0f);
-      const float titlePx = CardFitPx(title, 16.0f, panelW);
-      CardText(px, top + 306.0f, title, titlePx);
+      const float titlePx = CardFitPx(title, 15.0f, panelW);
+      CardText(px, top + 346.0f, title, titlePx);
       if (row.ran && !series.empty()) {
         DrawFrameGraph(px, panelY, panelW, panelH, series, row.r, row.g, row.b);
       } else {
@@ -480,13 +492,13 @@ static void RenderResults(bool savedFlash, const char *savedFile) {
 
   glColor4f(savedFlash ? 0.55f : 0.38f, savedFlash ? 0.90f : 0.48f,
              savedFlash ? 0.55f : 0.55f, 1.0f);
-  CardText(cx - CardTextWidth(hint, 19.0f) * 0.5f, top + 446.0f, hint, 19.0f);
+  CardText(cx - CardTextWidth(hint, 19.0f) * 0.5f, top + 478.0f, hint, 19.0f);
   if (savedFlash && savedFile != nullptr) {
     char savedMsg[320];
     std::snprintf(savedMsg, sizeof(savedMsg), "%s written", savedFile);
     glColor4f(0.55f, 0.90f, 0.60f, 1.0f);
     const float sPx = CardFitPx(savedMsg, 16.0f, 0.90f * (float)gWinW);
-    CardText(cx - CardTextWidth(savedMsg, sPx) * 0.5f, top + 472.0f,
+    CardText(cx - CardTextWidth(savedMsg, sPx) * 0.5f, top + 506.0f,
              savedMsg, sPx);
   }
 
@@ -632,7 +644,7 @@ static void EnsureConsoleOutput() {}
 // --------------------------------------------------------------------- help
 static void PrintHelp(FILE *out) {
   std::fputs(
-"ElectroBench - a three-scene OpenGL 3.3 benchmark for old and modern PCs.\n"
+"ElectroBench - a four-scene OpenGL 3.3 benchmark for old and modern PCs.\n"
 "\n"
 "USAGE\n"
 "  ElectroBench [options]\n"
@@ -640,7 +652,7 @@ static void PrintHelp(FILE *out) {
 "  Run from the repository root (or a folder with shaders/ and assets/) so the\n"
 "  shaders and models are found; the current folder wins over the executable\n"
 "  folder when it contains shaders/. With no options ElectroBench runs all\n"
-"  three scenes in order at 1280x720 borderless fullscreen, prints per-scene\n"
+"  four scenes in order at 1280x720 borderless fullscreen, prints per-scene\n"
 "  results, then shows the fused results card. A five-second loading card\n"
 "  (title, scene name and progress bar) comes before each scene. It compiles\n"
 "  the scene shaders, loads its assets and pre-warms it with a hidden scene\n"
@@ -651,16 +663,18 @@ static void PrintHelp(FILE *out) {
 "  1  Armory of the Abyss   60 s  264 MP5s in a helical core above a flooded mirror basin\n"
 "  2  Dusk Ocean            45 s  ocean, sky reflections and cloud light transport\n"
 "  3  Lain                  45 s  power-line corridor under a sun that lowers to an afterglow\n"
+"  4  Cliffhanger           45 s  snowy mountain airbase, explosions, smoke and a cliff jump\n"
 "\n"
 "OPTIONS\n"
 "  Help\n"
 "    -h, --help             Show this help text and exit.\n"
 "\n"
 "  Scene selection\n"
-"    (no flag)              Run scenes 1, 2 and 3, then show the fused results card.\n"
+"    (no flag)              Run scenes 1-4, then show the fused results card.\n"
 "    --og-only              Run only scene 1 (Armory of the Abyss), then exit.\n"
 "    --scene-only           Run only scene 2 (Dusk Ocean), then exit.\n"
 "    --pole-only            Run only scene 3 (Lain), then exit.\n"
+"    --cliff-only           Run only scene 4 (Cliffhanger), then exit.\n"
 "    --scenes LIST          Run only the listed scenes in order, e.g.\n"
 "                           --scenes 1,3 runs scenes 1 and 3 and shows the\n"
 "                           results card for that set.\n"
@@ -763,8 +777,10 @@ static void PrintHelp(FILE *out) {
 "  ElectroBench --og-only --screenshot shot.ppm --shot-time 6\n"
 "  ElectroBench --scene-only --width 960 --screenshot frame.ppm --shot-times 6,20,38\n"
 "  ElectroBench --pole-only --width 1280 --screenshot shot.ppm --shot-times 6,30,36\n"
+"  ElectroBench --cliff-only --width 960 --screenshot cliff.ppm --shot-times 8,16,34\n"
 "  ElectroBench --results-only --screenshot results.png\n"
 "  ElectroBench --scenes 1,3\n"
+"  ElectroBench --scenes 4\n"
 "  ElectroBench --history\n"
 "  ElectroBench --help\n",
       out);
@@ -804,6 +820,8 @@ int main(int argc, char **argv) {
       gSceneOnly = true;
     } else if (arg == "--pole-only") {
       gPoleOnly = true;
+    } else if (arg == "--cliff-only") {
+      gCliffOnly = true;
     } else if (arg == "--trace-assets") {
       assetTraceFlag() = true;
     } else if (arg == "--timings") {
@@ -815,7 +833,7 @@ int main(int argc, char **argv) {
       int mask = 0;
       bool ok = *list != '\0';
       for (const char *p = list; *p && ok;) {
-        if (*p < '1' || *p > '3') {
+        if (*p < '1' || *p > '4') {
           ok = false;
           break;
         }
@@ -861,6 +879,7 @@ int main(int argc, char **argv) {
   if (GunSceneParseArgs(argc, argv) != EXIT_SUCCESS) return EXIT_FAILURE;
   if (OceanSceneParseArgs(argc, argv) != EXIT_SUCCESS) return EXIT_FAILURE;
   if (PoleSceneParseArgs(argc, argv) != EXIT_SUCCESS) return EXIT_FAILURE;
+  if (CliffSceneParseArgs(argc, argv) != EXIT_SUCCESS) return EXIT_FAILURE;
 
   benchpause::SetFocusPause(!autoCapture);
 
@@ -868,9 +887,11 @@ int main(int argc, char **argv) {
     GunSceneSetScreenshot(gShotPath);
     OceanSceneSetScreenshot(gShotPath);
     PoleSceneSetScreenshot(gShotPath);
+    CliffSceneSetScreenshot(gShotPath);
     GunSceneSetShotTime(gShotTime);
     OceanSceneSetShotTime(gShotTime);
     PoleSceneSetShotTime(gShotTime);
+    CliffSceneSetShotTime(gShotTime);
   }
 
   std::printf("ElectroBench version 0.9 build aghhh IDK HOW MUCH BUILDS (Release) (2026-12-25)\n");
@@ -878,12 +899,12 @@ int main(int argc, char **argv) {
   {
     static const char *kKey[] = {
         "shaders/armory/uzi_frag.glsl", "shaders/dusk/sea_frag.glsl",
-        "shaders/lain/object_frag.glsl"};
+        "shaders/lain/object_frag.glsl", "shaders/cliff/surface_frag.glsl"};
     char *b = SDL_GetBasePath();
     std::printf("Assets: exe dir %s| cwd wins over the exe dir when it has shaders/\n",
                 b ? b : "(unknown)");
     SDL_free(b);
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < 4; i++) {
       const std::string resolved = resolveAssetPath(kKey[i]);
       const char *where = assetFileExists(resolved) ? resolved.c_str()
                                                     : "(embedded in executable)";
@@ -907,11 +928,26 @@ int main(int argc, char **argv) {
     gFusedPoleRan = true;
     gFusedPoleScore = 907.0;
     gFusedPoleFps = 24.3;
+    gFusedCliffRan = true;
+    gFusedCliffScore = 688.0;
+    gFusedCliffFps = 18.5;
     runreport::seedSampleForLayout();
     std::string defaultResults =
         std::string("electrobench-results-") + runreport::fileStamp() + ".png";
     RunResultsScreen(gShotPath != nullptr ? gShotPath : defaultResults.c_str());
     SDL_Quit();
+    return 0;
+  }
+
+  if (gCliffOnly) {
+    CliffSceneSetStandalone(true);
+    bool gaveUp = false;
+    int rc = RunCliffScene(&gaveUp);
+    if (rc == 1) {
+      std::fprintf(stderr, "ElectroBench: no OpenGL 3.3 core context on this device - "
+                           "the cliffhanger (scene 4) scene cannot run here\n");
+      return EXIT_FAILURE;
+    }
     return 0;
   }
 
@@ -939,14 +975,15 @@ int main(int argc, char **argv) {
     return 0;
   }
 
-  // --scenes picks a subset; no flag runs all three.
+  // --scenes picks a subset; no flag runs all four.
   const bool runGun = scenesMask ? (scenesMask & 1) != 0 : true;
   const bool runOcean = scenesMask ? (scenesMask & 2) != 0 : true;
   const bool runPole = scenesMask ? (scenesMask & 4) != 0 : true;
+  const bool runCliff = scenesMask ? (scenesMask & 8) != 0 : true;
 
   if (runGun) {
     // ---- scene 1: the range -----------------------------------------------
-    std::printf("Scene 1/3 : Armory of the Abyss (GL 3.3)\n");
+    std::printf("Scene 1/4 : Armory of the Abyss (GL 3.3)\n");
     std::fflush(stdout);
     GunSceneSetStandalone(gOgOnly);
     bool gaveUpGun = false;
@@ -966,7 +1003,7 @@ int main(int argc, char **argv) {
   // ---- scenes 2-3, each recreating the window with a GL 3.3 core context --
   if (runOcean) {
     bool gaveUp = false;
-    std::printf("Scene 2/3 : Dusk Ocean (GL 3.3)\n");
+    std::printf("Scene 2/4 : Dusk Ocean (GL 3.3)\n");
     std::fflush(stdout);
     int rc = RunOceanScene(&gaveUp);
     if (rc == 2) return 0;
@@ -975,23 +1012,33 @@ int main(int argc, char **argv) {
 
   if (runPole) {
     bool gaveUpPole = false;
-    std::printf("Scene 3/3 : Lain (GL 3.3)\n");
+    std::printf("Scene 3/4 : Lain (GL 3.3)\n");
     std::fflush(stdout);
     int rcPole = RunPoleScene(&gaveUpPole);
     if (rcPole == 2) return 0;
     if (rcPole == 0) gFusedPoleRan = true;
   }
 
+  if (runCliff) {
+    bool gaveUpCliff = false;
+    std::printf("Scene 4/4 : Cliffhanger (GL 3.3)\n");
+    std::fflush(stdout);
+    int rcCliff = RunCliffScene(&gaveUpCliff);
+    if (rcCliff == 2) return 0;
+    if (rcCliff == 0) gFusedCliffRan = true;
+  }
+
   std::printf("Fused Results");
   if (runGun) std::printf(" - Abyss : %.0f", gFusedOgScore);
   if (runOcean) std::printf(" - Ocean : %.0f", gFusedTideScore);
   if (runPole) std::printf(" - Power lines : %.0f", gFusedPoleScore);
+  if (runCliff) std::printf(" - Cliffhanger : %.0f", gFusedCliffScore);
   std::printf("\n");
   std::fflush(stdout);
   {
     double fusedScore = 0.0;
     int fusedRan = 0;
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < runreport::kSceneCount; i++) {
       if (!runreport::results()[i].ran) continue;
       fusedScore += runreport::results()[i].score;
       fusedRan++;
@@ -999,17 +1046,19 @@ int main(int argc, char **argv) {
     if (fusedRan > 0) {
       fusedScore /= fusedRan;
       // History mode names the scene set, so a subset compares only with
-      // earlier runs of the same set (one scene uses scene1/2/3).
+      // earlier runs of the same set (one scene uses scene1/2/3/4).
       std::string mode;
-      if (runGun && runOcean && runPole) {
+      const int sceneCount = (int)runGun + (int)runOcean + (int)runPole + (int)runCliff;
+      if (runGun && runOcean && runPole && runCliff) {
         mode = "all";
-      } else if (runGun + runOcean + runPole == 1) {
-        mode = runGun ? "scene1" : (runOcean ? "scene2" : "scene3");
+      } else if (sceneCount == 1) {
+        mode = runGun ? "scene1" : (runOcean ? "scene2" : (runPole ? "scene3" : "scene4"));
       } else {
         std::string list;
         if (runGun) list += "1";
         if (runOcean) { if (!list.empty()) list += ","; list += "2"; }
         if (runPole) { if (!list.empty()) list += ","; list += "3"; }
+        if (runCliff) { if (!list.empty()) list += ","; list += "4"; }
         mode = "scenes " + list;
       }
       runreport::finalizeRun(mode.c_str(), fusedScore);

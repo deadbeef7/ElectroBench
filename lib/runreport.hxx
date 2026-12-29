@@ -30,14 +30,16 @@ struct SceneResult {
   size_t frames = 0;
 };
 
-inline std::array<SceneResult, 3> &results() {
-  static std::array<SceneResult, 3> r;
+inline constexpr int kSceneCount = 4;
+
+inline std::array<SceneResult, kSceneCount> &results() {
+  static std::array<SceneResult, kSceneCount> r;
   return r;
 }
 
 // Frame times in seconds, one entry per frame, as recorded by each scene.
-inline std::array<std::vector<float>, 3> &frameSeries() {
-  static std::array<std::vector<float>, 3> s;
+inline std::array<std::vector<float>, kSceneCount> &frameSeries() {
+  static std::array<std::vector<float>, kSceneCount> s;
   return s;
 }
 
@@ -72,22 +74,24 @@ inline std::string &comparePrevTime() {
 }
 
 inline const char *sceneKey(int i) {
-  static const char *k[] = {"scene1", "scene2", "scene3"};
-  return (i >= 0 && i < 3) ? k[i] : "?";
+  static const char *k[] = {"scene1", "scene2", "scene3", "scene4"};
+  return (i >= 0 && i < kSceneCount) ? k[i] : "?";
 }
 inline const char *sceneName(int i) {
-  static const char *k[] = {"Armory of the Abyss", "Dusk Ocean", "Lain"};
-  return (i >= 0 && i < 3) ? k[i] : "?";
+  static const char *k[] = {"Armory of the Abyss", "Dusk Ocean", "Lain", "Cliffhanger"};
+  return (i >= 0 && i < kSceneCount) ? k[i] : "?";
 }
 inline const char *sceneLabel(int i) {
-  static const char *k[] = {"Scene 1  Abyss", "Scene 2  Ocean", "Scene 3  Lain"};
-  return (i >= 0 && i < 3) ? k[i] : "?";
+  static const char *k[] = {"Scene 1  Abyss", "Scene 2  Ocean", "Scene 3  Lain",
+                           "Scene 4  Cliff"};
+  return (i >= 0 && i < kSceneCount) ? k[i] : "?";
 }
 inline const char *modeLabel(const std::string &mode) {
   if (mode == "all") return "all-scenes";
   if (mode == "scene1") return "scene 1";
   if (mode == "scene2") return "scene 2";
   if (mode == "scene3") return "scene 3";
+  if (mode == "scene4") return "scene 4";
   return mode.c_str();
 }
 
@@ -97,7 +101,7 @@ inline const char *modeLabel(const std::string &mode) {
 inline void recordSceneResult(int idx, double score, double fps,
                               const framestats::Stats &stats,
                               framestats::GpuTimer &gpu, int width, int height) {
-  if (idx < 0 || idx >= 3) return;
+  if (idx < 0 || idx >= kSceneCount) return;
   SceneResult &r = results()[idx];
   r.ran = true;
   r.score = score;
@@ -170,19 +174,19 @@ struct HistoryEntry {
   std::string time, mode, gpu;
   double score = 0.0;
   int width = 0, height = 0;
-  double s[3] = {0.0, 0.0, 0.0};
-  double f[3] = {0.0, 0.0, 0.0};
+  double s[4] = {0.0, 0.0, 0.0, 0.0};
+  double f[4] = {0.0, 0.0, 0.0, 0.0};
 };
 
-// Tab-separated: time, mode, width, height, score, s1score, s1fps, s2score,
-// s2fps, s3score, s3fps, gpu
+// Tab-separated: time, mode, width, height, score, then score/FPS pairs for
+// each scene, gpu, then the scene 4 pair (appended so old rows still decode).
 inline std::string encodeEntry(const HistoryEntry &e) {
-  char buf[512];
+  char buf[640];
   std::snprintf(buf, sizeof(buf),
-                "%s\t%s\t%d\t%d\t%.2f\t%.2f\t%.2f\t%.2f\t%.2f\t%.2f\t%.2f\t%s",
+                "%s\t%s\t%d\t%d\t%.2f\t%.2f\t%.2f\t%.2f\t%.2f\t%.2f\t%.2f\t%s\t%.2f\t%.2f",
                 sanitizeField(e.time).c_str(), e.mode.c_str(), e.width, e.height,
                 e.score, e.s[0], e.f[0], e.s[1], e.f[1], e.s[2], e.f[2],
-                sanitizeField(e.gpu).c_str());
+                sanitizeField(e.gpu).c_str(), e.s[3], e.f[3]);
   return buf;
 }
 
@@ -211,6 +215,10 @@ inline bool decodeEntry(const std::string &line, HistoryEntry &e) {
   e.s[2] = std::atof(f[9].c_str());
   e.f[2] = std::atof(f[10].c_str());
   e.gpu = f[11];
+  if (f.size() >= 14) {
+    e.s[3] = std::atof(f[12].c_str());
+    e.f[3] = std::atof(f[13].c_str());
+  }
   return true;
 }
 
@@ -305,7 +313,7 @@ inline void writeJson(const char *path, const HistoryEntry &cur,
   o << "    \"gpuVersion\": \"" << jsonEscape(g.known ? g.version : "") << "\"\n";
   o << "  },\n";
   o << "  \"scenes\": {\n";
-  for (int i = 0; i < 3; i++) {
+  for (int i = 0; i < kSceneCount; i++) {
     const SceneResult &r = results()[i];
     o << "    \"" << sceneKey(i) << "\": {\"name\": \"" << sceneName(i)
       << "\", \"ran\": " << (r.ran ? "true" : "false")
@@ -315,7 +323,7 @@ inline void writeJson(const char *path, const HistoryEntry &cur,
       << ", \"low1Fps\": " << r.lowFps << ", \"p99Ms\": " << r.p99Ms
       << ", \"p99_9Ms\": " << r.p999Ms << ", \"gpuMs\": " << r.gpuMs
       << ", \"gpuFrames\": " << r.gpuFrames << "}"
-      << (i < 2 ? "," : "") << "\n";
+      << (i < kSceneCount - 1 ? "," : "") << "\n";
   }
   o << "  },\n";
   if (prev) {
@@ -355,7 +363,7 @@ inline void finalizeRun(const char *mode, double headlineScore) {
   cur.score = headlineScore;
   const hardware::GpuInfo &g = hardware::gpu();
   cur.gpu = g.known ? (g.renderer + " | " + g.version) : "";
-  for (int i = 0; i < 3; i++) {
+  for (int i = 0; i < kSceneCount; i++) {
     if (!results()[i].ran) continue;
     cur.s[i] = results()[i].score;
     cur.f[i] = results()[i].fps;
@@ -439,9 +447,9 @@ inline void printHistory(FILE *out) {
     const HistoryEntry &e = entries[i];
     std::fprintf(out,
                  "  %s  %-12s %4dx%-4d  %8.0f  [scene 1 %.0f, scene 2 %.0f, "
-                 "scene 3 %.0f]\n",
+                 "scene 3 %.0f, scene 4 %.0f]\n",
                  e.time.c_str(), modeLabel(e.mode), e.width, e.height, e.score,
-                 e.s[0], e.s[1], e.s[2]);
+                 e.s[0], e.s[1], e.s[2], e.s[3]);
   }
   if (entries.size() > kShown)
     std::fprintf(out, "  ... %zu older run(s) not shown\n", entries.size() - kShown);
@@ -450,9 +458,9 @@ inline void printHistory(FILE *out) {
 // Fixed sample data for --results-only: exercises the results-card layout
 // (comparison line and frame-time graphs) without running the scenes.
 inline void seedSampleForLayout() {
-  const double scores[3] = {1234.0, 421.0, 907.0};
-  const double fps[3] = {61.2, 9.6, 24.3};
-  for (int i = 0; i < 3; i++) {
+  const double scores[4] = {1234.0, 421.0, 907.0, 688.0};
+  const double fps[4] = {61.2, 9.6, 24.3, 18.5};
+  for (int i = 0; i < kSceneCount; i++) {
     SceneResult &r = results()[i];
     r.ran = true;
     r.score = scores[i];

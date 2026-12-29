@@ -147,6 +147,10 @@ uniform float uAberration;
 uniform float uVignette;
 uniform float uGrain;
 uniform float uFlare;
+uniform float uAspect;
+uniform int   uShockCount;
+uniform vec4  uShock[8];     // centre uv, radius (uv y units), strength
+uniform vec2  uMotionBlur;  // screen-space blur offset at frame edge
 
 // ACES filmic RRT+ODT fit (Stephen Hill): linear sRGB in, display-referred
 // linear out. Every pass shares this curve, which is the point -- the old
@@ -187,26 +191,56 @@ float Hash(vec2 p) {
     return fract((q.x + q.y) * q.z);
 }
 
-void main() {
-    vec2 uv = vUv;
-
+vec3 SampleHdr(vec2 uv, float aberration) {
     // Lateral chromatic aberration: a real lens focuses red and blue at
     // slightly different distances, so the error grows with the square of the
     // radius and is zero at the centre. Sampling the HDR buffer per channel
     // (before the tone curve) keeps it a refraction, not a colour shift.
-    //
-    // The offset is |dir| * r2 * uAberration of the frame width, so at the
-    // corner it is 0.35 * uAberration, so 0.009 is 2.2 px at 720p -- the top of
-    // the 0.1-0.3% of frame width a real fast lens produces, enough to soften a
-    // hard wire edge without ever resolving into three images. The 0.55 this
-    // started at separated the channels by 19% of the frame.
     vec2 dir = uv - 0.5;
     float r2 = dot(dir, dir);
-    vec2 off = dir * r2 * uAberration;
+    vec2 off = dir * r2 * aberration;
+    vec3 c;
+    c.r = texture(uHdr, uv + off).r;
+    c.g = texture(uHdr, uv).g;
+    c.b = texture(uHdr, uv - off).b;
+    return c;
+}
+
+void main() {
+    vec2 uv = vUv;
+    vec2 sampleUv = uv;
+    vec2 dir = uv - 0.5;
+
+    // Optional blast shock fronts: each active explosion pushes a thin radial
+    // ring of screen pixels outward, like the pressure wave bending light.
+    if (uShockCount > 0) {
+        for (int i = 0; i < uShockCount; i++) {
+            vec2 c = uShock[i].xy;
+            float rad = uShock[i].z;
+            float str = uShock[i].w;
+            vec2 dv = uv - c;
+            dv.x *= uAspect;
+            float d = length(dv) + 1e-5;
+            float w = 0.030 + rad * 0.050;
+            float rq = (d - rad) / w;
+            float ring = exp(-rq * rq);
+            sampleUv += (dv / d) * ring * str * vec2(1.0 / uAspect, 1.0);
+        }
+    }
+
+    // Optional scene motion blur: five HDR taps along the camera's velocity.
     vec3 hdr;
-    hdr.r = texture(uHdr, uv + off).r;
-    hdr.g = texture(uHdr, uv).g;
-    hdr.b = texture(uHdr, uv - off).b;
+    if (dot(uMotionBlur, uMotionBlur) > 1e-10) {
+        hdr = vec3(0.0);
+        for (int i = 0; i < 5; i++) {
+            vec2 su = clamp(sampleUv + uMotionBlur * (float(i) / 4.0 - 0.5),
+                            vec2(0.001), vec2(0.999));
+            hdr += SampleHdr(su, uAberration);
+        }
+        hdr /= 5.0;
+    } else {
+        hdr = SampleHdr(sampleUv, uAberration);
+    }
 
     // Bloom (the scene's own HDR values, thresholded and blurred) and a thin
     // lens-ghost train mirrored through the frame centre, the way a bright
@@ -275,6 +309,10 @@ struct Settings {
   float flare = 1.0f;
   float threshold = 1.0f;
   float knee = 0.55f;
+  int shockCount = 0;          // 0..8 active blast shock fronts
+  float shock[8][4] = {};      // centre uv, radius, strength
+  float blurX = 0.0f;          // optional screen-space motion blur vector
+  float blurY = 0.0f;
 };
 
 struct Pipeline {
@@ -316,6 +354,8 @@ struct Pipeline {
   GLint locFinalBloomStrength = -1, locFinalTime = -1;
   GLint locFinalAberration = -1, locFinalVignette = -1;
   GLint locFinalGrain = -1, locFinalFlare = -1;
+  GLint locFinalAspect = -1, locFinalShockCount = -1, locFinalShock = -1;
+  GLint locFinalMotionBlur = -1;
 };
 
 inline GLuint CompileStage(GLenum type, const char *src, const char *label) {
@@ -556,6 +596,10 @@ inline bool Init(Pipeline &p, int w, int h, int samples = 4) {
   p.locFinalVignette = glGetUniformLocation(p.progFinal, "uVignette");
   p.locFinalGrain = glGetUniformLocation(p.progFinal, "uGrain");
   p.locFinalFlare = glGetUniformLocation(p.progFinal, "uFlare");
+  p.locFinalAspect = glGetUniformLocation(p.progFinal, "uAspect");
+  p.locFinalShockCount = glGetUniformLocation(p.progFinal, "uShockCount");
+  p.locFinalShock = glGetUniformLocation(p.progFinal, "uShock[0]");
+  p.locFinalMotionBlur = glGetUniformLocation(p.progFinal, "uMotionBlur");
   if (!p.emptyVao) glGenVertexArrays(1, &p.emptyVao);
   if (!p.fullscreenEbo) {
     // Indexed fullscreen triangle so every pass draws through the instanced
@@ -692,6 +736,12 @@ inline void End(Pipeline &p, const Settings &s, float timeSeconds) {
   glUniform1f(p.locFinalVignette, s.vignette);
   glUniform1f(p.locFinalGrain, s.grain);
   glUniform1f(p.locFinalFlare, s.flare);
+  glUniform1f(p.locFinalAspect, (float)p.width / (float)(p.height > 0 ? p.height : 1));
+  const int shockCount = s.shockCount < 0 ? 0 : (s.shockCount > 8 ? 8 : s.shockCount);
+  glUniform1i(p.locFinalShockCount, shockCount);
+  if (shockCount > 0)
+    glUniform4fv(p.locFinalShock, shockCount, &s.shock[0][0]);
+  glUniform2f(p.locFinalMotionBlur, s.blurX, s.blurY);
   glDrawElementsInstanced(GL_TRIANGLES, 3, GL_UNSIGNED_INT, nullptr, 1);
   glBindVertexArray(0);
 
