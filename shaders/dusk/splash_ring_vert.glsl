@@ -2,13 +2,13 @@
 
 // Foam ribbon left by an impact. The unit grid is laid on the water and every
 // vertex is pushed onto the wave surface, so the foam rides the swell instead
-// of floating on a flat disc.
+// of floating on a flat disc. One instance per ring patch.
 
 layout(location = 0) in vec2 aCorner;
+layout(location = 1) in vec4 iCenterRadius; // xyz = centre, w = radius
+layout(location = 2) in vec4 iStyleAlpha;   // x = style, y = alpha
 
 uniform mat4  uViewProj;
-uniform vec3  uCenter;
-uniform float uRadius;
 uniform float uTime;
 uniform vec3  uEyePos;
 uniform float uGridCell;
@@ -23,6 +23,8 @@ uniform float uWavePhase[WAVE_COUNT];
 out vec2  vUV;
 out float vR;
 out vec3  vWorld;
+flat out float vStyle;
+flat out float vAlpha;
 
 const float kWavePixelAngle = 0.0018;
 
@@ -46,11 +48,13 @@ float waveHeight(vec2 p, float t, float dist) {
 }
 
 void main() {
-    vec2 xz = uCenter.xz + aCorner * uRadius;
+    vec2 xz = iCenterRadius.xz + aCorner * iCenterRadius.w;
     float dist = length(xz - uEyePos.xz);
     vec3 p = vec3(xz.x, waveHeight(xz, uTime, dist) + 0.05, xz.y);
     vUV = aCorner;
     vR = length(aCorner);
     vWorld = p;
+    vStyle = iStyleAlpha.x;
+    vAlpha = iStyleAlpha.y;
     gl_Position = uViewProj * vec4(p, 1.0);
 }

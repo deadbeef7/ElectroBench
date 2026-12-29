@@ -228,8 +228,12 @@ static const Vec3 kShadowMin{-140.0f, 0.0f, -120.0f};
 static const Vec3 kShadowMax{140.0f, 40.0f, 360.0f};
 static GLuint gShadowFbo = 0, gShadowTex = 0, gShadowProg = 0;
 static GLuint gShadowVao = 0, gShadowIbo = 0;
+static GLint gShadowLightVpLoc = -1;
 static int gShadowTexSize = 0, gShadowIndexCount = 0;
 static bool gShadowReady = false;
+static bool gShadowLastSunValid = false;
+static Vec3 gShadowLastSun{0.0f, 0.0f, 0.0f};
+static double gSkyEnvLastT = -1e30;
 static Mat4 gLightVP;
 static float gShadowTexelWorld = kShadowTexelTarget, gShadowBias = 0.0f;
 static float gShadowNear = 0.0f, gShadowFar = 1.0f; // light-space depth range
@@ -3252,8 +3256,8 @@ static void BuildSkyMesh() {
   glBindVertexArray(0);
 }
 
-static GLuint gHudVao = 0, gHudVbo = 0;
-static int gHudVertexFloats = 0;
+static GLuint gHudVao = 0, gHudVbo = 0, gHudEbo = 0, gHudInstVbo = 0;
+static size_t gHudInstCapacity = 0;
 
 static void BuildFontAtlas() {
   gFontTex = LoadHudFontTexture();
@@ -3266,11 +3270,17 @@ static float TextWidth(const char *text, float scale) {
 static void RenderText(float x, float y, const char *text, float scale = 2.0f) {
   static std::vector<float> buf;
   buf.clear();
-  HudFontBuildQuads(buf, x, y, text, scale);
-  gHudVertexFloats = (int)buf.size();
-  if (!gHudVertexFloats) return;
-  glBindBuffer(GL_ARRAY_BUFFER, gHudVbo);
-  glBufferData(GL_ARRAY_BUFFER, buf.size() * sizeof(float), buf.data(), GL_DYNAMIC_DRAW);
+  HudFontBuildInstances(buf, x, y, text, scale);
+  const GLsizei instances = (GLsizei)(buf.size() / 8);
+  if (!instances) return;
+  glBindBuffer(GL_ARRAY_BUFFER, gHudInstVbo);
+  const size_t bytes = buf.size() * sizeof(float);
+  if (bytes > gHudInstCapacity) {
+    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)bytes, buf.data(), GL_DYNAMIC_DRAW);
+    gHudInstCapacity = bytes;
+  } else {
+    glBufferSubData(GL_ARRAY_BUFFER, 0, (GLsizeiptr)bytes, buf.data());
+  }
   glUseProgram(gHudProg.handle);
   glUniform2f(gHudProg.loc("uResolution"), (float)gWindowWidth, (float)gWindowHeight);
   glActiveTexture(GL_TEXTURE0);
@@ -3281,7 +3291,7 @@ static void RenderText(float x, float y, const char *text, float scale = 2.0f) {
   glDisable(GL_DEPTH_TEST);
   glDisable(GL_CULL_FACE);
   glBindVertexArray(gHudVao);
-  glDrawArrays(GL_TRIANGLES, 0, gHudVertexFloats / 4);
+  glDrawElementsInstanced(GL_TRIANGLES, 6, GL_UNSIGNED_INT, nullptr, instances);
   glBindVertexArray(0);
   glEnable(GL_CULL_FACE);
   glEnable(GL_DEPTH_TEST);
@@ -3392,7 +3402,8 @@ static void DrawSky(const Mat4 &view, const Vec3 &eye, double timeSec) {
   glUniform3f(gSkyProg.loc("uSunDir"), sd.x, sd.y, sd.z);
   glUniform1f(gSkyProg.loc("uTime"), (float)timeSec);
   glUniform1f(gSkyProg.loc("uHdrOut"), gPost.ready ? 1.0f : 0.0f);
-  glDrawElements(GL_TRIANGLES, gSkyIndexCount, GL_UNSIGNED_INT, nullptr);
+  glDrawElementsInstanced(GL_TRIANGLES, gSkyIndexCount,
+                          GL_UNSIGNED_INT, nullptr, 1);
   glBindVertexArray(0);
   glEnable(GL_CULL_FACE);
   glDepthMask(GL_TRUE);
@@ -3432,7 +3443,8 @@ static void DrawGrid(const Mat4 &view, const Vec3 &eye, double timeSec) {
   glUniform1f(gObjProg.loc("uShadowEnabled"), gShadowReady ? 1.0f : 0.0f);
   glUniform1f(gObjProg.loc("uShadowRange"), gShadowFar - gShadowNear);
   glUniform1f(gObjProg.loc("uEnvMaxLod"), 8.0f);
-  glDrawElements(GL_TRIANGLES, gObjIndexCount, GL_UNSIGNED_INT, nullptr);
+  glDrawElementsInstanced(GL_TRIANGLES, gObjIndexCount,
+                          GL_UNSIGNED_INT, nullptr, 1);
   glBindVertexArray(0);
   glEnable(GL_CULL_FACE);
 }
@@ -3603,7 +3615,18 @@ static void RenderShadowMap(const Vec3 &sunDir) {
   if (!gShadowReady || !gShadowProg) return;
   // Once the disc is below the horizon there is no direct sun to shadow.
   if (sunDir.y < -0.022f) return;
+  // The sun moves slowly between frames, so re-render the map only when its
+  // direction has changed enough to matter. A capture or restart time jump
+  // moves it by far more than the threshold and refreshes immediately.
+  if (gShadowLastSunValid) {
+    const float dx = sunDir.x - gShadowLastSun.x;
+    const float dy = sunDir.y - gShadowLastSun.y;
+    const float dz = sunDir.z - gShadowLastSun.z;
+    if (dx * dx + dy * dy + dz * dz < 6.0e-7f) return;
+  }
   UpdateLightMatrix(sunDir);
+  gShadowLastSun = sunDir;
+  gShadowLastSunValid = true;
 
   // The post pipeline leaves the window's scissor rectangle enabled. The
   // shadow map is not the window, so clear and draw it with scissor off, then
@@ -3622,9 +3645,10 @@ static void RenderShadowMap(const Vec3 &sunDir) {
   glPolygonOffset(1.5f, 4.0f);
 
   glUseProgram(gShadowProg);
-  glUniformMatrix4fv(glGetUniformLocation(gShadowProg, "uLightVP"), 1, GL_FALSE, gLightVP.data());
+  glUniformMatrix4fv(gShadowLightVpLoc, 1, GL_FALSE, gLightVP.data());
   glBindVertexArray(gShadowVao);
-  glDrawElements(GL_TRIANGLES, gShadowIndexCount, GL_UNSIGNED_INT, nullptr);
+  glDrawElementsInstanced(GL_TRIANGLES, gShadowIndexCount,
+                          GL_UNSIGNED_INT, nullptr, 1);
   glBindVertexArray(0);
 
   glDisable(GL_POLYGON_OFFSET_FILL);
@@ -3697,6 +3721,9 @@ static void DumpShadowMap() {
 
 static void RenderSkyEnv(const Vec3 &eye, double timeSec) {
   if (!gSkyEnvReady || !gSkyProg.handle) return;
+  // The sky and sun change slowly; refresh the cubemap at about 10 Hz.
+  if (gSkyEnvLastT > -1e20 && std::fabs(timeSec - gSkyEnvLastT) < 0.10) return;
+  gSkyEnvLastT = timeSec;
   static const GLenum faces[6] = {
       GL_TEXTURE_CUBE_MAP_POSITIVE_X, GL_TEXTURE_CUBE_MAP_NEGATIVE_X,
       GL_TEXTURE_CUBE_MAP_POSITIVE_Y, GL_TEXTURE_CUBE_MAP_NEGATIVE_Y,
@@ -3732,7 +3759,8 @@ static void RenderSkyEnv(const Vec3 &eye, double timeSec) {
     Mat4 vp;
     Mat4Multiply(vp, proj, view);
     glUniformMatrix4fv(gSkyProg.loc("uViewProj"), 1, GL_FALSE, vp.data());
-    glDrawElements(GL_TRIANGLES, gSkyIndexCount, GL_UNSIGNED_INT, nullptr);
+    glDrawElementsInstanced(GL_TRIANGLES, gSkyIndexCount,
+                            GL_UNSIGNED_INT, nullptr, 1);
   }
   glBindTexture(GL_TEXTURE_CUBE_MAP, gSkyCube);
   glGenerateMipmap(GL_TEXTURE_CUBE_MAP);
@@ -3954,14 +3982,35 @@ static void Setup() {
   BuildSceneGeometry();
   BuildFontAtlas();
 
+  // HUD: one unit quad, one instance record per glyph.
   glGenVertexArrays(1, &gHudVao);
   glGenBuffers(1, &gHudVbo);
+  glGenBuffers(1, &gHudEbo);
+  glGenBuffers(1, &gHudInstVbo);
   glBindVertexArray(gHudVao);
+  static const float kUnitQuad[16] = {0.0f, 0.0f, 0.0f, 0.0f,
+                                      1.0f, 0.0f, 1.0f, 0.0f,
+                                      1.0f, 1.0f, 1.0f, 1.0f,
+                                      0.0f, 1.0f, 0.0f, 1.0f};
+  static const unsigned int kQuadIdx[6] = {0, 1, 2, 0, 2, 3};
   glBindBuffer(GL_ARRAY_BUFFER, gHudVbo);
+  glBufferData(GL_ARRAY_BUFFER, sizeof(kUnitQuad), kUnitQuad, GL_STATIC_DRAW);
+  glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, gHudEbo);
+  glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof(kQuadIdx), kQuadIdx, GL_STATIC_DRAW);
   glEnableVertexAttribArray(0);
   glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), (void *)0);
   glEnableVertexAttribArray(1);
   glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), (void *)(2 * sizeof(float)));
+  glBindBuffer(GL_ARRAY_BUFFER, gHudInstVbo);
+  gHudInstCapacity = 512 * 8 * sizeof(float);
+  glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)gHudInstCapacity, nullptr, GL_DYNAMIC_DRAW);
+  glEnableVertexAttribArray(2);
+  glVertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE, 8 * sizeof(float), (void *)0);
+  glVertexAttribDivisor(2, 1);
+  glEnableVertexAttribArray(3);
+  glVertexAttribPointer(3, 4, GL_FLOAT, GL_FALSE, 8 * sizeof(float),
+                        (void *)(4 * sizeof(float)));
+  glVertexAttribDivisor(3, 1);
   glBindVertexArray(0);
 
   gSkyProg = LinkProgram(resolveAssetPath("shaders/lain/sky_vert.glsl").c_str(),
@@ -3972,6 +4021,7 @@ static void Setup() {
                          resolveAssetPath("shaders/lain/hud_frag.glsl").c_str());
 
   gShadowProg = LinkSourceProgram(kShadowVert, kShadowFrag, "sun shadow");
+  gShadowLightVpLoc = glGetUniformLocation(gShadowProg, "uLightVP");
   CreateShadowResources(SunDir());
   UpdateLightMatrix(SunDir());
   CreateSkyEnvResources();

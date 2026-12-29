@@ -284,8 +284,9 @@ static GLuint LoadPngTexture(const char *path, bool srgb) {
 
 // ------------------------------------------------------------------- meshes
 struct Mesh {
-  GLuint vao = 0, vbo = 0;
+  GLuint vao = 0, vbo = 0, ebo = 0;
   int vertexCount = 0;
+  int indexCount = 0;
 };
 
 // Interleaved: position(3), normal(3), tangent(4), uv(2) -- 12 floats.
@@ -549,15 +550,23 @@ static std::string MaterialStem(const std::string &name) {
   return out;
 }
 
-// position(3), normal(3), uv(2) -- 8 floats.
+// position(3), normal(3), uv(2) -- 8 floats. The triangles are indexed so every
+// mesh is drawn through the instanced indexed path.
 static Mesh UploadMesh(const std::vector<float> &v) {
   Mesh mesh;
   mesh.vertexCount = (int)(v.size() / 8);
+  std::vector<unsigned int> idx((size_t)mesh.vertexCount);
+  for (int i = 0; i < mesh.vertexCount; i++) idx[(size_t)i] = (unsigned int)i;
+  mesh.indexCount = (int)idx.size();
   glGenVertexArrays(1, &mesh.vao);
   glGenBuffers(1, &mesh.vbo);
+  glGenBuffers(1, &mesh.ebo);
   glBindVertexArray(mesh.vao);
   glBindBuffer(GL_ARRAY_BUFFER, mesh.vbo);
   glBufferData(GL_ARRAY_BUFFER, v.size() * sizeof(float), v.data(), GL_STATIC_DRAW);
+  glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, mesh.ebo);
+  glBufferData(GL_ELEMENT_ARRAY_BUFFER, idx.size() * sizeof(unsigned int),
+               idx.data(), GL_STATIC_DRAW);
   const GLsizei stride = 8 * sizeof(float);
   glEnableVertexAttribArray(0);
   glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, stride, (void *)0);
@@ -786,6 +795,8 @@ static GunMesh gGun;
 static GLuint gGunInstanceVbo = 0; // matrix + explosion factor per gun
 static Mesh gFloor, gWall, gRingBand, gBeamCyl;
 static GLuint gSplashCrownVao = 0, gSplashCrownVbo = 0, gSplashCrownEbo = 0;
+static GLuint gSplashCrownInstVbo = 0;
+static size_t gSplashCrownInstCapacity = 0;
 static int gSplashCrownIndexCount = 0;
 static GLuint gFoamTex = 0;
 static GLuint gFontTex = 0;
@@ -793,9 +804,9 @@ static GLuint gShadowFbo = 0, gShadowTex = 0;
 static GLuint gReflectFbo = 0, gReflectTex = 0, gReflectDepth = 0;
 static int gReflectW = 0, gReflectH = 0;
 
-static GLuint gHudVao = 0, gHudVbo = 0;
-static int gHudVertexFloats = 0;
-static GLuint gRainVao = 0;
+static GLuint gHudVao = 0, gHudVbo = 0, gHudEbo = 0, gHudInstVbo = 0;
+static size_t gHudInstCapacity = 0;
+static GLuint gRainVao = 0, gRainEbo = 0;
 
 struct GunInstance {
   float angle0;    // helix phase at t = 0 (includes the winding)
@@ -1162,8 +1173,10 @@ static void UploadFrameUniforms(Program &p) {
 // plus (explosion factor, 0, 0, 0). All 264 weapons are five instanced draws
 // (one per MP5 part), with the part's explosion shift as a uniform.
 static void UploadGunInstances() {
-  std::vector<float> data;
-  data.reserve(gGuns.size() * 20);
+  // Reuse one CPU-side buffer so the frame upload does not allocate.
+  static std::vector<float> data;
+  if (data.capacity() < gGuns.size() * 20) data.reserve(gGuns.size() * 20);
+  data.clear();
   const float t = gFrameState.t;
   for (int i = 0; i < (int)gGuns.size(); i++) {
     GunPose gp = GunPoseAt(i, t);
@@ -1176,8 +1189,8 @@ static void UploadGunInstances() {
     data.push_back(0.0f);
   }
   glBindBuffer(GL_ARRAY_BUFFER, gGunInstanceVbo);
-  glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(data.size() * sizeof(float)),
-               data.data(), GL_DYNAMIC_DRAW);
+  glBufferSubData(GL_ARRAY_BUFFER, 0, (GLsizeiptr)(data.size() * sizeof(float)),
+                  data.data());
 }
 
 static void BindGunMaterial(const GunMaterial &mat) {
@@ -1222,18 +1235,12 @@ static void DrawScannerRings(const Mat4 &viewProj) {
   glUseProgram(gRingProg.handle);
   UploadFrameUniforms(gRingProg);
   gRingProg.m4("uViewProj", viewProj);
+  gRingProg.v3("uColor", gFrameState.ringColor);
+  gRingProg.f1("uIntensity", 1.35f);
   glDisable(GL_CULL_FACE);
   glBindVertexArray(gRingBand.vao);
-  for (int i = 0; i < kScannerRings; i++) {
-    Mat4 model;
-    Mat4Model(model, V3(0.0f, kScannerRingY[i], 0.0f), 0.0f, 0.0f,
-              V3(kScannerRadius, 0.045f, kScannerRadius));
-    gRingProg.m4("uModel", model);
-    gRingProg.v3("uColor", gFrameState.ringColor);
-    gRingProg.f1("uIntensity", 1.35f);
-    gRingProg.f1("uRingIndex", (float)i);
-    glDrawArrays(GL_TRIANGLES, 0, gRingBand.vertexCount);
-  }
+  glDrawElementsInstanced(GL_TRIANGLES, gRingBand.indexCount,
+                          GL_UNSIGNED_INT, nullptr, kScannerRings);
   glBindVertexArray(0);
   glEnable(GL_CULL_FACE);
 }
@@ -1252,7 +1259,8 @@ static void DrawBeamCore(const Mat4 &viewProj) {
   gEmissiveProg.f1("uIntensity", 8.5f);
   glDisable(GL_CULL_FACE);
   glBindVertexArray(gBeamCyl.vao);
-  glDrawArrays(GL_TRIANGLES, 0, gBeamCyl.vertexCount);
+  glDrawElementsInstanced(GL_TRIANGLES, gBeamCyl.indexCount,
+                          GL_UNSIGNED_INT, nullptr, 1);
   glBindVertexArray(0);
   glEnable(GL_CULL_FACE);
 }
@@ -1274,15 +1282,16 @@ static void DrawBeamHalo(const Mat4 &viewProj) {
   glDepthMask(GL_FALSE);
   glDisable(GL_CULL_FACE);
   glBindVertexArray(gBeamCyl.vao);
-  glDrawArrays(GL_TRIANGLES, 0, gBeamCyl.vertexCount);
+  glDrawElementsInstanced(GL_TRIANGLES, gBeamCyl.indexCount,
+                          GL_UNSIGNED_INT, nullptr, 1);
   glBindVertexArray(0);
   glDepthMask(GL_TRUE);
   glDisable(GL_BLEND);
   glEnable(GL_CULL_FACE);
 }
 
-// Falling rain streaks. No vertex buffer: the vertex stage builds one line
-// segment per drop from gl_VertexID, wrapped around the eye.
+// Falling rain streaks. The vertex stage builds one line segment per drop from
+// gl_InstanceID and the index (head/tail), wrapped around the eye.
 static void DrawRain(const Mat4 &viewProj) {
   glUseProgram(gRainProg.handle);
   UploadFrameUniforms(gRainProg);
@@ -1292,7 +1301,7 @@ static void DrawRain(const Mat4 &viewProj) {
   glDepthMask(GL_FALSE);
   glDisable(GL_CULL_FACE);
   glBindVertexArray(gRainVao);
-  glDrawArrays(GL_LINES, 0, kRainDrops * 2);
+  glDrawElementsInstanced(GL_LINES, 2, GL_UNSIGNED_INT, nullptr, kRainDrops);
   glBindVertexArray(0);
   glEnable(GL_CULL_FACE);
   glDepthMask(GL_TRUE);
@@ -1303,13 +1312,63 @@ static void DrawRain(const Mat4 &viewProj) {
 // The crown and its jet come from the scene 2 splash shaders, scaled down to
 // the size of a weapon.
 static void DrawGunSplashes(const Mat4 &viewProj, float t) {
-  bool any = false;
+  // Gather every active crown and jet into one instance list, then draw the
+  // whole set with a single instanced call.
+  static std::vector<float> inst;
+  inst.clear();
+  const float life = 1.05f;
+  const float ySurf = kWaterLevel;
   for (int i = 0; i < (int)gGuns.size(); i++) {
     const GunImpact im = GunImpactAt(i);
     const float age = t - im.time;
-    if (age > 0.0f && age < 1.05f) { any = true; break; }
+    if (age < 0.0f || age > life) continue;
+    const float k = age / life;
+    // Shorter falls hit slower, so their splash is smaller.
+    const float strength = std::min(0.85f, 0.50f + 0.010f * im.speed);
+    const float size = 0.80f + 0.25f * std::min(im.speed / 35.0f, 1.0f);
+    auto pushInstance = [&](float radius, float height, float rise,
+                            float alpha, float jet) {
+      inst.push_back(im.x);
+      inst.push_back(ySurf);
+      inst.push_back(im.z);
+      inst.push_back(radius);
+      // No ball to keep water out of: a zero-radius sphere far below the basin.
+      inst.push_back(im.x);
+      inst.push_back(-100.0f);
+      inst.push_back(im.z);
+      inst.push_back(0.0f);
+      inst.push_back(height);
+      inst.push_back(rise);
+      inst.push_back(alpha);
+      inst.push_back(jet);
+      inst.push_back(im.seed);
+      inst.push_back(0.0f);
+      inst.push_back(0.0f);
+      inst.push_back(0.0f);
+    };
+
+    // Crown: a small bowl of water rises fast, then drops back.
+    const float rise = SmoothStep01(k / 0.14f) * (1.0f - SmoothStep01((k - 0.34f) / 0.60f));
+    if (rise > 0.001f) {
+      const float baseR = (0.22f + 0.34f * std::sqrt(k)) * size;
+      const float height = (0.30f + 0.011f * im.speed) * strength * size;
+      const float alpha = strength * 0.90f * (1.0f - SmoothStep01((k - 0.72f) / 0.28f));
+      pushInstance(baseR, height, rise, alpha, 0.0f);
+    }
+
+    // Jet: a thin central spout that follows a beat later.
+    const float jAge = age - 0.18f;
+    const float jLife = 0.80f;
+    if (jAge > 0.0f && jAge < jLife) {
+      const float jk = jAge / jLife;
+      const float jRise = SmoothStep01(jk / 0.30f) * (1.0f - SmoothStep01((jk - 0.45f) / 0.55f));
+      const float baseR = (0.22f + 0.34f * std::sqrt(k)) * size;
+      const float height = (0.30f + 0.011f * im.speed) * strength * size;
+      pushInstance(baseR * 0.58f, height * 1.35f, jRise,
+                   strength * 0.85f * (1.0f - 0.55f * jk), 1.0f);
+    }
   }
-  if (!any) return;
+  if (inst.empty()) return;
 
   glUseProgram(gSplashCrownProg.handle);
   gSplashCrownProg.m4("uViewProj", viewProj);
@@ -1325,54 +1384,17 @@ static void DrawGunSplashes(const Mat4 &viewProj, float t) {
   glEnable(GL_BLEND);
   glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
   glBindVertexArray(gSplashCrownVao);
-
-  const float life = 1.05f;
-  const float ySurf = kWaterLevel;
-  for (int i = 0; i < (int)gGuns.size(); i++) {
-    const GunImpact im = GunImpactAt(i);
-    const float age = t - im.time;
-    if (age < 0.0f || age > life) continue;
-    const float k = age / life;
-    // Shorter falls hit slower, so their splash is smaller.
-    const float strength = std::min(0.85f, 0.50f + 0.010f * im.speed);
-    const float size = 0.80f + 0.25f * std::min(im.speed / 35.0f, 1.0f);
-
-    gSplashCrownProg.v3("uCenter", V3(im.x, ySurf, im.z));
-    gSplashCrownProg.f1("uSeed", im.seed);
-    gSplashCrownProg.f1("uFoot", 0.0f);
-    // No ball to keep water out of: a zero-radius sphere far below the basin.
-    glUniform4f(gSplashCrownProg.loc("uBall"), im.x, -100.0f, im.z, 0.0f);
-
-    // Crown: a small bowl of water rises fast, then drops back.
-    const float rise = SmoothStep01(k / 0.14f) * (1.0f - SmoothStep01((k - 0.34f) / 0.60f));
-    if (rise > 0.001f) {
-      const float baseR = (0.22f + 0.34f * std::sqrt(k)) * size;
-      const float height = (0.30f + 0.011f * im.speed) * strength * size;
-      const float alpha = strength * 0.90f * (1.0f - SmoothStep01((k - 0.72f) / 0.28f));
-      gSplashCrownProg.f1("uRadius", baseR);
-      gSplashCrownProg.f1("uHeight", height);
-      gSplashCrownProg.f1("uRise", rise);
-      gSplashCrownProg.f1("uAlpha", alpha);
-      gSplashCrownProg.f1("uJet", 0.0f);
-      glDrawElements(GL_TRIANGLES, gSplashCrownIndexCount, GL_UNSIGNED_INT, nullptr);
-    }
-
-    // Jet: a thin central spout that follows a beat later.
-    const float jAge = age - 0.18f;
-    const float jLife = 0.80f;
-    if (jAge > 0.0f && jAge < jLife) {
-      const float jk = jAge / jLife;
-      const float jRise = SmoothStep01(jk / 0.30f) * (1.0f - SmoothStep01((jk - 0.45f) / 0.55f));
-      const float baseR = (0.22f + 0.34f * std::sqrt(k)) * size;
-      const float height = (0.30f + 0.011f * im.speed) * strength * size;
-      gSplashCrownProg.f1("uRadius", baseR * 0.58f);
-      gSplashCrownProg.f1("uHeight", height * 1.35f);
-      gSplashCrownProg.f1("uRise", jRise);
-      gSplashCrownProg.f1("uAlpha", strength * 0.85f * (1.0f - 0.55f * jk));
-      gSplashCrownProg.f1("uJet", 1.0f);
-      glDrawElements(GL_TRIANGLES, gSplashCrownIndexCount, GL_UNSIGNED_INT, nullptr);
-    }
+  glBindBuffer(GL_ARRAY_BUFFER, gSplashCrownInstVbo);
+  const size_t bytes = inst.size() * sizeof(float);
+  if (bytes > gSplashCrownInstCapacity) {
+    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)bytes, inst.data(), GL_DYNAMIC_DRAW);
+    gSplashCrownInstCapacity = bytes;
+  } else {
+    glBufferSubData(GL_ARRAY_BUFFER, 0, (GLsizeiptr)bytes, inst.data());
   }
+  glDrawElementsInstanced(GL_TRIANGLES, gSplashCrownIndexCount,
+                          GL_UNSIGNED_INT, nullptr,
+                          (GLsizei)(inst.size() / 16));
 
   glBindVertexArray(0);
   glDisable(GL_BLEND);
@@ -1509,15 +1531,36 @@ static void Setup() {
   gRingBand = BuildRingBand(128);
   gBeamCyl = BuildBeamCylinder(64);
 
+  // HUD: one unit quad, one instance record per glyph.
   glGenVertexArrays(1, &gHudVao);
   glGenBuffers(1, &gHudVbo);
+  glGenBuffers(1, &gHudEbo);
+  glGenBuffers(1, &gHudInstVbo);
   glBindVertexArray(gHudVao);
+  static const float kUnitQuad[16] = {0.0f, 0.0f, 0.0f, 0.0f,
+                                      1.0f, 0.0f, 1.0f, 0.0f,
+                                      1.0f, 1.0f, 1.0f, 1.0f,
+                                      0.0f, 1.0f, 0.0f, 1.0f};
+  static const unsigned int kQuadIdx[6] = {0, 1, 2, 0, 2, 3};
   glBindBuffer(GL_ARRAY_BUFFER, gHudVbo);
+  glBufferData(GL_ARRAY_BUFFER, sizeof(kUnitQuad), kUnitQuad, GL_STATIC_DRAW);
+  glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, gHudEbo);
+  glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof(kQuadIdx), kQuadIdx, GL_STATIC_DRAW);
   glEnableVertexAttribArray(0);
   glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), (void *)0);
   glEnableVertexAttribArray(1);
   glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float),
                         (void *)(2 * sizeof(float)));
+  glBindBuffer(GL_ARRAY_BUFFER, gHudInstVbo);
+  gHudInstCapacity = 512 * 8 * sizeof(float);
+  glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)gHudInstCapacity, nullptr, GL_DYNAMIC_DRAW);
+  glEnableVertexAttribArray(2);
+  glVertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE, 8 * sizeof(float), (void *)0);
+  glVertexAttribDivisor(2, 1);
+  glEnableVertexAttribArray(3);
+  glVertexAttribPointer(3, 4, GL_FLOAT, GL_FALSE, 8 * sizeof(float),
+                        (void *)(4 * sizeof(float)));
+  glVertexAttribDivisor(3, 1);
   glBindVertexArray(0);
 
   gGunProg = LinkProgram(resolveAssetPath("shaders/armory/uzi_vert.glsl").c_str(),
@@ -1530,7 +1573,7 @@ static void Setup() {
                           resolveAssetPath("shaders/armory/beam_frag.glsl").c_str());
   gEmissiveProg = LinkProgram(resolveAssetPath("shaders/armory/mesh_vert.glsl").c_str(),
                               resolveAssetPath("shaders/armory/emissive_frag.glsl").c_str());
-  gRingProg = LinkProgram(resolveAssetPath("shaders/armory/mesh_vert.glsl").c_str(),
+  gRingProg = LinkProgram(resolveAssetPath("shaders/armory/ring_vert.glsl").c_str(),
                           resolveAssetPath("shaders/armory/ring_frag.glsl").c_str());
   gShadowProg = LinkProgram(resolveAssetPath("shaders/armory/shadow_vert.glsl").c_str(),
                             resolveAssetPath("shaders/armory/shadow_frag.glsl").c_str());
@@ -1543,6 +1586,15 @@ static void Setup() {
   gRainProg = LinkProgram(resolveAssetPath("shaders/armory/rain_vert.glsl").c_str(),
                           resolveAssetPath("shaders/armory/rain_frag.glsl").c_str());
   glGenVertexArrays(1, &gRainVao);
+  glGenBuffers(1, &gRainEbo);
+  glBindVertexArray(gRainVao);
+  static const unsigned int kRainIdx[2] = {0u, 1u};
+  glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, gRainEbo);
+  glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof(kRainIdx), kRainIdx, GL_STATIC_DRAW);
+  glBindVertexArray(0);
+  glUseProgram(gRingProg.handle);
+  gRingProg.f1("uRingRadius", kScannerRadius);
+  gRingProg.f1("uRingHalfHeight", 0.045f);
   gFoamTex = CreateFoamTexture();
   {
     const int kSeg = 96, kBand = 14;
@@ -1572,6 +1624,19 @@ static void Setup() {
                  idx.data(), GL_STATIC_DRAW);
     glEnableVertexAttribArray(0);
     glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 2 * sizeof(float), (void *)0);
+    // One 16-float instance record per crown or jet: centre+radius, ball,
+    // shape (height, rise, alpha, jet), misc (seed, foot).
+    glGenBuffers(1, &gSplashCrownInstVbo);
+    glBindBuffer(GL_ARRAY_BUFFER, gSplashCrownInstVbo);
+    gSplashCrownInstCapacity = std::max<size_t>(gGuns.size() * 2, 1) * 16 * sizeof(float);
+    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)gSplashCrownInstCapacity, nullptr,
+                 GL_DYNAMIC_DRAW);
+    for (int a = 0; a < 4; a++) {
+      glEnableVertexAttribArray((GLuint)(1 + a));
+      glVertexAttribPointer((GLuint)(1 + a), 4, GL_FLOAT, GL_FALSE,
+                            16 * sizeof(float), (void *)((size_t)a * 4 * sizeof(float)));
+      glVertexAttribDivisor((GLuint)(1 + a), 1);
+    }
     glBindVertexArray(0);
   }
   glUseProgram(gSplashCrownProg.handle);
@@ -1710,7 +1775,8 @@ static void RenderReflection() {
   gWallProg.m4("uViewProj", reflectVP);
   glDisable(GL_CULL_FACE);
   glBindVertexArray(gWall.vao);
-  glDrawArrays(GL_TRIANGLES, 0, gWall.vertexCount);
+  glDrawElementsInstanced(GL_TRIANGLES, gWall.indexCount,
+                          GL_UNSIGNED_INT, nullptr, 1);
 
   glUseProgram(gGunProg.handle);
   UploadFrameUniforms(gGunProg);
@@ -1798,7 +1864,8 @@ static void RenderScene() {
   }
   glDisable(GL_CULL_FACE);
   glBindVertexArray(gWall.vao);
-  glDrawArrays(GL_TRIANGLES, 0, gWall.vertexCount);
+  glDrawElementsInstanced(GL_TRIANGLES, gWall.indexCount,
+                          GL_UNSIGNED_INT, nullptr, 1);
   glEnable(GL_CULL_FACE);
 
   // flooded mirror basin at the water level
@@ -1820,7 +1887,8 @@ static void RenderScene() {
   }
   gFloorProg.m4("uReflectVP", reflectVP);
   glBindVertexArray(gFloor.vao);
-  glDrawArrays(GL_TRIANGLES, 0, gFloor.vertexCount);
+  glDrawElementsInstanced(GL_TRIANGLES, gFloor.indexCount,
+                          GL_UNSIGNED_INT, nullptr, 1);
 
   // scanner rings and the central beam
   DrawScannerRings(gCam.viewProj);
@@ -1915,12 +1983,17 @@ static float TextWidth(const char *text, float scale) {
 static void RenderText(float x, float y, const char *text, float scale) {
   static std::vector<float> buf;
   buf.clear();
-  HudFontBuildQuads(buf, x, y, text, scale);
-  gHudVertexFloats = (int)buf.size();
-  if (!gHudVertexFloats) return;
-  glBindBuffer(GL_ARRAY_BUFFER, gHudVbo);
-  glBufferData(GL_ARRAY_BUFFER, buf.size() * sizeof(float), buf.data(),
-               GL_DYNAMIC_DRAW);
+  HudFontBuildInstances(buf, x, y, text, scale);
+  const GLsizei instances = (GLsizei)(buf.size() / 8);
+  if (!instances) return;
+  glBindBuffer(GL_ARRAY_BUFFER, gHudInstVbo);
+  const size_t bytes = buf.size() * sizeof(float);
+  if (bytes > gHudInstCapacity) {
+    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)bytes, buf.data(), GL_DYNAMIC_DRAW);
+    gHudInstCapacity = bytes;
+  } else {
+    glBufferSubData(GL_ARRAY_BUFFER, 0, (GLsizeiptr)bytes, buf.data());
+  }
   glUseProgram(gHudProg.handle);
   gHudProg.v2("uResolution", (float)gWindowWidth, (float)gWindowHeight);
   glActiveTexture(GL_TEXTURE0);
@@ -1931,7 +2004,7 @@ static void RenderText(float x, float y, const char *text, float scale) {
   glDisable(GL_DEPTH_TEST);
   glDisable(GL_CULL_FACE);
   glBindVertexArray(gHudVao);
-  glDrawArrays(GL_TRIANGLES, 0, gHudVertexFloats / 4);
+  glDrawElementsInstanced(GL_TRIANGLES, 6, GL_UNSIGNED_INT, nullptr, instances);
   glBindVertexArray(0);
   glEnable(GL_CULL_FACE);
   glEnable(GL_DEPTH_TEST);

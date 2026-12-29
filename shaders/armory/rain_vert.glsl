@@ -1,7 +1,8 @@
 #version 330 core
 
 // Scene 1 -- falling rain in the Armory of the Abyss.
-// One segment per drop, built from gl_VertexID with no vertex buffer. Drops
+// One segment per drop: each instance is a two-vertex line, built from
+// gl_InstanceID and the index (0 = head, 1 = tail) with no vertex buffer. Drops
 // wrap in a box around the eye, fall at their own speed and stop at the basin
 // film. Streaks light up as they pass close to the central beam and are drawn
 // additively, so the dark shaft keeps its depth and the beam gets a wet halo.
@@ -20,8 +21,8 @@ float Hash(float n) {
 }
 
 void main() {
-    float drop = float(gl_VertexID / 2);
-    float tip = float(gl_VertexID & 1);        // 0 = head, 1 = tail
+    float drop = float(gl_InstanceID);
+    float tip = float(gl_VertexID);            // 0 = head, 1 = tail
     vec3 box = vec3(20.0, 16.0, 20.0);
 
     float h1 = Hash(drop * 1.37 + 0.11);

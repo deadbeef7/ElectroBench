@@ -121,11 +121,30 @@ static void BuildWaveSpectrum() {
 }
 
 static void UploadWaveSpectrum(GLuint prog) {
-  glUniform2fv(glGetUniformLocation(prog, "uWaveDir"), kWaveCount, gWaveDir);
-  glUniform1fv(glGetUniformLocation(prog, "uWaveK"), kWaveCount, gWaveK);
-  glUniform1fv(glGetUniformLocation(prog, "uWaveAmp"), kWaveCount, gWaveAmp);
-  glUniform1fv(glGetUniformLocation(prog, "uWaveOmega"), kWaveCount, gWaveOmega);
-  glUniform1fv(glGetUniformLocation(prog, "uWavePhase"), kWaveCount, gWavePhase);
+  // Cache the five locations per program; several programs ask every frame.
+  struct WaveLocs {
+    GLuint prog = 0;
+    GLint dir = -1, k = -1, amp = -1, omega = -1, phase = -1;
+  };
+  static WaveLocs cache[8];
+  WaveLocs *entry = nullptr;
+  for (WaveLocs &c : cache) {
+    if (c.prog == prog) { entry = &c; break; }
+    if (!c.prog) { c.prog = prog; entry = &c; break; }
+  }
+  if (!entry) return;
+  if (entry->dir < 0 && entry->k < 0) {
+    entry->dir = glGetUniformLocation(prog, "uWaveDir");
+    entry->k = glGetUniformLocation(prog, "uWaveK");
+    entry->amp = glGetUniformLocation(prog, "uWaveAmp");
+    entry->omega = glGetUniformLocation(prog, "uWaveOmega");
+    entry->phase = glGetUniformLocation(prog, "uWavePhase");
+  }
+  glUniform2fv(entry->dir, kWaveCount, gWaveDir);
+  glUniform1fv(entry->k, kWaveCount, gWaveK);
+  glUniform1fv(entry->amp, kWaveCount, gWaveAmp);
+  glUniform1fv(entry->omega, kWaveCount, gWaveOmega);
+  glUniform1fv(entry->phase, kWaveCount, gWavePhase);
 }
 
 
@@ -384,6 +403,8 @@ struct Mesh {
 
 static Mesh gSeaMesh, gDomeMesh, gMetalMesh;
 static GLuint gEmptyVao = 0;
+static GLuint gMetalInstVbo = 0;
+static size_t gMetalInstCapacity = 0;
 
 static void BuildSeaMesh() {
   const int res = kSeaResolution;
@@ -502,6 +523,18 @@ static void BuildSphereMesh() {
   glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (void *)0);
   glEnableVertexAttribArray(1);
   glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (void *)(3 * sizeof(float)));
+  // One instance per metal ball: centre+radius, tint.
+  glGenBuffers(1, &gMetalInstVbo);
+  glBindBuffer(GL_ARRAY_BUFFER, gMetalInstVbo);
+  gMetalInstCapacity = 32 * 8 * sizeof(float);
+  glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)gMetalInstCapacity, nullptr, GL_DYNAMIC_DRAW);
+  glEnableVertexAttribArray(2);
+  glVertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE, 8 * sizeof(float), (void *)0);
+  glVertexAttribDivisor(2, 1);
+  glEnableVertexAttribArray(3);
+  glVertexAttribPointer(3, 4, GL_FLOAT, GL_FALSE, 8 * sizeof(float),
+                        (void *)(4 * sizeof(float)));
+  glVertexAttribDivisor(3, 1);
   glBindVertexArray(0);
   (void)ebo; // owned by the VAO
 }
@@ -531,6 +564,7 @@ static int gCurrentScroll = 10;
 
 static double gStartTime = 0.0;
 static double gSceneTime = 0.0;
+static double gEnvLastT = -1e30; // env cubemap is refreshed a few times a second
 
 
 static bool gResultsShown = false;
@@ -558,12 +592,15 @@ static int gWindowWidthOverride = 0;          // --width, 0 = full resolution
 static bool gDumpEnv = false;                 // --dump-env: write cubemap faces to /tmp once
 static bool gDumpEnvDone = false;
 
-static GLuint gHudVao = 0, gHudVbo = 0;
-static int gHudQuadCount = 0;
-static GLuint gSplashVao = 0, gSplashVbo = 0;
-static GLuint gRingVao = 0, gRingVbo = 0;
+static GLuint gHudVao = 0, gHudVbo = 0, gHudEbo = 0, gHudInstVbo = 0;
+static size_t gHudInstCapacity = 0;
+static GLuint gSplashVao = 0, gSplashVbo = 0, gSplashEbo = 0;
+static size_t gSplashCapacity = 0;
+static GLuint gRingVao = 0, gRingVbo = 0, gRingInstVbo = 0;
+static size_t gRingInstCapacity = 0;
 static int gRingIndexCount = 0;
-static GLuint gCrownVao = 0, gCrownVbo = 0;
+static GLuint gCrownVao = 0, gCrownVbo = 0, gCrownInstVbo = 0;
+static size_t gCrownInstCapacity = 0;
 static int gCrownIndexCount = 0;
 
 static const float kAutoEye[3] = {42.0f, 7.5f, 0.0f};
@@ -903,27 +940,36 @@ static void Mat4MetalSphere(Mat4 &m, const Vec3 &pos, float radius) {
 }
 
 // Impact events from the current and previous drop cycle, so a splash that
-// starts just before a cycle boundary still renders.
+// starts just before a cycle boundary still renders. Rings, crowns and spray
+// all ask for the same time in one frame, so the list is built once and reused.
 static int GatherSplashes(double t, MetalSplash *out, int maxOut) {
-  int n = 0;
-  for (int i = 0; i < kMetalCount; i++) {
-    const double phase = (double)i * ((double)kMetalCycle / kMetalCount);
-    const long long cycle = (long long)std::floor((t - phase) / (double)kMetalCycle);
-    for (long long c = cycle - 1; c <= cycle; c++) {
-      if (c < 0) continue;
-      MetalSpawnInfo s;
-      MetalSpawn(i, c, s);
-      const double cycleStart = phase + (double)c * (double)kMetalCycle;
-      if (n < maxOut) {
-        out[n].pos = s.hit1;
-        out[n].time = (float)(cycleStart + s.t1);
-        out[n].strength = 1.0f;
-        out[n].speed = s.vImpact;
-        out[n].sphere = i;
-        n++;
+  static double cacheT = -1e30;
+  static MetalSplash cache[kMetalSplashMax];
+  static int cacheN = 0;
+  if (t != cacheT) {
+    cacheT = t;
+    cacheN = 0;
+    for (int i = 0; i < kMetalCount; i++) {
+      const double phase = (double)i * ((double)kMetalCycle / kMetalCount);
+      const long long cycle = (long long)std::floor((t - phase) / (double)kMetalCycle);
+      for (long long c = cycle - 1; c <= cycle; c++) {
+        if (c < 0) continue;
+        MetalSpawnInfo s;
+        MetalSpawn(i, c, s);
+        const double cycleStart = phase + (double)c * (double)kMetalCycle;
+        if (cacheN < kMetalSplashMax) {
+          cache[cacheN].pos = s.hit1;
+          cache[cacheN].time = (float)(cycleStart + s.t1);
+          cache[cacheN].strength = 1.0f;
+          cache[cacheN].speed = s.vImpact;
+          cache[cacheN].sphere = i;
+          cacheN++;
+        }
       }
     }
   }
+  const int n = cacheN < maxOut ? cacheN : maxOut;
+  for (int i = 0; i < n; i++) out[i] = cache[i];
   return n;
 }
 
@@ -993,7 +1039,8 @@ static void DrawSkyToEnvMap(const Mat4 &proj) {
     glUniform3f(gSkyProg.loc("uCenter"), 0.0f, 0.0f, 0.0f);
     glUniform1f(gSkyProg.loc("uRadius"), 10.0f);
     glUniform1f(gSkyProg.loc("uTonemap"), 0.0f);
-    glDrawElements(GL_TRIANGLES, gDomeMesh.indexCount, GL_UNSIGNED_INT, nullptr);
+    glDrawElementsInstanced(GL_TRIANGLES, gDomeMesh.indexCount,
+                            GL_UNSIGNED_INT, nullptr, 1);
   }
   glBindTexture(GL_TEXTURE_CUBE_MAP, gEnvCube);
   glGenerateMipmap(GL_TEXTURE_CUBE_MAP);
@@ -1041,11 +1088,17 @@ static float TextWidth(const char *text, float scale) {
 static void RenderText(float x, float y, const char *text, float scale = 2.0f) {
   static std::vector<float> buf;
   buf.clear();
-  HudFontBuildQuads(buf, x, y, text, scale);
-  gHudQuadCount = (int)buf.size() / 4;
-  if (!gHudQuadCount) return;
-  glBindBuffer(GL_ARRAY_BUFFER, gHudVbo);
-  glBufferData(GL_ARRAY_BUFFER, buf.size() * sizeof(float), buf.data(), GL_DYNAMIC_DRAW);
+  HudFontBuildInstances(buf, x, y, text, scale);
+  const GLsizei instances = (GLsizei)(buf.size() / 8);
+  if (!instances) return;
+  glBindBuffer(GL_ARRAY_BUFFER, gHudInstVbo);
+  const size_t bytes = buf.size() * sizeof(float);
+  if (bytes > gHudInstCapacity) {
+    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)bytes, buf.data(), GL_DYNAMIC_DRAW);
+    gHudInstCapacity = bytes;
+  } else {
+    glBufferSubData(GL_ARRAY_BUFFER, 0, (GLsizeiptr)bytes, buf.data());
+  }
   glUseProgram(gHudProg.handle);
   glUniform2f(gHudProg.loc("uResolution"), (float)gWindowWidth, (float)gWindowHeight);
   glActiveTexture(GL_TEXTURE0);
@@ -1056,7 +1109,7 @@ static void RenderText(float x, float y, const char *text, float scale = 2.0f) {
   glDisable(GL_DEPTH_TEST);
   glDisable(GL_CULL_FACE);
   glBindVertexArray(gHudVao);
-  glDrawArrays(GL_TRIANGLES, 0, gHudQuadCount);
+  glDrawElementsInstanced(GL_TRIANGLES, 6, GL_UNSIGNED_INT, nullptr, instances);
   glBindVertexArray(0);
   glEnable(GL_CULL_FACE);
   glEnable(GL_DEPTH_TEST);
@@ -1073,14 +1126,35 @@ static void Setup() {
   BuildFontAtlas();
 
   glGenVertexArrays(1, &gEmptyVao);
+  // HUD: one unit quad, one instance record per glyph.
   glGenVertexArrays(1, &gHudVao);
   glGenBuffers(1, &gHudVbo);
+  glGenBuffers(1, &gHudEbo);
+  glGenBuffers(1, &gHudInstVbo);
   glBindVertexArray(gHudVao);
+  static const float kUnitQuad[16] = {0.0f, 0.0f, 0.0f, 0.0f,
+                                      1.0f, 0.0f, 1.0f, 0.0f,
+                                      1.0f, 1.0f, 1.0f, 1.0f,
+                                      0.0f, 1.0f, 0.0f, 1.0f};
+  static const unsigned int kQuadIdx[6] = {0, 1, 2, 0, 2, 3};
   glBindBuffer(GL_ARRAY_BUFFER, gHudVbo);
+  glBufferData(GL_ARRAY_BUFFER, sizeof(kUnitQuad), kUnitQuad, GL_STATIC_DRAW);
+  glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, gHudEbo);
+  glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof(kQuadIdx), kQuadIdx, GL_STATIC_DRAW);
   glEnableVertexAttribArray(0);
   glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), (void *)0);
   glEnableVertexAttribArray(1);
   glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), (void *)(2 * sizeof(float)));
+  glBindBuffer(GL_ARRAY_BUFFER, gHudInstVbo);
+  gHudInstCapacity = 512 * 8 * sizeof(float);
+  glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)gHudInstCapacity, nullptr, GL_DYNAMIC_DRAW);
+  glEnableVertexAttribArray(2);
+  glVertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE, 8 * sizeof(float), (void *)0);
+  glVertexAttribDivisor(2, 1);
+  glEnableVertexAttribArray(3);
+  glVertexAttribPointer(3, 4, GL_FLOAT, GL_FALSE, 8 * sizeof(float),
+                        (void *)(4 * sizeof(float)));
+  glVertexAttribDivisor(3, 1);
   glBindVertexArray(0);
 
   BuildSphereMesh();
@@ -1096,10 +1170,17 @@ static void Setup() {
   gRingProg = LinkProgram(resolveAssetPath("shaders/dusk/splash_ring_vert.glsl").c_str(), resolveAssetPath("shaders/dusk/splash_ring_frag.glsl").c_str());
   gCrownProg = LinkProgram(resolveAssetPath("shaders/dusk/splash_crown_vert.glsl").c_str(), resolveAssetPath("shaders/dusk/splash_crown_frag.glsl").c_str());
 
+  // Splash particles: one indexed point, one 6-float instance per particle.
   glGenVertexArrays(1, &gSplashVao);
   glGenBuffers(1, &gSplashVbo);
+  glGenBuffers(1, &gSplashEbo);
   glBindVertexArray(gSplashVao);
+  static const unsigned int kPointIdx = 0u;
+  glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, gSplashEbo);
+  glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof(kPointIdx), &kPointIdx, GL_STATIC_DRAW);
   glBindBuffer(GL_ARRAY_BUFFER, gSplashVbo);
+  gSplashCapacity = 16384 * 6 * sizeof(float);
+  glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)gSplashCapacity, nullptr, GL_DYNAMIC_DRAW);
   glEnableVertexAttribArray(0);
   glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (void *)0);
   glEnableVertexAttribArray(1);
@@ -1108,6 +1189,7 @@ static void Setup() {
   glVertexAttribPointer(2, 1, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (void *)(4 * sizeof(float)));
   glEnableVertexAttribArray(3);
   glVertexAttribPointer(3, 1, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (void *)(5 * sizeof(float)));
+  for (int a = 0; a < 4; a++) glVertexAttribDivisor((GLuint)a, 1);
   glBindVertexArray(0);
 
   // Ring mesh: a UV grid, so the foam ribbon can follow the wave surface.
@@ -1138,6 +1220,18 @@ static void Setup() {
     glBufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)(idx.size() * sizeof(unsigned int)), idx.data(), GL_STATIC_DRAW);
     glEnableVertexAttribArray(0);
     glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 2 * sizeof(float), (void *)0);
+    // One 8-float instance per ring patch: centre+radius, style+alpha.
+    glGenBuffers(1, &gRingInstVbo);
+    glBindBuffer(GL_ARRAY_BUFFER, gRingInstVbo);
+    gRingInstCapacity = (size_t)kMetalSplashMax * 2 * 8 * sizeof(float);
+    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)gRingInstCapacity, nullptr, GL_DYNAMIC_DRAW);
+    glEnableVertexAttribArray(1);
+    glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, 8 * sizeof(float), (void *)0);
+    glVertexAttribDivisor(1, 1);
+    glEnableVertexAttribArray(2);
+    glVertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE, 8 * sizeof(float),
+                          (void *)(4 * sizeof(float)));
+    glVertexAttribDivisor(2, 1);
     glBindVertexArray(0);
     (void)ebo; // owned by the VAO
   }
@@ -1171,6 +1265,18 @@ static void Setup() {
     glBufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)(idx.size() * sizeof(unsigned int)), idx.data(), GL_STATIC_DRAW);
     glEnableVertexAttribArray(0);
     glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 2 * sizeof(float), (void *)0);
+    // One 16-float instance per crown or jet: centre+radius, ball, shape,
+    // misc (seed, foot).
+    glGenBuffers(1, &gCrownInstVbo);
+    glBindBuffer(GL_ARRAY_BUFFER, gCrownInstVbo);
+    gCrownInstCapacity = (size_t)kMetalSplashMax * 2 * 16 * sizeof(float);
+    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)gCrownInstCapacity, nullptr, GL_DYNAMIC_DRAW);
+    for (int a = 0; a < 4; a++) {
+      glEnableVertexAttribArray((GLuint)(1 + a));
+      glVertexAttribPointer((GLuint)(1 + a), 4, GL_FLOAT, GL_FALSE,
+                            16 * sizeof(float), (void *)((size_t)a * 4 * sizeof(float)));
+      glVertexAttribDivisor((GLuint)(1 + a), 1);
+    }
     glBindVertexArray(0);
     (void)ebo; // owned by the VAO
   }
@@ -1241,7 +1347,8 @@ static void DrawSea(const Mat4 &view, double timeSec, const Vec3 &eye) {
   glUniform1fv(gSeaProg.loc("uCloudElev"), MAX_CLOUDS, kCloudElev);
   glUniform1fv(gSeaProg.loc("uCloudRadius"), MAX_CLOUDS, kCloudRad);
   glUniform1fv(gSeaProg.loc("uCloudStretch"), MAX_CLOUDS, kCloudStretch);
-  glDrawElements(GL_TRIANGLES, gSeaMesh.indexCount, GL_UNSIGNED_INT, nullptr);
+  glDrawElementsInstanced(GL_TRIANGLES, gSeaMesh.indexCount,
+                          GL_UNSIGNED_INT, nullptr, 1);
   glBindVertexArray(0);
 }
 
@@ -1257,7 +1364,8 @@ static void DrawSkyScreen(const Mat4 &view, const Vec3 &eye) {
   glUniform3f(gSkyProg.loc("uCenter"), eye.x, eye.y, eye.z);
   glUniform1f(gSkyProg.loc("uRadius"), 5000.0f);
   glUniform1f(gSkyProg.loc("uTonemap"), gPost.ready ? 0.0f : 1.0f);
-  glDrawElements(GL_TRIANGLES, gDomeMesh.indexCount, GL_UNSIGNED_INT, nullptr);
+  glDrawElementsInstanced(GL_TRIANGLES, gDomeMesh.indexCount,
+                          GL_UNSIGNED_INT, nullptr, 1);
   glBindVertexArray(0);
   glEnable(GL_CULL_FACE);
   glDepthMask(GL_TRUE);
@@ -1269,6 +1377,46 @@ static void DrawSplashRings(double t, const Mat4 &view) {
   MetalSplash events[kMetalSplashMax];
   const int n = GatherSplashes(t, events, kMetalSplashMax);
   if (!n) return;
+
+  // Every wash and waterline is one 8-float instance: centre+radius,
+  // style+alpha. All rings draw in one instanced call.
+  static std::vector<float> inst;
+  inst.clear();
+  const float life = 2.6f;
+  for (int i = 0; i < n; i++) {
+    const float age = (float)(t - events[i].time);
+    if (age < 0.0f || age > life) continue;
+    const float k = age / life;
+    // The wash follows the ball, like the crown.
+    const MetalBody ball = EvalMetalBody(events[i].sphere, t);
+    const float surfY = CpuWaveHeight(ball.center.x, ball.center.z, (float)t,
+                                      gCamPos.x, gCamPos.z);
+    const float sc = MetalSplashScale(ball);
+    const float washR = (0.9f + 4.2f * std::sqrt(k)) * sc
+                      * (0.80f + 0.020f * events[i].speed);
+
+    // Foam wash: the patchy field that spreads behind the crest. It grows with
+    // the ball, so a far sphere leaves a readably wide ring.
+    inst.push_back(ball.center.x);
+    inst.push_back(surfY);
+    inst.push_back(ball.center.z);
+    inst.push_back(washR);
+    inst.push_back(1.0f);
+    inst.push_back(events[i].strength * std::pow(1.0f - k, 1.9f) * 0.85f);
+    inst.push_back(0.0f);
+    inst.push_back(0.0f);
+
+    // Waterline: the bright ring where the crown meets the surface.
+    inst.push_back(ball.center.x);
+    inst.push_back(surfY);
+    inst.push_back(ball.center.z);
+    inst.push_back(washR * 0.42f);
+    inst.push_back(0.0f);
+    inst.push_back(events[i].strength * std::pow(1.0f - k, 1.5f) * 0.55f);
+    inst.push_back(0.0f);
+    inst.push_back(0.0f);
+  }
+  if (inst.empty()) return;
 
   Mat4 vp;
   Mat4Multiply(vp, gProj, view);
@@ -1287,35 +1435,16 @@ static void DrawSplashRings(double t, const Mat4 &view) {
   glEnable(GL_BLEND);
   glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
   glBindVertexArray(gRingVao);
-
-  const float life = 2.6f;
-  for (int i = 0; i < n; i++) {
-    const float age = (float)(t - events[i].time);
-    if (age < 0.0f || age > life) continue;
-    const float k = age / life;
-    // The wash follows the ball, like the crown.
-    const MetalBody ball = EvalMetalBody(events[i].sphere, t);
-    const float surfY = CpuWaveHeight(ball.center.x, ball.center.z, (float)t,
-                                      gCamPos.x, gCamPos.z);
-    glUniform3f(gRingProg.loc("uCenter"), ball.center.x, surfY, ball.center.z);
-
-    // Foam wash: the patchy field that spreads behind the crest. It grows with
-    // the ball, so a far sphere leaves a readably wide ring.
-    const float sc = MetalSplashScale(ball);
-    const float washR = (0.9f + 4.2f * std::sqrt(k)) * sc
-                      * (0.80f + 0.020f * events[i].speed);
-    glUniform1f(gRingProg.loc("uRadius"), washR);
-    glUniform1f(gRingProg.loc("uAlpha"), events[i].strength * std::pow(1.0f - k, 1.9f) * 0.85f);
-    glUniform1i(gRingProg.loc("uStyle"), 1);
-    glDrawElements(GL_TRIANGLES, gRingIndexCount, GL_UNSIGNED_INT, nullptr);
-
-    // Waterline: the bright ring where the crown meets the surface.
-    const float crestR = washR * 0.42f;
-    glUniform1f(gRingProg.loc("uRadius"), crestR);
-    glUniform1f(gRingProg.loc("uAlpha"), events[i].strength * std::pow(1.0f - k, 1.5f) * 0.55f);
-    glUniform1i(gRingProg.loc("uStyle"), 0);
-    glDrawElements(GL_TRIANGLES, gRingIndexCount, GL_UNSIGNED_INT, nullptr);
+  glBindBuffer(GL_ARRAY_BUFFER, gRingInstVbo);
+  const size_t bytes = inst.size() * sizeof(float);
+  if (bytes > gRingInstCapacity) {
+    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)bytes, inst.data(), GL_DYNAMIC_DRAW);
+    gRingInstCapacity = bytes;
+  } else {
+    glBufferSubData(GL_ARRAY_BUFFER, 0, (GLsizeiptr)bytes, inst.data());
   }
+  glDrawElementsInstanced(GL_TRIANGLES, gRingIndexCount, GL_UNSIGNED_INT,
+                          nullptr, (GLsizei)(inst.size() / 8));
 
   glBindVertexArray(0);
   glDisable(GL_BLEND);
@@ -1330,24 +1459,10 @@ static void DrawSplashCrown(double t, const Mat4 &view) {
   const int n = GatherSplashes(t, events, kMetalSplashMax);
   if (!n) return;
 
-  Mat4 vp;
-  Mat4Multiply(vp, gProj, view);
-  glUseProgram(gCrownProg.handle);
-  glUniformMatrix4fv(gCrownProg.loc("uViewProj"), 1, GL_FALSE, vp.data());
-  glUniform3f(gCrownProg.loc("uEyePos"), gCamPos.x, gCamPos.y, gCamPos.z);
-  glUniform3f(gCrownProg.loc("uSunDir"), gSunDir.x, gSunDir.y, gSunDir.z);
-  glUniform1f(gCrownProg.loc("uTime"), (float)t);
-  glActiveTexture(GL_TEXTURE0);
-  glBindTexture(GL_TEXTURE_2D, gFoamTex);
-  glUniform1i(gCrownProg.loc("uFoamTex"), 0);
-
-  // Water is a thin sheet: draw both sides, blend, do not hide what is behind.
-  glDisable(GL_CULL_FACE);
-  glDepthMask(GL_FALSE);
-  glEnable(GL_BLEND);
-  glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-  glBindVertexArray(gCrownVao);
-
+  // Every crown and jet is one 16-float instance: centre+radius, ball,
+  // shape (height, rise, alpha, jet), misc (seed, foot).
+  static std::vector<float> inst;
+  inst.clear();
   const float life = 1.55f;
   for (int i = 0; i < n; i++) {
     const float age = (float)(t - events[i].time);
@@ -1367,11 +1482,27 @@ static void DrawSplashCrown(double t, const Mat4 &view) {
     const float cx = ball.center.x;
     const float cz = ball.center.z;
     const float surfY = CpuWaveHeight(cx, cz, (float)t, gCamPos.x, gCamPos.z);
-    glUniform3f(gCrownProg.loc("uCenter"), cx, surfY, cz);
-    glUniform1f(gCrownProg.loc("uSeed"), seed);
-    glUniform4f(gCrownProg.loc("uBall"), ball.center.x, ball.center.y, ball.center.z, ball.radius);
-    glUniform1f(gCrownProg.loc("uFoot"), MetalWaterlineRadius(ball, surfY));
+    const float foot = MetalWaterlineRadius(ball, surfY);
     const float sc = MetalSplashScale(ball);
+    auto pushInstance = [&](float radius, float height, float rise,
+                            float alpha, float jet) {
+      inst.push_back(cx);
+      inst.push_back(surfY);
+      inst.push_back(cz);
+      inst.push_back(radius);
+      inst.push_back(ball.center.x);
+      inst.push_back(ball.center.y);
+      inst.push_back(ball.center.z);
+      inst.push_back(ball.radius);
+      inst.push_back(height);
+      inst.push_back(rise);
+      inst.push_back(alpha);
+      inst.push_back(jet);
+      inst.push_back(seed);
+      inst.push_back(foot);
+      inst.push_back(0.0f);
+      inst.push_back(0.0f);
+    };
 
     // Crown: grows fast, holds, then drops back into the sea.
     const float rise = SmoothStepF(0.0f, 0.14f, k) * (1.0f - SmoothStepF(0.34f, 0.94f, k));
@@ -1380,12 +1511,7 @@ static void DrawSplashCrown(double t, const Mat4 &view) {
       const float baseR = (0.85f + 1.35f * std::sqrt(k)) * scale * sc;
       const float height = (0.95f + 0.050f * speed) * strength * sc;
       const float alpha = strength * 0.95f * (1.0f - SmoothStepF(0.72f, 1.0f, k));
-      glUniform1f(gCrownProg.loc("uRadius"), baseR);
-      glUniform1f(gCrownProg.loc("uHeight"), height);
-      glUniform1f(gCrownProg.loc("uRise"), rise);
-      glUniform1f(gCrownProg.loc("uAlpha"), alpha);
-      glUniform1f(gCrownProg.loc("uJet"), 0.0f);
-      glDrawElements(GL_TRIANGLES, gCrownIndexCount, GL_UNSIGNED_INT, nullptr);
+      pushInstance(baseR, height, rise, alpha, 0.0f);
     }
 
     // Jet: the central column that follows the ball back up, a beat later.
@@ -1397,14 +1523,39 @@ static void DrawSplashCrown(double t, const Mat4 &view) {
       const float jScale = 0.55f + 0.030f * speed;
       const float baseR = (0.85f + 1.35f * std::sqrt(k)) * jScale * sc;
       const float height = (0.95f + 0.050f * speed) * strength * sc;
-      glUniform1f(gCrownProg.loc("uRadius"), baseR * 0.58f);
-      glUniform1f(gCrownProg.loc("uHeight"), height * 1.45f);
-      glUniform1f(gCrownProg.loc("uRise"), jRise);
-      glUniform1f(gCrownProg.loc("uAlpha"), strength * 0.90f * (1.0f - 0.55f * jk));
-      glUniform1f(gCrownProg.loc("uJet"), 1.0f);
-      glDrawElements(GL_TRIANGLES, gCrownIndexCount, GL_UNSIGNED_INT, nullptr);
+      pushInstance(baseR * 0.58f, height * 1.45f, jRise,
+                   strength * 0.90f * (1.0f - 0.55f * jk), 1.0f);
     }
   }
+  if (inst.empty()) return;
+
+  Mat4 vp;
+  Mat4Multiply(vp, gProj, view);
+  glUseProgram(gCrownProg.handle);
+  glUniformMatrix4fv(gCrownProg.loc("uViewProj"), 1, GL_FALSE, vp.data());
+  glUniform3f(gCrownProg.loc("uEyePos"), gCamPos.x, gCamPos.y, gCamPos.z);
+  glUniform3f(gCrownProg.loc("uSunDir"), gSunDir.x, gSunDir.y, gSunDir.z);
+  glUniform1f(gCrownProg.loc("uTime"), (float)t);
+  glActiveTexture(GL_TEXTURE0);
+  glBindTexture(GL_TEXTURE_2D, gFoamTex);
+  glUniform1i(gCrownProg.loc("uFoamTex"), 0);
+
+  // Water is a thin sheet: draw both sides, blend, do not hide what is behind.
+  glDisable(GL_CULL_FACE);
+  glDepthMask(GL_FALSE);
+  glEnable(GL_BLEND);
+  glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+  glBindVertexArray(gCrownVao);
+  glBindBuffer(GL_ARRAY_BUFFER, gCrownInstVbo);
+  const size_t bytes = inst.size() * sizeof(float);
+  if (bytes > gCrownInstCapacity) {
+    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)bytes, inst.data(), GL_DYNAMIC_DRAW);
+    gCrownInstCapacity = bytes;
+  } else {
+    glBufferSubData(GL_ARRAY_BUFFER, 0, (GLsizeiptr)bytes, inst.data());
+  }
+  glDrawElementsInstanced(GL_TRIANGLES, gCrownIndexCount, GL_UNSIGNED_INT,
+                          nullptr, (GLsizei)(inst.size() / 16));
 
   glBindVertexArray(0);
   glDisable(GL_BLEND);
@@ -1523,14 +1674,21 @@ static void DrawSplashParticles(double t, const Mat4 &view) {
               (float)postproc::RenderHeight(gPost) * 1.20711f);
 
   glBindBuffer(GL_ARRAY_BUFFER, gSplashVbo);
-  glBufferData(GL_ARRAY_BUFFER, verts.size() * sizeof(float), verts.data(), GL_DYNAMIC_DRAW);
+  const size_t bytes = verts.size() * sizeof(float);
+  if (bytes > gSplashCapacity) {
+    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)bytes, verts.data(), GL_DYNAMIC_DRAW);
+    gSplashCapacity = bytes;
+  } else {
+    glBufferSubData(GL_ARRAY_BUFFER, 0, (GLsizeiptr)bytes, verts.data());
+  }
 
   glEnable(GL_PROGRAM_POINT_SIZE);
   glDepthMask(GL_FALSE);
   glEnable(GL_BLEND);
   glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
   glBindVertexArray(gSplashVao);
-  glDrawArrays(GL_POINTS, 0, (GLsizei)(verts.size() / 6));
+  glDrawElementsInstanced(GL_POINTS, 1, GL_UNSIGNED_INT, nullptr,
+                          (GLsizei)(verts.size() / 6));
   glBindVertexArray(0);
   glDisable(GL_BLEND);
   glDisable(GL_PROGRAM_POINT_SIZE);
@@ -1540,10 +1698,11 @@ static void DrawSplashParticles(double t, const Mat4 &view) {
 }
 
 static void DrawMetalSpheres(const Mat4 &view, const Vec3 &eye, double t) {
-  MetalBody bodies[kMetalDrawMax];
-  int origin[kMetalDrawMax];
   float sphereData[kMetalDrawMax * 4];
   float tintData[kMetalDrawMax * 3];
+  // One 8-float instance per ball: centre+radius, tint.
+  static std::vector<float> inst;
+  inst.clear();
   int active = 0;
 
   for (int i = 0; i < kMetalCount; i++) {
@@ -1552,15 +1711,22 @@ static void DrawMetalSpheres(const Mat4 &view, const Vec3 &eye, double t) {
     // the rest. Only a body fully under the water may not reflect into others.
     if (!b.visible || b.center.y < -b.radius) continue;
     if (active >= kMetalDrawMax) continue;
-    origin[active] = i;
-    bodies[active] = b;
-    sphereData[active * 4 + 0] = b.center.x;
-    sphereData[active * 4 + 1] = b.center.y;
-    sphereData[active * 4 + 2] = b.center.z;
-    sphereData[active * 4 + 3] = b.radius;
+    const float sx = b.center.x, sy = b.center.y, sz = b.center.z, sr = b.radius;
+    sphereData[active * 4 + 0] = sx;
+    sphereData[active * 4 + 1] = sy;
+    sphereData[active * 4 + 2] = sz;
+    sphereData[active * 4 + 3] = sr;
     tintData[active * 3 + 0] = kMetalTint[i][0];
     tintData[active * 3 + 1] = kMetalTint[i][1];
     tintData[active * 3 + 2] = kMetalTint[i][2];
+    inst.push_back(sx);
+    inst.push_back(sy);
+    inst.push_back(sz);
+    inst.push_back(sr);
+    inst.push_back(kMetalTint[i][0]);
+    inst.push_back(kMetalTint[i][1]);
+    inst.push_back(kMetalTint[i][2]);
+    inst.push_back(0.0f);
     active++;
   }
   if (!active) return;
@@ -1585,15 +1751,16 @@ static void DrawMetalSpheres(const Mat4 &view, const Vec3 &eye, double t) {
   glDepthMask(GL_TRUE);
   glDisable(GL_BLEND);
   glBindVertexArray(gMetalMesh.vao);
-  for (int slot = 0; slot < active; slot++) {
-    const int i = origin[slot];
-    Mat4 model;
-    Mat4MetalSphere(model, bodies[slot].center, bodies[slot].radius);
-    glUniformMatrix4fv(gMetalProg.loc("uModel"), 1, GL_FALSE, model.data());
-    glUniform1i(gMetalProg.loc("uSelf"), slot);
-    glUniform3f(gMetalProg.loc("uTint"), kMetalTint[i][0], kMetalTint[i][1], kMetalTint[i][2]);
-    glDrawElements(GL_TRIANGLES, gMetalMesh.indexCount, GL_UNSIGNED_INT, nullptr);
+  glBindBuffer(GL_ARRAY_BUFFER, gMetalInstVbo);
+  const size_t bytes = inst.size() * sizeof(float);
+  if (bytes > gMetalInstCapacity) {
+    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)bytes, inst.data(), GL_DYNAMIC_DRAW);
+    gMetalInstCapacity = bytes;
+  } else {
+    glBufferSubData(GL_ARRAY_BUFFER, 0, (GLsizeiptr)bytes, inst.data());
   }
+  glDrawElementsInstanced(GL_TRIANGLES, gMetalMesh.indexCount,
+                          GL_UNSIGNED_INT, nullptr, active);
   glBindVertexArray(0);
   glActiveTexture(GL_TEXTURE0);
 }
@@ -1617,6 +1784,7 @@ static void RestartBenchmark() {
   gStartTime = benchpause::EffectiveNow();
   gFpsTimer = gStartTime;
   gSceneTime = 0.0;
+  gEnvLastT = -1e30;
   gResultsShown = false;
   gFusedDone = false;
   gFps = 0;
@@ -1731,7 +1899,12 @@ static void RenderScene() {
   Mat4Perspective(gProj, 45.0f, aspect, 0.5f, 6000.0f); 
   Mat4 envProj;
   Mat4Perspective(envProj, 90.0f, 1.0f, 0.1f, 20.0f);
-  DrawSkyToEnvMap(envProj);
+  // The clouds drift slowly, so the six-face sky capture is refreshed at 5 Hz
+  // instead of every frame; a time jump (capture or restart) refreshes at once.
+  if (gEnvLastT < -1e20 || std::fabs(t - gEnvLastT) >= 0.20) {
+    DrawSkyToEnvMap(envProj);
+    gEnvLastT = t;
+  }
   DumpEnvFacesOnce();
 
   // ---- pass 2: main framebuffer (HDR camera target when available) ----

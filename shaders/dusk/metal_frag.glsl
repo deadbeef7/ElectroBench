@@ -15,15 +15,15 @@
 
 in vec3 vWorld;
 in vec3 vNormal;
+flat in vec3 vTint;
+flat in int  vSelf;
 
 uniform vec3  uEyePos;
 uniform vec3  uSunDir;
 uniform float uTime;
 uniform float uHdrOut;
-uniform vec3  uTint;
 uniform samplerCube uSkyEnvTex;
 uniform int   uSphereCount;
-uniform int   uSelf;
 uniform vec4  uSpheres[32]; // xyz = centre, w = radius (0 = hidden)
 uniform vec3  uSphereTint[32];
 
@@ -218,11 +218,11 @@ void main() {
     N = normalize(N + bump * 0.006);
 
     vec3 R = reflect(-V, N);
-    vec3 refl = traceScene(vWorld + N * 0.05, R, uTime, uSelf);
+    vec3 refl = traceScene(vWorld + N * 0.05, R, uTime, vSelf);
 
     float NoV = clamp(dot(N, V), 0.0, 1.0);
-    vec3 col = refl * uTint * metalFresnel(NoV) * 1.20;
-    col += uTint * 0.012; // faint ambient floor so the silhouette never goes black
+    vec3 col = refl * vTint * metalFresnel(NoV) * 1.20;
+    col += vTint * 0.012; // faint ambient floor so the silhouette never goes black
     // Cool sky rim: the thin bright edge a mirror ball picks up at grazing angle.
     col += textureLod(uSkyEnvTex, R, 1.6).rgb * vec3(0.42, 0.50, 0.66)
          * pow(1.0 - NoV, 4.0) * 0.40;

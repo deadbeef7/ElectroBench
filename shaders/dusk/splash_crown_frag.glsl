@@ -5,21 +5,21 @@ in float vH;
 in float vJet;
 in vec3  vWorld;
 in vec3  vNormal;
+flat in vec4  vBall;  // xyz = centre of the ball, w = its radius
+flat in float vAlpha;
+flat in float vSeed;
 
 uniform sampler2D uFoamTex;
 uniform vec3  uEyePos;
 uniform vec3  uSunDir;
-uniform vec4  uBall; // xyz = centre of the ball, w = its radius
-uniform float uAlpha;
 uniform float uTime;
-uniform float uSeed;
 
 out vec4 fragColor;
 
 void main() {
     // The ball is solid, so water cannot fill it. Discard the fragments that
     // fall inside it, so no sheet or jet paints over the sphere.
-    if (distance(vWorld, uBall.xyz) < uBall.w) discard;
+    if (distance(vWorld, vBall.xyz) < vBall.w) discard;
 
     vec3 L = normalize(uSunDir);
     vec3 V = normalize(uEyePos - vWorld);
@@ -34,10 +34,10 @@ void main() {
     // Aeration pattern in cylinder space: noise stretched upward along the
     // sheet and sliding down it as the water falls back. Three independent
     // channels: billows, torn lace, fine vertical fibres.
-    float drift = uTime * 1.10 + uSeed * 3.7;
+    float drift = uTime * 1.10 + vSeed * 3.7;
     // Large clumps and torn ribbons, a few centimetres to tens of centimetres
     // across: high frequencies turned the sheet into sugar-glass speckle.
-    vec2 fuv = vec2(vUV.x * 3.2 + uSeed * 0.21, vH * 1.1 - drift * 0.28);
+    vec2 fuv = vec2(vUV.x * 3.2 + vSeed * 0.21, vH * 1.1 - drift * 0.28);
     float cell = texture(uFoamTex, fuv).r;
     float lace = texture(uFoamTex, vec2(vUV.x * 8.0 + 0.13, vH * 2.4 - drift * 0.50)).g;
     float fil  = texture(uFoamTex, vec2(vUV.x * 21.0, vH * 0.9 - drift * 0.20)).b;
@@ -55,7 +55,7 @@ void main() {
 
     // Thickness and viewing angle set opacity: face-on water is see-through,
     // a grazing sheet reflects more, and foam is nearly opaque.
-    float a = uAlpha * (0.17 + 0.44 * fres + 0.92 * foam);
+    float a = vAlpha * (0.17 + 0.44 * fres + 0.92 * foam);
     a *= mix(0.45, 1.0, tear);
     a *= smoothstep(0.0, 0.10, vH);
     if (vJet > 0.5) {

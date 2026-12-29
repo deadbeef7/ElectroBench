@@ -1,6 +1,7 @@
 #version 330 core
 
-// Water splash: droplets (hard points) and mist (soft points).
+// Water splash: droplets (hard points) and mist (soft points). One instance
+// per particle; the VAO holds no per-vertex data beyond a single index.
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in float aAlpha;
 layout(location = 2) in float aSize;

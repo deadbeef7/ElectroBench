@@ -305,6 +305,17 @@ struct Pipeline {
   GLuint progUp = 0;
   GLuint progFinal = 0;
   GLuint emptyVao = 0;
+  GLuint fullscreenEbo = 0;
+
+  // Uniform locations are fixed once the programs are linked; querying them
+  // every frame costs a driver lookup per uniform per pass.
+  GLint locDownSrc = -1, locDownThreshold = -1, locDownKnee = -1;
+  GLint locDownTexel = -1, locDownPrefilter = -1;
+  GLint locUpSrc = -1, locUpTexel = -1;
+  GLint locFinalHdr = -1, locFinalBloom = -1, locFinalExposure = -1;
+  GLint locFinalBloomStrength = -1, locFinalTime = -1;
+  GLint locFinalAberration = -1, locFinalVignette = -1;
+  GLint locFinalGrain = -1, locFinalFlare = -1;
 };
 
 inline GLuint CompileStage(GLenum type, const char *src, const char *label) {
@@ -529,7 +540,33 @@ inline bool Init(Pipeline &p, int w, int h, int samples = 4) {
     Destroy(p);
     return false;
   }
+  p.locDownSrc = glGetUniformLocation(p.progDown, "uSrc");
+  p.locDownThreshold = glGetUniformLocation(p.progDown, "uThreshold");
+  p.locDownKnee = glGetUniformLocation(p.progDown, "uKnee");
+  p.locDownTexel = glGetUniformLocation(p.progDown, "uTexel");
+  p.locDownPrefilter = glGetUniformLocation(p.progDown, "uPrefilter");
+  p.locUpSrc = glGetUniformLocation(p.progUp, "uSrc");
+  p.locUpTexel = glGetUniformLocation(p.progUp, "uTexel");
+  p.locFinalHdr = glGetUniformLocation(p.progFinal, "uHdr");
+  p.locFinalBloom = glGetUniformLocation(p.progFinal, "uBloom");
+  p.locFinalExposure = glGetUniformLocation(p.progFinal, "uExposure");
+  p.locFinalBloomStrength = glGetUniformLocation(p.progFinal, "uBloomStrength");
+  p.locFinalTime = glGetUniformLocation(p.progFinal, "uTime");
+  p.locFinalAberration = glGetUniformLocation(p.progFinal, "uAberration");
+  p.locFinalVignette = glGetUniformLocation(p.progFinal, "uVignette");
+  p.locFinalGrain = glGetUniformLocation(p.progFinal, "uGrain");
+  p.locFinalFlare = glGetUniformLocation(p.progFinal, "uFlare");
   if (!p.emptyVao) glGenVertexArrays(1, &p.emptyVao);
+  if (!p.fullscreenEbo) {
+    // Indexed fullscreen triangle so every pass draws through the instanced
+    // indexed path; the vertex shader still builds the triangle from gl_VertexID.
+    glGenBuffers(1, &p.fullscreenEbo);
+    static const unsigned int tri[3] = {0u, 1u, 2u};
+    glBindVertexArray(p.emptyVao);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, p.fullscreenEbo);
+    glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof(tri), tri, GL_STATIC_DRAW);
+    glBindVertexArray(0);
+  }
   if (!AllocateTargets(p, w, h, samples)) {
     DestroyTargets(p);
     Destroy(p);
@@ -545,8 +582,10 @@ inline void Destroy(Pipeline &p) {
   if (p.progUp) glDeleteProgram(p.progUp);
   if (p.progFinal) glDeleteProgram(p.progFinal);
   if (p.emptyVao) glDeleteVertexArrays(1, &p.emptyVao);
+  if (p.fullscreenEbo) glDeleteBuffers(1, &p.fullscreenEbo);
   p.progDown = p.progUp = p.progFinal = 0;
   p.emptyVao = 0;
+  p.fullscreenEbo = 0;
   p.ready = false;
   p.width = p.height = 0;
 }
@@ -605,9 +644,9 @@ inline void End(Pipeline &p, const Settings &s, float timeSeconds) {
   // ---- bloom: thresholded downsample chain ----
   glUseProgram(p.progDown);
   glActiveTexture(GL_TEXTURE0);
-  glUniform1i(glGetUniformLocation(p.progDown, "uSrc"), 0);
-  glUniform1f(glGetUniformLocation(p.progDown, "uThreshold"), s.threshold);
-  glUniform1f(glGetUniformLocation(p.progDown, "uKnee"), s.knee);
+  glUniform1i(p.locDownSrc, 0);
+  glUniform1f(p.locDownThreshold, s.threshold);
+  glUniform1f(p.locDownKnee, s.knee);
   glBindVertexArray(p.emptyVao);
   for (int i = 0; i < Pipeline::kLevels; i++) {
     glBindFramebuffer(GL_FRAMEBUFFER, p.bloomFbo[i]);
@@ -615,24 +654,23 @@ inline void End(Pipeline &p, const Settings &s, float timeSeconds) {
     glBindTexture(GL_TEXTURE_2D, i == 0 ? p.resolveTex : p.bloomTex[i - 1]);
     const int srcW = i == 0 ? p.width : p.bloomW[i - 1];
     const int srcH = i == 0 ? p.height : p.bloomH[i - 1];
-    glUniform2f(glGetUniformLocation(p.progDown, "uTexel"), 1.0f / (float)srcW,
-                1.0f / (float)srcH);
-    glUniform1i(glGetUniformLocation(p.progDown, "uPrefilter"), i == 0 ? 1 : 0);
-    glDrawArrays(GL_TRIANGLES, 0, 3);
+    glUniform2f(p.locDownTexel, 1.0f / (float)srcW, 1.0f / (float)srcH);
+    glUniform1i(p.locDownPrefilter, i == 0 ? 1 : 0);
+    glDrawElementsInstanced(GL_TRIANGLES, 3, GL_UNSIGNED_INT, nullptr, 1);
   }
 
   // ---- bloom: tent upsample, accumulated additively ----
   glUseProgram(p.progUp);
-  glUniform1i(glGetUniformLocation(p.progUp, "uSrc"), 0);
+  glUniform1i(p.locUpSrc, 0);
   glEnable(GL_BLEND);
   glBlendFunc(GL_ONE, GL_ONE);
   for (int i = Pipeline::kLevels - 1; i > 0; i--) {
     glBindFramebuffer(GL_FRAMEBUFFER, p.bloomFbo[i - 1]);
     glViewport(0, 0, p.bloomW[i - 1], p.bloomH[i - 1]);
     glBindTexture(GL_TEXTURE_2D, p.bloomTex[i]);
-    glUniform2f(glGetUniformLocation(p.progUp, "uTexel"),
-                1.0f / (float)p.bloomW[i], 1.0f / (float)p.bloomH[i]);
-    glDrawArrays(GL_TRIANGLES, 0, 3);
+    glUniform2f(p.locUpTexel, 1.0f / (float)p.bloomW[i],
+                1.0f / (float)p.bloomH[i]);
+    glDrawElementsInstanced(GL_TRIANGLES, 3, GL_UNSIGNED_INT, nullptr, 1);
   }
   glDisable(GL_BLEND);
 
@@ -642,19 +680,19 @@ inline void End(Pipeline &p, const Settings &s, float timeSeconds) {
   glUseProgram(p.progFinal);
   glActiveTexture(GL_TEXTURE0);
   glBindTexture(GL_TEXTURE_2D, p.resolveTex);
-  glUniform1i(glGetUniformLocation(p.progFinal, "uHdr"), 0);
+  glUniform1i(p.locFinalHdr, 0);
   glActiveTexture(GL_TEXTURE1);
   glBindTexture(GL_TEXTURE_2D, p.bloomTex[0]);
-  glUniform1i(glGetUniformLocation(p.progFinal, "uBloom"), 1);
+  glUniform1i(p.locFinalBloom, 1);
   glActiveTexture(GL_TEXTURE0);
-  glUniform1f(glGetUniformLocation(p.progFinal, "uExposure"), s.exposure);
-  glUniform1f(glGetUniformLocation(p.progFinal, "uBloomStrength"), s.bloom);
-  glUniform1f(glGetUniformLocation(p.progFinal, "uTime"), timeSeconds);
-  glUniform1f(glGetUniformLocation(p.progFinal, "uAberration"), s.aberration);
-  glUniform1f(glGetUniformLocation(p.progFinal, "uVignette"), s.vignette);
-  glUniform1f(glGetUniformLocation(p.progFinal, "uGrain"), s.grain);
-  glUniform1f(glGetUniformLocation(p.progFinal, "uFlare"), s.flare);
-  glDrawArrays(GL_TRIANGLES, 0, 3);
+  glUniform1f(p.locFinalExposure, s.exposure);
+  glUniform1f(p.locFinalBloomStrength, s.bloom);
+  glUniform1f(p.locFinalTime, timeSeconds);
+  glUniform1f(p.locFinalAberration, s.aberration);
+  glUniform1f(p.locFinalVignette, s.vignette);
+  glUniform1f(p.locFinalGrain, s.grain);
+  glUniform1f(p.locFinalFlare, s.flare);
+  glDrawElementsInstanced(GL_TRIANGLES, 3, GL_UNSIGNED_INT, nullptr, 1);
   glBindVertexArray(0);
 
   glDepthMask(GL_TRUE);

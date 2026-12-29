@@ -101,3 +101,35 @@ inline float HudFontBuildQuads(std::vector<float> &buf, float x, float y,
   }
   return pen;
 }
+
+// Appends one instance record per glyph for the instanced HUD draw: eight
+// floats, x0, y0, x1, y1, u0, v0, u1, v1. Same placement as the quad builder.
+inline float HudFontBuildInstances(std::vector<float> &buf, float x, float y,
+                                   const char *text, float scale) {
+  const float px = CardFontPxForScale(scale);
+  const float s = px / (float)kCardFontPx;
+  const float cellH = (float)kCardFontCellH * s;
+  float pen = x;
+  for (const char *p = text; *p; ++p) {
+    const unsigned char c = (unsigned char)*p;
+    if (!CardFontHasGlyph(c)) {
+      pen += (float)kCardFontPx * 0.40f * s;
+      continue;
+    }
+    float uv[4];
+    CardFontGlyphUV(c, uv);
+    const float x0 = pen - (float)kCardFontPadX * s;
+    const float x1 = x0 + (float)kCardFontCellW * s;
+    const float y0 = y, y1 = y + cellH;
+    buf.push_back(x0);
+    buf.push_back(y0);
+    buf.push_back(x1);
+    buf.push_back(y1);
+    buf.push_back(uv[0]);
+    buf.push_back(uv[1]);
+    buf.push_back(uv[2]);
+    buf.push_back(uv[3]);
+    pen += CardFontAdvance(c) * s;
+  }
+  return pen;
+}
