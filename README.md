@@ -22,7 +22,7 @@ capture runs (`--screenshot` or `--shot-times`) skip the loading card and warm-u
 | **Scene 1 — Armory of the Abyss** | OpenGL 3.3 core, GLSL 3.30 | **264 MP5s** suspended in a double-helix **helical conveyor core** inside a towering brutalist concrete shaft. |
 | **Scene 2** | OpenGL 3.3 core, pixel-shader workloads | An ocean at dusk (3DMark2001 SE "Pixel Shader" benchmark recreation): a **big rolling sea swell** with tall dark waves and breaking whitecaps, built from a **Phillips-spectrum wave set** with deep-water dispersion, ray-marched **screen-space sea reflections**, and a cloud deck with second-order light transport |
 | **Scene 3** | OpenGL 3.3 core, analytic shaders | A utility corridor with **mixed Japanese utility poles** (spun concrete, steel tube, timber and H-frame pairs), pole transformers, switchgear and a dense wire web, that runs from a **blue afternoon sky with a yellow sun and wind-blown cumulus** down to a **low sun on the horizon** (it sinks along a turning arc but never sets, so the shadows swing round their casters) while the sky turns **orange** and the clouds drift, all under a **physically-based atmosphere** (Rayleigh + Mie, limb-darkened sun disc, billowy cumulus). |
-| **Scene 4 — Cliffhanger** | OpenGL 3.3 core, heavy effects | A snowy mountain airbase in a blizzard: fuel-tank explosions and **destructible hangars** that break into flying panels, white smoke grenades, instanced pine forest with culling and LOD, a GPU-driven snow streak field, a depth-limited volumetric blizzard, dynamic explosion lights, a dynamic sun shadow map with baked ground contact shadows, blast shockwave distortion and a snowmobile jump off the cliff at the runway end. |
+| **Scene 4 — Cliffhanger** | OpenGL 3.3 core, heavy effects | A snowy mountain airbase in a blizzard: ground-level artillery explosions and dark grey smoke, intact hangars, instanced pine forest with culling and LOD, a GPU-driven snow streak field, a depth-limited volumetric blizzard, dynamic explosion lights, a dynamic sun shadow map with baked ground contact shadows, blast shockwave distortion. |
 
 # Pause menu and screenshots
 
@@ -196,17 +196,16 @@ Controls : `ESC` or `Space` opens the pause menu; `F12` saves a screenshot.
 
 **Scene 4** is the MW2 "Cliffhanger" tribute, written in **OpenGL 3.3 core**. The camera drops into a
 snowy mountain airbase in a heavy blizzard, sweeps past a fuel depot, hangars, control tower, radar
-station and a pine forest, and follows a snowmobile down the runway and over the cliff at the end.
-Explosions fire white-hot flashes, rolling fireballs, dark smoke columns, snow kick-up, embers, debris
-and expanding shock fronts; smoke grenades lay billowing white clouds that drift with the wind. The
-hangars are built from panels that tear loose when the blast reaches them and tumble to the snow. All
+station and a pine forest.
+Explosions fire white-hot flashes, rolling fireballs, dark grey smoke columns, snow kick-up, embers, debris
+and expanding shock fronts; smoke grenades lay billowing grey clouds that drift with the wind. The
+hangars stay intact. All
 surfaces use procedural PBR snow, rock, painted metal, concrete and glass with a dynamic 2048 sun
 shadow map, baked ground contact shadows and up to 12 dynamic lights.
-The forest uses CPU frustum culling and near/far instanced LODs, snowmobile tracks carve the terrain
-through a live vertex texture, 56,000 snow streaks (including low blowing snow) are generated on the
+The forest uses CPU frustum culling and near/far instanced LODs, 56,000 snow streaks (including low blowing snow) are generated on the
 GPU, and a per-frame ray-marched blizzard pass is limited by the scene depth. Snow-laden pines,
 glowing runway lamps, printed hangar cladding, corrugated doors, stained concrete, weathered tanks,
-slush-covered tarmac, burning wreckage and snowmobile spray add surface and motion detail. A final detail: each scene's results card is
+slush-covered tarmac and burning wreckage add surface and motion detail. A final detail: each scene's results card is
 shown for 8 seconds.
 
 Controls : `ESC` or `Space` opens the pause menu; `F12` saves a screenshot.
