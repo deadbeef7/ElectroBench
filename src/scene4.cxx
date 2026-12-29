@@ -821,12 +821,12 @@ static void BuildTerrainMesh(MeshData &d) {
 static void BuildPineMesh(MeshData &d, bool nearLod) {
   MeshBuilder mb;
   mb.d = &d;
-  const Vec3 trunk{0.15f, 0.11f, 0.075f};
-  const Vec3 pine{0.055f, 0.095f, 0.050f};
-  const Vec3 pine2{0.070f, 0.115f, 0.062f};
-  const Vec3 pineSnow{0.72f, 0.79f, 0.88f};
-  mb.Cylinder(V3(0, 0, 0), V3(0, nearLod ? 2.4f : 2.0f, 0), 0.20f, 0.12f,
-              nearLod ? 8 : 5, trunk, 10.0f);
+  const Vec3 trunk{0.12f, 0.09f, 0.065f};
+  const Vec3 pine{0.042f, 0.080f, 0.038f};
+  const Vec3 pine2{0.055f, 0.098f, 0.048f};
+  const Vec3 pineSnow{0.78f, 0.84f, 0.92f};
+  mb.Cylinder(V3(0, 0, 0), V3(0, nearLod ? 2.6f : 2.1f, 0), 0.18f, 0.11f,
+              nearLod ? 10 : 6, trunk, 10.0f);
   if (nearLod) {
     // Six irregular bough tiers, each capped with a load of snow.
     static const float tierY[6] = {1.20f, 2.30f, 3.40f, 4.50f, 5.50f, 6.40f};
@@ -835,16 +835,16 @@ static void BuildPineMesh(MeshData &d, bool nearLod) {
     for (int i = 0; i < 6; i++) {
       float jx = ((i % 2) ? 0.07f : -0.06f) * (1.0f - 0.12f * (float)i);
       float jz = ((i % 3) ? 0.05f : -0.04f) * (1.0f - 0.12f * (float)i);
-      mb.Cone(V3(jx, tierY[i], jz), tierR[i], tierH[i], 12, (i % 2) ? pine : pine2, 11.0f);
+      mb.Cone(V3(jx, tierY[i], jz), tierR[i], tierH[i], 16, (i % 2) ? pine : pine2, 11.0f);
       mb.Cone(V3(jx * 0.7f, tierY[i] + tierH[i] * 0.30f, jz * 0.7f),
-              tierR[i] * 0.72f, tierH[i] * 0.68f, 10, pineSnow, 7.0f);
+              tierR[i] * 0.72f, tierH[i] * 0.68f, 12, pineSnow, 7.0f);
     }
   } else {
-    mb.Cone(V3(0, 1.4f, 0), 1.95f, 3.4f, 8, pine, 11.0f);
-    mb.Cone(V3(0, 3.3f, 0), 1.55f, 3.6f, 8, pine2, 11.0f);
-    mb.Cone(V3(0, 5.2f, 0), 1.00f, 3.2f, 8, pine, 11.0f);
-    mb.Cone(V3(0, 2.0f, 0), 1.25f, 2.1f, 8, pineSnow, 7.0f);
-    mb.Cone(V3(0, 4.2f, 0), 0.95f, 2.3f, 8, pineSnow, 7.0f);
+    mb.Cone(V3(0, 1.4f, 0), 1.95f, 3.4f, 10, pine, 11.0f);
+    mb.Cone(V3(0, 3.3f, 0), 1.55f, 3.6f, 10, pine2, 11.0f);
+    mb.Cone(V3(0, 5.2f, 0), 1.00f, 3.2f, 10, pine, 11.0f);
+    mb.Cone(V3(0, 2.0f, 0), 1.25f, 2.1f, 10, pineSnow, 7.0f);
+    mb.Cone(V3(0, 4.2f, 0), 0.95f, 2.3f, 10, pineSnow, 7.0f);
   }
 }
 
@@ -1147,11 +1147,48 @@ static void GatherDynamicCubes(float t, std::vector<float> &cubeRec) {
       Vec3 p = VAdd(VAdd(kExplosions[e].pos, V3(0, 0.5f, 0)),
                     VAdd(VScale(v0, age), V3(0, -4.9f * age * age, 0)));
       float s = 0.16f + s2 * 0.34f;
-      float ground = TerrainHeight(p.x, p.z) + s * 0.5f;
-      if (p.y < ground) p.y = ground;
-      Mat4 m = MakeModel(p, age * (2.0f + 4.0f * s1), age * (1.5f + 3.0f * s3),
-                         age * (1.0f + 2.0f * s2), V3(s, s * (0.6f + 0.6f * s3), s));
+      // Ballistic flight until the chunk hits the snow, then it lies still.
+      // A small bounce settles it, and snow slowly buries it over 6 s.
+      float tRest = age;
+      float h = 0.0f;
+      {
+        Vec3 base = VAdd(kExplosions[e].pos, V3(0, 0.5f, 0));
+        float prevY = base.y;
+        float step = 0.02f;
+        Vec3 vel = v0;
+        Vec3 cur = base;
+        float tt = 0.0f;
+        bool rest = false;
+        while (tt < age && tt < 6.0f) {
+          float dt = std::fmin(step, age - tt);
+          vel.y -= 19.6f * dt;
+          cur = VAdd(cur, VScale(vel, dt));
+          tt += dt;
+          float gnd = TerrainHeight(cur.x, cur.z) + s * 0.5f;
+          if (cur.y < gnd) {
+            cur.y = gnd;
+            if (std::fabs(vel.y) > 2.2f) {
+              vel.y = -vel.y * 0.32f;
+              vel.x *= 0.55f; vel.z *= 0.55f;
+            } else {
+              rest = true;
+              break;
+            }
+          }
+          (void)prevY;
+        }
+        p = cur;
+        tRest = rest ? tt : age;
+        h = std::fmax(0.0f, 1.0f - age / 6.0f);
+      }
+      float bury = SmoothStepF(3.6f, 6.0f, age);
+      p.y -= s * 0.45f * bury;
+      float spin = std::fmin(age, tRest);
+      Mat4 m = MakeModel(p, spin * (2.0f + 4.0f * s1), spin * (1.5f + 3.0f * s3),
+                         spin * (1.0f + 2.0f * s2), V3(s, s * (0.6f + 0.6f * s3), s));
       Vec3 col = (k % 3 == 0) ? V3(0.24f, 0.25f, 0.27f) : V3(0.055f, 0.058f, 0.064f);
+      col = VMix(col, V3(0.55f, 0.60f, 0.68f), SmoothStepF(3.6f, 6.0f, age) * 0.45f);
+      (void)h;
       PushCubeRecord(cubeRec, m, col, (k % 3 == 0) ? 6.0f : 2.0f);
     }
   }
@@ -1571,11 +1608,11 @@ static void GatherSmokeAndFx(float t, const Vec3 &eye, std::vector<SmokeInst> &s
       si.center = p;
       si.size = 1.65f + age * (2.35f + s4 * 1.45f) + (float)(k % 5) * 0.24f;
       si.rot = s3 * 6.2831853f + age * 0.14f * (s1 - 0.5f);
-      si.alpha = SmoothStepF(0.0f, 0.16f, age) * (1.0f - SmoothStepF(fadeStart, 8.5f, age)) * 0.68f;
+      si.alpha = SmoothStepF(0.0f, 0.16f, age) * (1.0f - SmoothStepF(fadeStart, 8.5f, age)) * 0.78f;
       si.seed = s2;
       si.kind = 1.0f;
-      float shade = 0.10f + 0.10f * s4;
-      si.tint = V3(shade, shade * 0.96f, shade * 0.92f);
+      float shade = 0.06f + 0.06f * s4;
+      si.tint = V3(shade, shade * 0.94f, shade * 0.90f);
       smoke.push_back(si);
     }
 
@@ -1634,7 +1671,7 @@ static void GatherSmokeAndFx(float t, const Vec3 &eye, std::vector<SmokeInst> &s
         c.center = VAdd(kExplosions[e].pos, V3(0.0f, 1.2f + age * 1.2f, 0.0f));
         c.size = (1.8f + age * 4.5f) * (0.7f + 0.3f * kExplosions[e].strength);
         c.rot = 0.3f + age * 0.4f;
-        c.alpha = std::pow(1.0f - age / 0.42f, 1.8f) * 0.75f;
+        c.alpha = std::pow(1.0f - age / 0.42f, 2.6f) * 0.55f;
         c.seed = 0.73f;
         c.kind = 0.0f;
         c.tint = V3(1.0f, 0.88f, 0.68f);
@@ -1646,7 +1683,7 @@ static void GatherSmokeAndFx(float t, const Vec3 &eye, std::vector<SmokeInst> &s
         s.center = VAdd(kExplosions[e].pos, V3(0, 1.3f, 0));
         s.size = 5.5f + shockAge * 39.0f * kExplosions[e].strength;
         s.rot = 0.0f;
-        s.alpha = std::pow(1.0f - shockAge / 0.95f, 1.6f) * 0.85f;
+        s.alpha = std::pow(1.0f - shockAge / 0.95f, 2.4f) * 0.16f;
         s.seed = 0.3f;
         s.kind = 1.0f;
         s.tint = V3(0.62f, 0.78f, 1.0f);

@@ -81,9 +81,10 @@ void main() {
     vec3 albedo = vTint;
     float rough = 0.92;
     if (vKind > 0.5 && vKind < 1.5) {
-        // Explosion smoke: heavy dark soot with warm under-lighting.
-        albedo *= 0.48 + 0.42 * n + 0.16 * n2;
-        albedo *= mix(0.85, 1.22, edge);
+        // Explosion smoke: heavy dark soot with a cold grey body.
+        albedo *= 0.34 + 0.28 * n + 0.10 * n2;
+        albedo *= mix(0.78, 1.08, edge);
+        albedo = mix(albedo, vec3(0.018, 0.016, 0.014), (1.0 - edge) * 0.55);
         rough = 0.98;
     } else if (vKind >= 1.5) {
         // Snow kicked up by the blast front.
@@ -101,10 +102,10 @@ void main() {
     float back = pow(clamp(dot(-vViewDir, uSunDir), 0.0, 1.0), 4.0) * (1.0 - dens * 0.50);
     float rim = pow(1.0 - z, 2.4) * (0.30 + 0.70 * n);
     float cavity = smoothstep(0.18, 0.80, n * 0.65 + n2 * 0.35);
-    vec3 amb = mix(uGroundColor, uSkyColor, 0.40);
-    vec3 sunLit = uSunColor * (ndl * 0.32 + wrap * 0.16 + back * (0.22 + rim * 0.35));
-    vec3 col = albedo * (amb * (0.58 + 0.42 * cavity) + sunLit * (0.78 + 0.22 * n));
-    col += albedo * uSunColor * back * rim * 0.40;
+    vec3 amb = mix(uGroundColor, uSkyColor, 0.25);
+    vec3 sunLit = uSunColor * (ndl * 0.20 + wrap * 0.10 + back * (0.14 + rim * 0.22));
+    vec3 col = albedo * (amb * (0.52 + 0.48 * cavity) + sunLit * (0.68 + 0.18 * n));
+    col += albedo * uSunColor * back * rim * 0.22;
 
     vec3 P = vCenter + (vRight * vLocal.x + vUp * vLocal.y) * vSize * 0.42;
     for (int i = 0; i < uLightCount; i++) {
@@ -117,12 +118,16 @@ void main() {
         float win = clamp(1.0 - d / rad, 0.0, 1.0);
         float att = win * win / (1.0 + 0.05 * d2);
         float lndl = max(dot(N, L), 0.0) * 0.75 + 0.25;
-        col += albedo * uLightColor[i] * att * lndl * 1.15;
+        // Soot swallows the flash: only the hollows glow, and deep orange.
+        bool soot = vKind > 0.5 && vKind < 1.5;
+        float hollow = 1.0 - smoothstep(0.30, 0.70, n2);
+        vec3 glow = soot ? vec3(1.0, 0.55, 0.25) * (0.12 + 0.75 * hollow * hollow) : vec3(1.15);
+        col += albedo * uLightColor[i] * att * lndl * glow;
     }
 
     float dist = length(uEyePos - vCenter);
     float fogAmt = 1.0 - exp(-dist * uFogDensity * 0.55);
-    col = mix(col, uFogColor, fogAmt * 0.55);
+    col = mix(col, uFogColor, fogAmt * 0.35);
 
     float alpha = clamp(vAlpha * dens, 0.0, 1.0);
     if (uHdrOut < 0.5) {

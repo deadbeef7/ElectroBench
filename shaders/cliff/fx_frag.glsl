@@ -54,20 +54,23 @@ void main() {
         float n = fbm(p + w * 1.5);
         float n2 = fbm(p * 2.6 + w * 2.0 + 4.7);
         float turb = n * 0.65 + n2 * 0.35;
+        // Ridged noise gives rounded, cauliflower-like lobes with dark creases.
+        float billow = abs(2.0 * fbm(p * 1.7 + w * 2.5) - 1.0);
         float shape = 1.0 - smoothstep(0.10, 0.78, r + (turb - 0.5) * 0.86 +
                                        (w.x - 0.5) * 0.18 * smoothstep(0.2, 0.8, r));
         float tongues = smoothstep(0.30, 0.85, n2 * 0.60 +
                                    (1.0 - smoothstep(0.15, 0.90, r)) * 0.65);
         float core = exp(-r * r * 5.5) * (0.40 + 0.95 * n);
-        float temp = clamp(core * 1.45 + tongues * 0.30, 0.0, 1.0);
+        float temp = clamp((core * 1.30 + tongues * 0.30) * (0.45 + 1.6 * billow), 0.0, 1.0);
         vec3 cEdge = vec3(0.62, 0.075, 0.008);
         vec3 cMid = vec3(1.0, 0.32, 0.045);
-        vec3 cHot = vec3(1.0, 0.80, 0.48);
+        vec3 cHot = vec3(1.0, 0.68, 0.24);
         vec3 hot = temp < 0.45 ? mix(cEdge, cMid, temp / 0.45)
                                : mix(cMid, cHot, (temp - 0.45) / 0.55);
         float soot = smoothstep(0.50, 0.80, turb) * (0.45 + 0.55 * r);
         hot *= 1.0 - soot * 0.90;
-        col = hot * (0.06 + 0.30 * temp + 0.42 * temp * temp) * shape * shape * vAlpha;
+        hot *= 0.35 + 0.65 * smoothstep(0.02, 0.30, billow);
+        col = hot * (0.06 + 0.40 * temp + 0.85 * temp * temp * temp) * shape * shape * vAlpha;
         col *= vTint;
     } else if (vKind < 1.5) {
         // Expanding shock ring: thin lens-like compression at the blast front.

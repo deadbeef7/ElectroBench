@@ -65,6 +65,8 @@ void main() {
     if (dir.y > 0.015) {
         vec2 cp = dir.xz / (dir.y + 0.16) * 1.55;
         cp += vec2(uTime * 0.012, uTime * 0.004);
+        // Domain warp tears the deck into wind-sheared banks.
+        cp += (vec2(fbm(cp * 0.9 + 3.1), fbm(cp * 0.9 + 8.4)) - 0.5) * 0.9;
         float n = fbm(cp);
         float detail = fbm(cp * 2.8 + 9.7);
         float cover = smoothstep(0.32, 0.78, n * 0.72 + detail * 0.38);
@@ -76,6 +78,26 @@ void main() {
         cloud += uSunColor * pow(sd, 9.0) * (1.0 - thick) * 0.60;
         float horizonFade = smoothstep(0.015, 0.20, dir.y);
         sky = mix(sky, cloud, cover * horizonFade * 0.88);
+    }
+
+    // Two ranges of distant peaks. Noise is sampled on the azimuth circle, so
+    // there is no seam behind the camera.
+    vec2 az = dir.xz / max(length(dir.xz), 1e-4);
+    for (int i = 0; i < 2; i++) {
+        float fi = float(i);
+        vec2 q = az * (3.2 + fi * 2.1) + fi * 19.7;
+        float r = 1.0 - abs(2.0 * vnoise(q) - 1.0);
+        float crest = (0.075 - fi * 0.030) + r * r * (0.17 - fi * 0.065)
+                    + (fbm(q * 4.0) - 0.5) * (0.085 - fi * 0.03);
+        float cover = 1.0 - smoothstep(crest - 0.0025, crest + 0.0025, dir.y);
+        if (cover <= 0.0) continue;
+        vec2 gp = vec2(dot(az, vec2(31.0, 17.0)) * 2.0 + dir.y * 38.0, dir.y * 75.0 + az.x * 9.0);
+        float snow = smoothstep(0.42, 0.68, fbm(gp) + (dir.y - crest * 0.65) * 1.6);
+        float face = smoothstep(-0.25, 0.25, vnoise(q * 3.3 + 4.0) - 0.5);
+        vec3 peak = mix(vec3(0.055, 0.075, 0.115),
+                        mix(vec3(0.22, 0.29, 0.42), vec3(0.50, 0.55, 0.64), face), snow);
+        float air = mix(0.58, 0.36, fi) + 0.30 * exp(-max(dir.y, 0.0) * 22.0);
+        sky = mix(sky, mix(peak, horizon + sun * pow(sd, 3.0) * 0.2, clamp(air, 0.0, 1.0)), cover);
     }
 
     // Snow haze sits low against the mountains.

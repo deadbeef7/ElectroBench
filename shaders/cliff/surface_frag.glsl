@@ -127,12 +127,21 @@ void main() {
     if (mat < 0.5) {
         // Snow-covered mountain terrain. Steep faces shed snow onto dark rock.
         vec3 rock = vec3(0.052, 0.059, 0.072) * (0.72 + 0.55 * n2);
-        float rockMask = smoothstep(0.82, 0.46, N.y + (n1 - 0.5) * 0.22);
+        float rockMask = smoothstep(0.82, 0.46, N.y + (n1 - 0.5) * 0.22 + (n2 - 0.5) * 0.30 + (n3 - 0.5) * 0.14);
         rockMask = max(rockMask, smoothstep(0.48, 0.22, N.y));
         albedo = mix(snowCol * (0.88 + 0.16 * n2), rock, rockMask);
         // Altitude tint: higher snow is whiter, low snow is dirtier.
         float altT = clamp((vWorld.y - 8.0) / 55.0, 0.0, 1.0);
         albedo = mix(albedo, snowCol * 1.06, altT * 0.18 * (1.0 - rockMask));
+        // Tilted sedimentary strata on exposed faces, with snow caught on ledges.
+        float bedCoord = vWorld.y * 0.85 + vWorld.x * 0.11 - vWorld.z * 0.07
+                       + (vnoise(vWorld.xz * 0.23) - 0.5) * 2.4;
+        float detailFade = clamp(1.0 - foot * 1.5, 0.0, 1.0);
+        float bed = vnoise(vec2(bedCoord * 1.9, 0.5));
+        float ledge = smoothstep(0.66, 0.84, vnoise(vec2(bedCoord * 3.1, n2 * 1.5)));
+        float crevice = smoothstep(0.60, 0.80, vnoise(vec2((vWorld.x + vWorld.z) * 1.9, vWorld.y * 0.35)));
+        albedo *= 1.0 + rockMask * ((bed - 0.5) * 0.8 - crevice * 0.35 * detailFade);
+        albedo = mix(albedo, snowCol * 0.85, rockMask * ledge * 0.7 * detailFade);
         // Explosion scorch marks on the ground.
         vec2 scorchPos[8];
         scorchPos[0] = vec2(48.0, -8.0); scorchPos[1] = vec2(-25.5, -24.0);
@@ -235,6 +244,13 @@ void main() {
         // Bark grain on the lower trunk.
         float bark = smoothstep(0.45, 0.85, vnoise(vec2(vWorld.x * 14.0 + vWorld.z * 6.0, vWorld.y * 3.0)));
         albedo *= mix(0.78, 1.05, bark);
+        // Ragged needle clumps: punch gaps so the cones stop reading as solids.
+        float clump = vnoise(vec2((vWorld.x - vWorld.z) * 5.5, vWorld.y * 8.0));
+        float clump2 = vnoise(vec2((vWorld.x + vWorld.z) * 9.0, vWorld.y * 14.0));
+        float nearTree = 1.0 - smoothstep(0.08, 0.30, foot);
+        if ((clump * 0.65 + clump2 * 0.35) * nearTree > 0.74) discard;
+        albedo *= 1.0 + (clump - 0.5) * 1.1 * nearTree;
+        albedo *= 0.88 + 0.24 * clump2 * nearTree;
         rough = 0.86;
         snowAccum = 1.0;
     } else if (mat < 12.5) {
@@ -316,7 +332,20 @@ void main() {
     vec3 ambient = mix(uGroundColor, uSkyColor, 0.5 + 0.5 * N.y);
     total += albedo * (1.0 - metal) * ambient;
     // A little sunlight wraps through the top snow layer, softening shadows.
-    total += albedo * uSunColor * shadow * ((mat < 0.5) ? 0.055 : 0.025);
+    total += albedo * uSunColor * shadow * ((mat < 0.5) ? 0.040 : 0.018);
+
+    // Sky reflection: ice, glass, wet steel and grazing snow pick up the overcast.
+    float NoVe = clamp(dot(N, V), 0.0, 1.0);
+    vec3 f0e = mix(vec3(0.03), albedo, metal);
+    vec3 Fe = f0e + (max(vec3(1.0 - rough), f0e) - f0e) * pow(1.0 - NoVe, 5.0);
+    vec3 Re = reflect(-V, N);
+    vec3 envCol = mix(uGroundColor, uSkyColor * 1.35, smoothstep(-0.25, 0.45, Re.y));
+    total += envCol * Fe * (1.0 - rough * 0.65);
+    // Light scattered inside snow keeps its shaded side cold blue, not grey.
+    if (mat < 0.5) {
+        float snowy = smoothstep(0.25, 0.65, dot(albedo, vec3(0.333)));
+        total += albedo * vec3(0.010, 0.028, 0.060) * snowy * (1.0 - shadow * 0.75);
+    }
 
     // Dynamic explosion flashes and fires.
     for (int i = 0; i < uLightCount; i++) {
@@ -343,7 +372,7 @@ void main() {
         if (cuv.x > 0.0 && cuv.x < 1.0 && cuv.y > 0.0 && cuv.y < 1.0)
             contact = texture(uContactTex, cuv).r;
     }
-    total *= mix(0.42, 1.0, contact);
+    total *= mix(0.32, 1.0, contact);
 
     // Contact darkening at the foot of walls, poles, crates and vehicles.
     if (mat > 0.5 && mat < 14.5) {

@@ -36,11 +36,16 @@ void main() {
     vec3 wp = (model * vec4(aPos, 1.0)).xyz;
     vec3 wn = normalize(mat3(model) * aNormal);
 
-    // Gentle wind sway on pine trees.
+    // Layered wind sway on pine trees: trunk stays, tips whip.
     if (aMat > 10.5) {
-        float sway = sin(uTime * 1.7 + aInst.a * 9.1) * 0.06 * aPos.y;
+        float h = clamp(aPos.y / 8.0, 0.0, 1.0);
+        float h2 = h * h;
+        float ph = aInst.a * 6.2831853 + aPos.y * 0.35;
+        float sway = (sin(uTime * 1.35 + ph) * 0.05
+                    + sin(uTime * 2.70 + ph * 1.7) * 0.02
+                    + sin(uTime * 0.62 + ph * 0.4) * 0.015) * h2;
         wp.x += sway;
-        wp.z += sway * 0.4;
+        wp.z += sway * 0.35;
     }
 
     float trail = 0.0;

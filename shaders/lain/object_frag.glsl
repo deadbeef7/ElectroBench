@@ -751,6 +751,21 @@ void main() {
     float metal = clamp(s.metal, 0.0, 1.0);
     vec3 f0 = s.f0;
 
+    // ---- weathering: nothing outdoors is one even tone ----
+    if (m != kMatLeaf && dot(s.emission, s.emission) < 1e-4) {
+        vec2 side = vec2(P.x + P.z, P.y);
+        float blotch = vnoise(side * 0.9) * 0.6 + vnoise(P.xz * 3.7 + P.y * 2.1) * 0.4;
+        float upright = 1.0 - smoothstep(0.25, 0.7, abs(N.y));
+        float fade = 1.0 - smoothstep(0.03, 0.15, foot);
+        float streak = smoothstep(0.52, 0.85, vnoise(vec2(side.x * 11.0, P.y * 0.55)))
+                     * upright * fade;
+        float dust = (1.0 - smoothstep(0.05, 0.9, P.y + (blotch - 0.5) * 0.5)) * upright;
+        albedo *= 1.0 + (blotch - 0.5) * 0.34;
+        albedo *= 1.0 - streak * 0.22;
+        albedo = mix(albedo, vec3(0.16, 0.13, 0.095), dust * 0.45);
+        rough = clamp(rough + (blotch - 0.5) * 0.22 + dust * 0.2, 0.03, 1.0);
+    }
+
     float NoV = clamp(dot(N, V), 1e-4, 1.0);
     float NoL = max(dot(N, L), 0.0);
 
@@ -890,7 +905,7 @@ void main() {
     // Slight silhouette fill from the sky behind the corridor.
     float silh = clamp(1.0 - dot(albedo, vec3(0.333)) * 2.6, 0.0, 1.0);
     col = mix(col, mix(vec3(0.10, 0.13, 0.18), vec3(0.20, 0.25, 0.32), dayW),
-              silh * mix(0.10, 0.06, dayW));
+              silh * mix(0.035, 0.02, dayW));
 
     col = min(col, vec3(4.0));
     if (uHdrOut > 0.5) {
