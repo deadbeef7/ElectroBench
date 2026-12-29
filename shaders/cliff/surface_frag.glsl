@@ -295,7 +295,7 @@ void main() {
     // A little sunlight wraps through the top snow layer, softening shadows.
     total += albedo * uSunColor * shadow * ((mat < 0.5) ? 0.055 : 0.025);
 
-    // Dynamic explosion flashes, fires and the snowmobile headlight.
+    // Dynamic explosion flashes and fires.
     for (int i = 0; i < uLightCount; i++) {
         vec3 Lvec = uLightPos[i].xyz - vWorld;
         float d2 = dot(Lvec, Lvec);

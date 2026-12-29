@@ -391,14 +391,14 @@ struct MeshBuilder {
 // ---------------------------------------------------------------- scene data
 struct Explosion { float t; Vec3 pos; float radius; float strength; };
 static const Explosion kExplosions[] = {
-    {11.2f, V3(48.0f, 6.2f, -8.0f), 24.0f, 1.25f},
-    {15.6f, V3(-25.5f, 4.0f, -24.0f), 19.0f, 1.00f},
-    {20.2f, V3(21.5f, 5.0f, -28.0f), 18.0f, 0.95f},
-    {24.2f, V3(52.0f, 6.2f, 2.0f), 24.0f, 1.15f},
-    {28.6f, V3(-46.0f, 2.8f, -48.0f), 18.0f, 0.92f},
-    {33.2f, V3(-10.0f, 2.0f, 30.0f), 16.0f, 0.95f},
-    {38.8f, V3(11.0f, 2.0f, 61.0f), 17.0f, 1.00f},
-    {43.2f, V3(-6.0f, 1.2f, 87.0f), 20.0f, 1.15f},
+    {11.2f, V3(48.0f, 1.0f, -8.0f), 24.0f, 1.25f},
+    {15.6f, V3(-25.5f, 1.0f, -24.0f), 19.0f, 1.00f},
+    {20.2f, V3(21.5f, 1.0f, -28.0f), 18.0f, 0.95f},
+    {24.2f, V3(52.0f, 1.0f, 2.0f), 24.0f, 1.15f},
+    {28.6f, V3(-46.0f, 1.0f, -48.0f), 18.0f, 0.92f},
+    {33.2f, V3(-10.0f, 1.0f, 30.0f), 16.0f, 0.95f},
+    {38.8f, V3(11.0f, 1.0f, 61.0f), 17.0f, 1.00f},
+    {43.2f, V3(-6.0f, 1.0f, 87.0f), 20.0f, 1.15f},
 };
 static const int kExplosionCount = (int)(sizeof(kExplosions) / sizeof(kExplosions[0]));
 
@@ -1080,7 +1080,7 @@ static void BuildHangarPanels() {
                       VScale(tang, (h3 - 0.5f) * 7.0f * radial)));
     p.angVel = V3((h1 - 0.5f) * 6.0f * radial, (h2 - 0.5f) * 5.0f * radial,
                   (h3 - 0.5f) * 7.0f * radial);
-    p.breakT = ex.t + ClampF(dist / 46.0f, 0.015f, 0.62f) + h4 * 0.05f;
+    p.breakT = 1e9f; // keep hangars intact: explosions are ground artillery
     float y0 = std::fmax(p.pos.y, 0.4f);
     float vy = p.vel.y;
     float L = (vy + std::sqrt(vy * vy + 19.6f * std::fmax(y0 - 0.6f, 0.2f))) / 9.8f;
@@ -1124,40 +1124,9 @@ static void PushCubeRecord(std::vector<float> &rec, const Mat4 &m, const Vec3 &c
 
 static void GatherDynamicCubes(float t, std::vector<float> &cubeRec) {
   cubeRec.clear();
-  // Snowmobile assembled from oriented boxes, with rider.
-  {
-    Vec3 p = SnowmobilePos(t);
-    float yaw = (t > 30.0f) ? std::atan2(SnowmobilePos(t + 0.05f).x - SnowmobilePos(t - 0.05f).x,
-                                        std::fmax(SnowmobilePos(t + 0.05f).z - SnowmobilePos(t - 0.05f).z, 0.001f))
-                           : 0.0f;
-    float pitch = SnowmobilePitch(t);
-    Mat4 base = MakeModel(p, yaw, pitch, 0.0f, V3(1.08f, 1.08f, 1.08f));
-    struct Part { Vec3 off, half, col; float mat, pitch; };
-    static const Part parts[] = {
-        {V3(0.0f, 0.62f, 0.0f), V3(0.52f, 0.30f, 1.15f), V3(0.55f, 0.045f, 0.03f), 8.0f, 0.0f},
-        {V3(0.0f, 0.93f, -0.25f), V3(0.38f, 0.16f, 0.62f), V3(0.035f, 0.034f, 0.036f), 9.0f, 0.0f},
-        {V3(0.0f, 0.25f, -0.35f), V3(0.34f, 0.22f, 1.05f), V3(0.022f, 0.022f, 0.024f), 9.0f, 0.0f},
-        {V3(0.0f, 0.62f, 0.95f), V3(0.46f, 0.22f, 0.45f), V3(0.55f, 0.045f, 0.03f), 8.0f, 0.0f},
-        {V3(-0.53f, 0.12f, 1.18f), V3(0.10f, 0.06f, 0.86f), V3(0.16f, 0.18f, 0.20f), 2.0f, 0.0f},
-        {V3(0.53f, 0.12f, 1.18f), V3(0.10f, 0.06f, 0.86f), V3(0.16f, 0.18f, 0.20f), 2.0f, 0.0f},
-        {V3(0.0f, 1.02f, 0.76f), V3(0.42f, 0.34f, 0.035f), V3(0.06f, 0.10f, 0.13f), 4.0f, 0.45f},
-        {V3(0.0f, 1.34f, -0.18f), V3(0.30f, 0.40f, 0.23f), V3(0.42f, 0.45f, 0.48f), 1.0f, 0.0f},
-        {V3(0.0f, 1.84f, -0.10f), V3(0.19f, 0.20f, 0.20f), V3(0.04f, 0.045f, 0.055f), 9.0f, 0.0f},
-        {V3(0.0f, 1.08f, 0.71f), V3(0.42f, 0.045f, 0.045f), V3(0.03f, 0.03f, 0.035f), 2.0f, 0.0f},
-        {V3(0.0f, 0.72f, 1.39f), V3(0.14f, 0.10f, 0.04f), V3(1.0f, 0.84f, 0.55f), 15.0f, 0.0f},
-        {V3(-0.30f, 1.38f, 0.22f), V3(0.10f, 0.11f, 0.40f), V3(0.40f, 0.43f, 0.46f), 1.0f, 0.0f},
-        {V3(0.30f, 1.38f, 0.22f), V3(0.10f, 0.11f, 0.40f), V3(0.40f, 0.43f, 0.46f), 1.0f, 0.0f},
-        {V3(0.0f, 1.20f, 0.58f), V3(0.30f, 0.26f, 0.03f), V3(0.035f, 0.05f, 0.07f), 9.0f, -0.45f},
-        {V3(0.0f, 0.78f, -1.16f), V3(0.24f, 0.07f, 0.035f), V3(1.0f, 0.16f, 0.07f), 15.0f, 0.0f},
-        {V3(0.38f, 0.35f, -0.85f), V3(0.07f, 0.07f, 0.55f), V3(0.08f, 0.08f, 0.09f), 2.0f, 0.0f},
-    };
-    for (const Part &part : parts) {
-      Mat4 local = MakeModel(part.off, 0.0f, part.pitch, 0.0f, VScale(part.half, 2.0f));
-      Mat4 wm;
-      Mat4Multiply(wm, base, local);
-      PushCubeRecord(cubeRec, wm, part.col, part.mat);
-    }
-  }
+  // Snowmobile removed: explosions are ground artillery impacts.
+  (void)t;
+
   // Destructible hangar panels: intact, then torn loose by the blast.
   for (const HangarPanel &p : gHangarPanels) {
     Mat4 m;
@@ -1545,11 +1514,6 @@ static void GatherLights(float t, const Vec3 &snowPos) {
              VScale(V3(1.0f, 0.40f + 0.14f * fire, 0.10f + 0.06f * fire), intensity));
   }
 
-  // Snowmobile headlight when the snowmobile is in its chase and jump.
-  if (t > 27.0f) {
-    Vec3 p = SnowmobilePos(t);
-    AddLight(VAdd(p, V3(0.0f, 1.0f, 2.0f)), 24.0f, VScale(V3(1.0f, 0.92f, 0.78f), 9.0f));
-  }
 }
 
 static void GatherSmokeAndFx(float t, const Vec3 &eye, std::vector<SmokeInst> &smoke,
@@ -1761,19 +1725,6 @@ static void GatherSmokeAndFx(float t, const Vec3 &eye, std::vector<SmokeInst> &s
       fx.push_back(g);
     }
   }
-  if (t > 27.0f) {
-    Vec3 p = SnowmobilePos(t);
-    Vec3 ahead = VNorm(VSub(SnowmobilePos(t + 0.08f), SnowmobilePos(t - 0.08f)));
-    FxInst g;
-    g.center = VAdd(p, VAdd(V3(0.0f, 0.80f, 0.0f), VScale(ahead, 1.55f)));
-    g.size = 0.95f;
-    g.rot = 0.0f;
-    g.alpha = 0.55f;
-    g.seed = 0.1f;
-    g.kind = 3.0f;
-    g.tint = V3(1.0f, 0.90f, 0.72f);
-    fx.push_back(g);
-  }
 
   // Small flames flickering on the burning wreckage after the fireball dies.
   for (int e = 0; e < kExplosionCount; e++) {
@@ -1799,30 +1750,6 @@ static void GatherSmokeAndFx(float t, const Vec3 &eye, std::vector<SmokeInst> &s
     }
   }
 
-  // Rooster tail of thrown snow behind the snowmobile.
-  if (t > 30.2f && t < 43.4f) {
-    for (int k = 0; k < 26; k++) {
-      float a = ((float)k / 26.0f) * 0.62f;
-      float tt = t - a;
-      if (tt < 30.2f || tt > 43.2f) continue;
-      Vec3 sp = SnowmobilePos(tt);
-      Vec3 prev = SnowmobilePos(tt - 0.07f);
-      Vec3 fwd = VNorm(VSub(sp, prev));
-      float s1 = Hash01(k, 71, 931), s2 = Hash01(k, 73, 932), s3 = Hash01(k, 79, 933);
-      Vec3 p = VSub(sp, VScale(fwd, 0.55f + a * 1.3f + s1 * 0.4f));
-      p.x += (s2 - 0.5f) * (0.35f + a * 1.5f);
-      p.y = sp.y - 0.15f + a * (0.8f + s3 * 0.9f) + s1 * 0.25f;
-      SmokeInst si;
-      si.center = p;
-      si.size = 0.30f + a * 0.95f + s3 * 0.25f;
-      si.rot = s2 * 6.2831853f + a * 2.0f;
-      si.alpha = SmoothStepF(0.0f, 0.06f, a) * (1.0f - SmoothStepF(0.30f, 0.62f, a)) * 0.26f;
-      si.seed = s1;
-      si.kind = 2.0f;
-      si.tint = V3(0.84f, 0.90f, 0.97f);
-      smoke.push_back(si);
-    }
-  }
 
   // Back-to-front smoke ordering.
   std::sort(smoke.begin(), smoke.end(), [&](const SmokeInst &a, const SmokeInst &b) {
@@ -1868,8 +1795,7 @@ static void DrawScene(float t, const Vec3 &eye, const Vec3 &target, float fov,
   glDepthMask(GL_TRUE);
 
   // Gather dynamic lights, smoke and effects.
-  Vec3 snowPos = SnowmobilePos(t);
-  GatherLights(t, snowPos);
+  GatherLights(t, V3(0.0f, 0.0f, 0.0f));
   std::vector<SmokeInst> smoke;
   std::vector<FxInst> fx;
   GatherSmokeAndFx(t, eye, smoke, fx);
@@ -2265,13 +2191,6 @@ static void RenderScene() {
   gProj = proj;
   gView = view;
 
-  // Stamp new snowmobile tracks before drawing the terrain that reads them.
-  if (t >= 30.0f && t < 43.6f) {
-    Vec3 sp = SnowmobilePos(t);
-    if (gTrailPrevValid) StampTrailSegment(gTrailPrev, sp);
-    gTrailPrev = sp;
-    gTrailPrevValid = true;
-  }
 
   // Motion-blur vector from the change in where the camera looks.
   postproc::Settings settings = gPostSettings;
