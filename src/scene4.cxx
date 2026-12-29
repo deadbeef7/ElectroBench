@@ -576,6 +576,25 @@ struct TreeInst {
   float seed;
 };
 static std::vector<TreeInst> gTrees;
+
+// Baked ground contact shadows and destructible hangar panels.
+struct ContactFoot {
+  float x, z, hx, hz, cs, sn, radius, strength;
+  bool round;
+};
+static std::vector<ContactFoot> gContacts;
+static GLuint gContactTex = 0;
+static const int kContactSize = 512;
+static const float kContactMinX = -70.0f, kContactMaxX = 70.0f;
+static const float kContactMinZ = -85.0f, kContactMaxZ = 95.0f;
+
+struct HangarPanel {
+  Vec3 pos, half, col, vel, landPos, angVel;
+  float roll, mat, breakT, landT, strength;
+  int ev;
+};
+static std::vector<HangarPanel> gHangarPanels;
+
 static const int kSnowInstanceCount = 48000;
 static const int kMaxLights = 12;
 static int gLightCount = 0;
@@ -606,6 +625,15 @@ double gFusedCliffScore = 0.0;
 double gFusedCliffFps = 0.0;
 
 // ----------------------------------------------------------- mesh construction
+static void AddContact(float x, float z, float hx, float hz, float yaw, float strength,
+                       float radius, bool round = false) {
+  ContactFoot f;
+  f.x = x; f.z = z; f.hx = hx; f.hz = hz;
+  f.cs = std::cos(yaw); f.sn = std::sin(yaw);
+  f.radius = radius; f.strength = strength; f.round = round;
+  gContacts.push_back(f);
+}
+
 static void AddWorldProps(MeshData &d) {
   MeshBuilder mb;
   mb.d = &d;
@@ -613,8 +641,6 @@ static void AddWorldProps(MeshData &d) {
   const Vec3 lineCol{0.58f, 0.53f, 0.40f};
   const Vec3 concrete{0.18f, 0.19f, 0.20f};
   const Vec3 darkMetal{0.055f, 0.060f, 0.068f};
-  const Vec3 hangarCol{0.19f, 0.22f, 0.21f};
-  const Vec3 roofCol{0.14f, 0.16f, 0.16f};
   const Vec3 tankCol{0.64f, 0.67f, 0.70f};
   const Vec3 redCol{0.48f, 0.055f, 0.040f};
   const Vec3 crateCol{0.24f, 0.20f, 0.13f};
@@ -630,17 +656,8 @@ static void AddWorldProps(MeshData &d) {
   mb.Box(V3(-6.45f, 0.125f, -3.0f), V3(0.10f, 0.015f, 72.0f), lineCol, 3.0f);
   mb.Box(V3(6.45f, 0.125f, -3.0f), V3(0.10f, 0.015f, 72.0f), lineCol, 3.0f);
 
-  // Hangar A (left) with gabled snow-covered roof.
-  mb.Box(V3(-38.0f, 4.4f, -30.0f), V3(11.0f, 4.4f, 17.0f), hangarCol, 1.0f);
-  mb.Box(V3(-43.3f, 9.9f, -30.0f), V3(6.9f, 0.24f, 17.7f), roofCol, 1.0f, 0.0f, 0.0f, 0.46f);
-  mb.Box(V3(-32.7f, 9.9f, -30.0f), V3(6.9f, 0.24f, 17.7f), roofCol, 1.0f, 0.0f, 0.0f, -0.46f);
-  mb.Box(V3(-38.0f, 3.8f, -12.8f), V3(5.6f, 3.7f, 0.18f), darkMetal, 2.0f);
-  mb.Box(V3(-38.0f, 7.7f, -12.75f), V3(6.6f, 0.28f, 0.28f), redCol, 8.0f);
-  // Hangar B (right-back).
-  mb.Box(V3(34.0f, 4.0f, -38.0f), V3(10.0f, 4.0f, 14.0f), hangarCol, 1.0f);
-  mb.Box(V3(29.0f, 9.1f, -38.0f), V3(6.2f, 0.22f, 14.6f), roofCol, 1.0f, 0.0f, 0.0f, 0.46f);
-  mb.Box(V3(39.0f, 9.1f, -38.0f), V3(6.2f, 0.22f, 14.6f), roofCol, 1.0f, 0.0f, 0.0f, -0.46f);
-  mb.Box(V3(34.0f, 3.5f, -23.8f), V3(4.8f, 3.3f, 0.16f), darkMetal, 2.0f);
+  // Hangar A (left) and Hangar B (right-back) are built from destructible
+  // panels in BuildHangarPanels(), so an explosion can tear them apart.
 
   // Control tower.
   mb.Box(V3(26.0f, 7.0f, -57.0f), V3(3.0f, 7.0f, 3.0f), concrete, 3.0f);
@@ -680,6 +697,8 @@ static void AddWorldProps(MeshData &d) {
 
   // Trucks.
   auto AddTruck = [&](const Vec3 &pos, float yaw) {
+    Vec3 cf{std::sin(yaw), 0.0f, std::cos(yaw)};
+    AddContact(pos.x + cf.x * 1.2f, pos.z + cf.z * 1.2f, 1.5f, 3.2f, yaw, 0.50f, 1.1f);
     mb.Box(VAdd(pos, V3(0.0f, 1.25f, 0.5f)), V3(1.15f, 1.05f, 2.3f), V3(0.16f, 0.19f, 0.17f), 1.0f, yaw);
     mb.Box(VAdd(pos, V3(0.0f, 1.05f, 3.0f)), V3(1.05f, 0.85f, 0.85f), V3(0.15f, 0.18f, 0.16f), 1.0f, yaw);
     Vec3 fwd{std::sin(yaw), 0.0f, std::cos(yaw)};
@@ -708,6 +727,7 @@ static void AddWorldProps(MeshData &d) {
     c.x *= 0.75f + 0.5f * Hash01(i, 17, 88);
     c.y *= 0.75f + 0.5f * Hash01(i, 19, 99);
     mb.Box(V3(x, s * 0.7f, z), V3(s, s * 0.7f, s), c, 5.0f, yaw);
+    AddContact(x, z, s * 1.1f, s * 1.1f, yaw, 0.50f, 0.9f);
     if ((i % 4) == 0)
       mb.Box(V3(x + 0.2f, s * 2.1f, z - 0.1f), V3(s * 0.72f, s * 0.55f, s * 0.72f), c, 5.0f, yaw + 0.3f);
   }
@@ -720,8 +740,23 @@ static void AddWorldProps(MeshData &d) {
       mb.Cylinder(V3(x, 0.0f, z), V3(x, 6.7f, z), 0.10f, 0.07f, 8, darkMetal, 2.0f);
       mb.Box(V3(x - 0.45f * (float)s, 6.65f, z), V3(0.55f, 0.08f, 0.08f), darkMetal, 2.0f);
       mb.Box(V3(x - 0.92f * (float)s, 6.54f, z), V3(0.32f, 0.06f, 0.18f), V3(1.0f, 0.72f, 0.4f), 15.0f);
+      AddContact(x, z, 0.35f, 0.35f, 0.0f, 0.45f, 0.7f, true);
     }
   }
+
+  // Footprints for the baked ground contact shadows.
+  AddContact(-38.0f, -30.0f, 11.5f, 17.4f, 0.0f, 0.62f, 1.9f);
+  AddContact(34.0f, -38.0f, 10.5f, 14.4f, 0.0f, 0.62f, 1.9f);
+  AddContact(26.0f, -57.0f, 3.4f, 3.4f, 0.0f, 0.55f, 1.4f);
+  AddContact(-52.0f, -55.0f, 5.2f, 5.2f, 0.0f, 0.50f, 1.6f);
+  AddContact(48.0f, -8.0f, 3.25f, 3.25f, 0.0f, 0.55f, 1.5f, true);
+  AddContact(55.0f, -2.0f, 3.25f, 3.25f, 0.0f, 0.55f, 1.5f, true);
+  AddContact(50.0f, 5.0f, 3.25f, 3.25f, 0.0f, 0.55f, 1.5f, true);
+  AddContact(42.0f, -19.0f, 11.0f, 0.4f, 0.0f, 0.35f, 0.9f);
+  AddContact(42.0f, 11.0f, 11.0f, 0.4f, 0.0f, 0.35f, 0.9f);
+  AddContact(31.0f, -4.0f, 0.4f, 15.0f, 0.0f, 0.35f, 0.9f);
+  AddContact(53.0f, -4.0f, 0.4f, 15.0f, 0.0f, 0.35f, 0.9f);
+  AddContact(0.0f, 80.0f, 3.9f, 4.4f, 0.0f, 0.40f, 1.1f);
 }
 
 static void BuildTerrainMesh(MeshData &d) {
@@ -896,6 +931,260 @@ static void StampTrailSegment(const Vec3 &a, const Vec3 &b) {
   gTrailDirty = true;
 }
 
+// ------------------------------------------------------ destructible hangars
+static void BuildHangarPanels() {
+  gHangarPanels.clear();
+  const Vec3 wallCol{0.19f, 0.22f, 0.21f};
+  const Vec3 roofCol{0.14f, 0.16f, 0.16f};
+  const Vec3 darkMetal{0.055f, 0.060f, 0.068f};
+  const Vec3 redCol{0.48f, 0.055f, 0.040f};
+  const float T = 0.24f;
+  auto add = [&](int ev, const Vec3 &pos, const Vec3 &half, const Vec3 &col, float mat, float roll) {
+    HangarPanel p{};
+    p.ev = ev; p.pos = pos; p.half = half; p.col = col; p.mat = mat; p.roll = roll;
+    gHangarPanels.push_back(p);
+  };
+  // Hangar A (left): blast 1 hits it at t = 15.6 s.
+  {
+    const int ev = 1;
+    const float cx = -38.0f, cz = -30.0f, hx = 11.0f, hz = 17.0f, hh = 4.4f;
+    for (int c = 0; c < 5; c++) {
+      float x = cx - hx + (c + 0.5f) * (2.0f * hx / 5.0f);
+      for (int r = 0; r < 2; r++) {
+        float y = (r + 0.5f) * (2.0f * hh / 2.0f);
+        add(ev, V3(x, y, cz - hz), V3(hx / 5.0f, hh / 2.0f, T), wallCol, 1.0f, 0.0f);
+        if (c == 0 || c == 4 || r == 1)
+          add(ev, V3(x, y, cz + hz), V3(hx / 5.0f, hh / 2.0f, T), wallCol, 1.0f, 0.0f);
+      }
+    }
+    for (int s = -1; s <= 1; s += 2)
+      for (int c = 0; c < 6; c++)
+        for (int r = 0; r < 2; r++) {
+          float z = cz - hz + (c + 0.5f) * (2.0f * hz / 6.0f);
+          float y = (r + 0.5f) * (2.0f * hh / 2.0f);
+          add(ev, V3(cx + s * (hx + T), y, z), V3(T, hh / 2.0f, hz / 6.0f), wallCol, 1.0f, 0.0f);
+        }
+    add(ev, V3(cx - 2.8f, 3.8f, cz + hz + 0.15f), V3(2.8f, 3.7f, 0.18f), darkMetal, 2.0f, 0.0f);
+    add(ev, V3(cx + 2.8f, 3.8f, cz + hz + 0.15f), V3(2.8f, 3.7f, 0.18f), darkMetal, 2.0f, 0.0f);
+    add(ev, V3(cx, 7.7f, cz + hz + 0.22f), V3(hx * 0.6f, 0.28f, 0.28f), redCol, 8.0f, 0.0f);
+    const float slabHX = 6.9f, slabHZ = 17.7f;
+    for (int s = -1; s <= 1; s += 2) {
+      float roll = s > 0 ? 0.46f : -0.46f;
+      float baseX = cx + s * 5.3f;
+      for (int c = 0; c < 2; c++) {
+        float lx = (c == 0 ? -0.5f : 0.5f) * slabHX;
+        float wx = baseX + lx * std::cos(roll);
+        float wy = 9.9f + lx * std::sin(roll);
+        for (int zc = 0; zc < 4; zc++) {
+          float wz = cz - slabHZ + (zc + 0.5f) * (2.0f * slabHZ / 4.0f);
+          add(ev, V3(wx, wy, wz), V3(slabHX * 0.5f, 0.24f, slabHZ / 4.0f), roofCol, 1.0f, roll);
+        }
+      }
+    }
+  }
+  // Hangar B (right-back): blast 2 reaches it at t = 20.2 s.
+  {
+    const int ev = 2;
+    const float cx = 34.0f, cz = -38.0f, hx = 10.0f, hz = 14.0f, hh = 4.0f;
+    for (int c = 0; c < 4; c++) {
+      float x = cx - hx + (c + 0.5f) * (2.0f * hx / 4.0f);
+      for (int r = 0; r < 2; r++) {
+        float y = (r + 0.5f) * (2.0f * hh / 2.0f);
+        add(ev, V3(x, y, cz - hz), V3(hx / 4.0f, hh / 2.0f, T), wallCol, 1.0f, 0.0f);
+        if (c == 0 || c == 3 || r == 1)
+          add(ev, V3(x, y, cz + hz), V3(hx / 4.0f, hh / 2.0f, T), wallCol, 1.0f, 0.0f);
+      }
+    }
+    for (int s = -1; s <= 1; s += 2)
+      for (int c = 0; c < 5; c++)
+        for (int r = 0; r < 2; r++) {
+          float z = cz - hz + (c + 0.5f) * (2.0f * hz / 5.0f);
+          float y = (r + 0.5f) * (2.0f * hh / 2.0f);
+          add(ev, V3(cx + s * (hx + T), y, z), V3(T, hh / 2.0f, hz / 5.0f), wallCol, 1.0f, 0.0f);
+        }
+    add(ev, V3(cx - 2.4f, 3.5f, cz + hz + 0.15f), V3(2.4f, 3.3f, 0.16f), darkMetal, 2.0f, 0.0f);
+    add(ev, V3(cx + 2.4f, 3.5f, cz + hz + 0.15f), V3(2.4f, 3.3f, 0.16f), darkMetal, 2.0f, 0.0f);
+    const float slabHX = 6.2f, slabHZ = 14.6f;
+    for (int s = -1; s <= 1; s += 2) {
+      float roll = s > 0 ? 0.46f : -0.46f;
+      float baseX = cx + s * 5.0f;
+      for (int c = 0; c < 2; c++) {
+        float lx = (c == 0 ? -0.5f : 0.5f) * slabHX;
+        float wx = baseX + lx * std::cos(roll);
+        float wy = 9.1f + lx * std::sin(roll);
+        for (int zc = 0; zc < 3; zc++) {
+          float wz = cz - slabHZ + (zc + 0.5f) * (2.0f * slabHZ / 3.0f);
+          add(ev, V3(wx, wy, wz), V3(slabHX * 0.5f, 0.22f, slabHZ / 3.0f), roofCol, 1.0f, roll);
+        }
+      }
+    }
+  }
+  // Blast parameters: panels tear loose as the shock arrives and settle on
+  // the snow along ballistic paths.
+  for (size_t i = 0; i < gHangarPanels.size(); i++) {
+    HangarPanel &p = gHangarPanels[i];
+    const Explosion &ex = kExplosions[p.ev];
+    Vec3 d = VSub(p.pos, ex.pos);
+    float dist = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
+    float h1 = Hash01((int)i, 17, 811), h2 = Hash01((int)i, 23, 812);
+    float h3 = Hash01((int)i, 29, 813), h4 = Hash01((int)i, 31, 814);
+    float radial = ClampF(1.0f - dist / (ex.radius * 1.9f), 0.12f, 1.0f);
+    Vec3 dn = dist > 0.01f ? VScale(d, 1.0f / dist) : V3(0.0f, 1.0f, 0.0f);
+    dn = VNorm(VAdd(dn, V3(0.0f, 0.35f, 0.0f)));
+    Vec3 tangH{-d.z, 0.0f, d.x};
+    float tl = std::sqrt(tangH.x * tangH.x + tangH.z * tangH.z);
+    Vec3 tang = tl > 1e-3f ? VScale(tangH, 1.0f / tl) : V3(1.0f, 0.0f, 0.0f);
+    p.vel = VAdd(VScale(dn, (5.0f + 8.0f * h1) * radial * ex.strength),
+                 VAdd(V3(0.0f, (2.6f + 5.5f * h2) * radial * ex.strength, 0.0f),
+                      VScale(tang, (h3 - 0.5f) * 7.0f * radial)));
+    p.angVel = V3((h1 - 0.5f) * 6.0f * radial, (h2 - 0.5f) * 5.0f * radial,
+                  (h3 - 0.5f) * 7.0f * radial);
+    p.breakT = ex.t + ClampF(dist / 46.0f, 0.015f, 0.62f) + h4 * 0.05f;
+    float y0 = std::fmax(p.pos.y, 0.4f);
+    float vy = p.vel.y;
+    float L = (vy + std::sqrt(vy * vy + 19.6f * std::fmax(y0 - 0.6f, 0.2f))) / 9.8f;
+    p.landT = std::fmax(L, 0.12f);
+    Vec3 lp = VAdd(p.pos, VAdd(VScale(p.vel, p.landT), V3(0.0f, -4.9f * p.landT * p.landT, 0.0f)));
+    float ground = TerrainHeight(lp.x, lp.z) +
+                   std::fmin(p.half.x, std::fmin(p.half.y, p.half.z)) * 0.55f + 0.06f;
+    if (lp.y < ground) lp.y = ground;
+    p.landPos = lp;
+    p.strength = radial;
+  }
+}
+
+static void PanelMatrix(const HangarPanel &p, float t, Mat4 &out) {
+  float age = t - p.breakT;
+  if (age <= 0.0f) {
+    out = MakeModel(p.pos, 0.0f, 0.0f, p.roll, VScale(p.half, 2.0f));
+    return;
+  }
+  float airAge = std::fmin(age, p.landT);
+  Vec3 pos = VAdd(p.pos, VAdd(VScale(p.vel, airAge), V3(0.0f, -4.9f * airAge * airAge, 0.0f)));
+  if (age >= p.landT) {
+    pos = p.landPos;
+  } else {
+    float floorY = TerrainHeight(pos.x, pos.z);
+    if (pos.y < floorY) pos.y = floorY;
+  }
+  out = MakeModel(pos, p.angVel.y * airAge, p.angVel.x * airAge,
+                  p.roll + p.angVel.z * airAge, VScale(p.half, 2.0f));
+}
+
+static void PushCubeRecord(std::vector<float> &rec, const Mat4 &m, const Vec3 &col,
+                           float mat, float emissive = 0.0f) {
+  size_t base = rec.size();
+  rec.resize(base + 24);
+  float *r = &rec[base];
+  for (int k = 0; k < 16; k++) r[k] = m[k];
+  r[16] = col.x; r[17] = col.y; r[18] = col.z; r[19] = 0.0f;
+  r[20] = mat; r[21] = emissive; r[22] = 0.0f; r[23] = 0.0f;
+}
+
+static void GatherDynamicCubes(float t, std::vector<float> &cubeRec) {
+  cubeRec.clear();
+  // Snowmobile assembled from oriented boxes, with rider.
+  {
+    Vec3 p = SnowmobilePos(t);
+    float yaw = (t > 30.0f) ? std::atan2(SnowmobilePos(t + 0.05f).x - SnowmobilePos(t - 0.05f).x,
+                                        std::fmax(SnowmobilePos(t + 0.05f).z - SnowmobilePos(t - 0.05f).z, 0.001f))
+                           : 0.0f;
+    float pitch = SnowmobilePitch(t);
+    Mat4 base = MakeModel(p, yaw, pitch, 0.0f, V3(1.08f, 1.08f, 1.08f));
+    struct Part { Vec3 off, half, col; float mat, pitch; };
+    static const Part parts[] = {
+        {V3(0.0f, 0.62f, 0.0f), V3(0.52f, 0.30f, 1.15f), V3(0.55f, 0.045f, 0.03f), 8.0f, 0.0f},
+        {V3(0.0f, 0.93f, -0.25f), V3(0.38f, 0.16f, 0.62f), V3(0.035f, 0.034f, 0.036f), 9.0f, 0.0f},
+        {V3(0.0f, 0.25f, -0.35f), V3(0.34f, 0.22f, 1.05f), V3(0.022f, 0.022f, 0.024f), 9.0f, 0.0f},
+        {V3(0.0f, 0.62f, 0.95f), V3(0.46f, 0.22f, 0.45f), V3(0.55f, 0.045f, 0.03f), 8.0f, 0.0f},
+        {V3(-0.53f, 0.12f, 1.18f), V3(0.10f, 0.06f, 0.86f), V3(0.16f, 0.18f, 0.20f), 2.0f, 0.0f},
+        {V3(0.53f, 0.12f, 1.18f), V3(0.10f, 0.06f, 0.86f), V3(0.16f, 0.18f, 0.20f), 2.0f, 0.0f},
+        {V3(0.0f, 1.02f, 0.76f), V3(0.42f, 0.34f, 0.035f), V3(0.06f, 0.10f, 0.13f), 4.0f, 0.45f},
+        {V3(0.0f, 1.34f, -0.18f), V3(0.30f, 0.40f, 0.23f), V3(0.42f, 0.45f, 0.48f), 1.0f, 0.0f},
+        {V3(0.0f, 1.84f, -0.10f), V3(0.19f, 0.20f, 0.20f), V3(0.04f, 0.045f, 0.055f), 9.0f, 0.0f},
+        {V3(0.0f, 1.08f, 0.71f), V3(0.42f, 0.045f, 0.045f), V3(0.03f, 0.03f, 0.035f), 2.0f, 0.0f},
+        {V3(0.0f, 0.72f, 1.39f), V3(0.14f, 0.10f, 0.04f), V3(1.0f, 0.84f, 0.55f), 15.0f, 0.0f},
+        {V3(-0.30f, 1.38f, 0.22f), V3(0.10f, 0.11f, 0.40f), V3(0.40f, 0.43f, 0.46f), 1.0f, 0.0f},
+        {V3(0.30f, 1.38f, 0.22f), V3(0.10f, 0.11f, 0.40f), V3(0.40f, 0.43f, 0.46f), 1.0f, 0.0f},
+    };
+    for (const Part &part : parts) {
+      Mat4 local = MakeModel(part.off, 0.0f, part.pitch, 0.0f, VScale(part.half, 2.0f));
+      Mat4 wm;
+      Mat4Multiply(wm, base, local);
+      PushCubeRecord(cubeRec, wm, part.col, part.mat);
+    }
+  }
+  // Destructible hangar panels: intact, then torn loose by the blast.
+  for (const HangarPanel &p : gHangarPanels) {
+    Mat4 m;
+    PanelMatrix(p, t, m);
+    PushCubeRecord(cubeRec, m, p.col, p.mat);
+  }
+  // Explosion debris chunks.
+  for (int e = 0; e < kExplosionCount; e++) {
+    float age = t - kExplosions[e].t;
+    if (age < 0.0f || age > 6.0f) continue;
+    for (int k = 0; k < 16; k++) {
+      float s1 = Hash01(e * 41 + k, 2, 701);
+      float s2 = Hash01(e * 41 + k, 4, 702);
+      float s3 = Hash01(e * 41 + k, 6, 703);
+      float ang = s1 * 6.2831853f;
+      float horiz = 3.0f + s2 * 10.0f;
+      Vec3 v0{std::cos(ang) * horiz, 5.0f + s3 * 12.0f, std::sin(ang) * horiz};
+      Vec3 p = VAdd(VAdd(kExplosions[e].pos, V3(0, 0.5f, 0)),
+                    VAdd(VScale(v0, age), V3(0, -4.9f * age * age, 0)));
+      float s = 0.16f + s2 * 0.34f;
+      float ground = TerrainHeight(p.x, p.z) + s * 0.5f;
+      if (p.y < ground) p.y = ground;
+      Mat4 m = MakeModel(p, age * (2.0f + 4.0f * s1), age * (1.5f + 3.0f * s3),
+                         age * (1.0f + 2.0f * s2), V3(s, s * (0.6f + 0.6f * s3), s));
+      Vec3 col = (k % 3 == 0) ? V3(0.24f, 0.25f, 0.27f) : V3(0.055f, 0.058f, 0.064f);
+      PushCubeRecord(cubeRec, m, col, (k % 3 == 0) ? 6.0f : 2.0f);
+    }
+  }
+}
+
+static void BuildContactTexture() {
+  std::vector<unsigned char> data((size_t)kContactSize * kContactSize, 255);
+  for (int iz = 0; iz < kContactSize; iz++) {
+    float z = kContactMinZ + ((float)iz + 0.5f) / (float)kContactSize * (kContactMaxZ - kContactMinZ);
+    for (int ix = 0; ix < kContactSize; ix++) {
+      float x = kContactMinX + ((float)ix + 0.5f) / (float)kContactSize * (kContactMaxX - kContactMinX);
+      float ao = 1.0f;
+      for (const ContactFoot &f : gContacts) {
+        float dx = x - f.x, dz = z - f.z;
+        float lx = dx * f.cs + dz * f.sn;
+        float lz = -dx * f.sn + dz * f.cs;
+        float outside;
+        bool inside;
+        if (f.round) {
+          float d = std::sqrt(lx * lx + lz * lz) - f.hx;
+          inside = d < 0.0f;
+          outside = std::fmax(d, 0.0f);
+        } else {
+          float qx = std::fmax(std::fabs(lx) - f.hx, 0.0f);
+          float qz = std::fmax(std::fabs(lz) - f.hz, 0.0f);
+          inside = (qx == 0.0f && qz == 0.0f);
+          outside = std::sqrt(qx * qx + qz * qz);
+        }
+        float fall = 1.0f - SmoothStepF(0.0f, f.radius, outside);
+        float a = inside ? f.strength : f.strength * fall;
+        ao *= 1.0f - a;
+      }
+      data[(size_t)iz * kContactSize + ix] = (unsigned char)(ClampF(ao, 0.0f, 1.0f) * 255.0f + 0.5f);
+    }
+  }
+  glGenTextures(1, &gContactTex);
+  glBindTexture(GL_TEXTURE_2D, gContactTex);
+  glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+  glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, kContactSize, kContactSize, 0, GL_RED,
+               GL_UNSIGNED_BYTE, data.data());
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+}
+
 // ------------------------------------------------------------------ setup
 static void Setup() {
   gStats.Reset();
@@ -906,6 +1195,8 @@ static void Setup() {
   MeshData terrain, world, pineNear, pineFar, cube;
   BuildTerrainMesh(terrain);
   AddWorldProps(world);
+  BuildHangarPanels();
+  BuildContactTexture();
   BuildPineMesh(pineNear, true);
   BuildPineMesh(pineFar, false);
   BuildCubeMesh(cube);
@@ -915,7 +1206,7 @@ static void Setup() {
   const size_t treeCap = std::fmax((size_t)1, gTrees.size()) * 24 * sizeof(float);
   gTreeNearMesh = CreateSurfaceMesh(pineNear, treeCap);
   gTreeFarMesh = CreateSurfaceMesh(pineFar, treeCap);
-  gCubeMesh = CreateSurfaceMesh(cube, 256 * 24 * sizeof(float));
+  gCubeMesh = CreateSurfaceMesh(cube, 1024 * 24 * sizeof(float));
 
   Mat4 ident;
   Mat4Identity(ident);
@@ -1063,28 +1354,8 @@ static void Setup() {
     Mat4 lightView;
     Mat4LookAt(lightView, lightEye, center, V3(0.0f, 1.0f, 0.0f));
     Mat4 lightProj;
-    Mat4Ortho(lightProj, -128.0f, 128.0f, -128.0f, 128.0f, 2.0f, 420.0f);
+    Mat4Ortho(lightProj, -118.0f, 118.0f, -118.0f, 118.0f, 2.0f, 420.0f);
     Mat4Multiply(gLightVP, lightProj, lightView);
-
-    glBindFramebuffer(GL_FRAMEBUFFER, gShadowFbo);
-    glViewport(0, 0, kShadowSize, kShadowSize);
-    glEnable(GL_DEPTH_TEST);
-    glDepthMask(GL_TRUE);
-    glClear(GL_DEPTH_BUFFER_BIT);
-    glDisable(GL_CULL_FACE);
-    glUseProgram(gShadowProg.handle);
-    glUniformMatrix4fv(gShadowProg.loc("uLightVP"), 1, GL_FALSE, gLightVP.data());
-    glBindVertexArray(gTerrainMesh.vao);
-    glDrawElementsInstanced(GL_TRIANGLES, gTerrainMesh.indexCount, GL_UNSIGNED_INT, nullptr, 1);
-    glBindVertexArray(gWorldMesh.vao);
-    glDrawElementsInstanced(GL_TRIANGLES, gWorldMesh.indexCount, GL_UNSIGNED_INT, nullptr, 1);
-    if (!gTrees.empty()) {
-      glBindVertexArray(gTreeNearMesh.vao);
-      glDrawElementsInstanced(GL_TRIANGLES, gTreeNearMesh.indexCount, GL_UNSIGNED_INT, nullptr,
-                              (GLsizei)gTrees.size());
-    }
-    glBindVertexArray(0);
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
     gShadowReady = true;
   }
 
@@ -1113,7 +1384,22 @@ static void Setup() {
   gPostSettings.flare = 0.85f;
   gPostSettings.threshold = 1.05f;
   gPostSettings.knee = 0.55f;
-  postproc::Init(gPost, gWindowWidth, gWindowHeight, 4);
+  // Custom 2x SSAA in every scene by default; ELECTROBENCH_MSAA=4 selects
+  // hardware MSAA instead.
+  int hdrSamples = 0;
+  if (const char *s = std::getenv("ELECTROBENCH_MSAA")) hdrSamples = std::atoi(s);
+  if (postproc::Init(gPost, gWindowWidth, gWindowHeight, hdrSamples)) {
+    if (gPost.ssaaPath)
+      std::printf("Camera: HDR RGBA16F, custom 2x SSAA, %d-level bloom, ACES composite\n",
+                  postproc::Pipeline::kLevels);
+    else
+      std::printf("Camera: HDR RGBA16F, %dx MSAA, %d-level bloom, ACES composite\n",
+                  gPost.samples, postproc::Pipeline::kLevels);
+  } else {
+    std::printf("Camera: HDR target unavailable - drawing with the in-shader "
+                "response curve\n");
+  }
+  std::fflush(stdout);
 
   ClearTrail();
   UploadTrailIfDirty();
@@ -1207,7 +1493,7 @@ static void GatherLights(float t, const Vec3 &snowPos) {
     if (age < 0.0f || age > 10.0f) continue;
     float flash = std::exp(-age * 5.0f);
     float fire = SmoothStepF(0.0f, 0.15f, age) * std::exp(-age * 0.50f);
-    float intensity = (flash * 42.0f + fire * 7.5f) * kExplosions[e].strength;
+    float intensity = (flash * 32.0f + fire * 4.2f) * kExplosions[e].strength;
     if (intensity < 0.15f) continue;
     AddLight(VAdd(kExplosions[e].pos, V3(0.0f, 1.8f, 0.0f)),
              kExplosions[e].radius * (1.25f + 0.45f * flash),
@@ -1225,80 +1511,125 @@ static void GatherSmokeAndFx(float t, const Vec3 &eye, std::vector<SmokeInst> &s
                              std::vector<FxInst> &fx) {
   smoke.clear();
   fx.clear();
-  // Smoke grenades: 70 puffs each, emitted over 4.2 s, 7.5 s lifetime.
+  // Smoke grenades: 84 puffs each, emitted over 4.2 s, 8.2 s lifetime.
   for (int g = 0; g < kGrenadeCount; g++) {
-    for (int k = 0; k < 70; k++) {
-      float emitT = kGrenades[g].t + (float)k / 70.0f * 4.2f;
+    for (int k = 0; k < 84; k++) {
+      float emitT = kGrenades[g].t + (float)k / 84.0f * 4.2f;
       float age = t - emitT;
-      if (age <= 0.0f || age > 7.5f) continue;
+      if (age <= 0.0f || age > 8.2f) continue;
       float s1 = Hash01(g * 97 + k, 13, 301);
       float s2 = Hash01(g * 97 + k, 17, 302);
       float s3 = Hash01(g * 97 + k, 19, 303);
       float s4 = Hash01(g * 97 + k, 23, 304);
       Vec3 origin = kGrenades[g].pos;
-      Vec3 vel{(s1 - 0.5f) * 1.1f, 0.75f + s2 * 0.75f, (s3 - 0.5f) * 1.0f};
-      Vec3 wind{3.0f, 0.12f, 0.9f};
+      Vec3 vel{(s1 - 0.5f) * 1.4f, 0.70f + s2 * 0.85f, (s3 - 0.5f) * 1.3f};
+      Vec3 wind{2.7f, 0.10f, 0.85f};
       Vec3 p = VAdd(origin, VScale(vel, age));
-      p = VAdd(p, VScale(wind, age * (0.90f + 0.25f * s4)));
-      p.x += std::sin(s1 * 17.0f + age * 0.55f) * age * 0.30f;
-      p.z += std::cos(s3 * 13.0f + age * 0.45f) * age * 0.30f;
-      p.y += age * age * 0.055f;
+      p = VAdd(p, VScale(wind, age * (0.88f + 0.30f * s4)));
+      p.x += std::sin(s1 * 17.0f + age * 0.75f) * age * 0.42f;
+      p.z += std::cos(s3 * 13.0f + age * 0.65f) * age * 0.42f;
+      p.y += age * age * 0.050f;
       SmokeInst si;
       si.center = p;
-      si.size = 0.58f + age * 0.80f + s4 * 0.55f;
-      si.rot = s2 * 6.2831853f + age * 0.07f * (s1 - 0.5f);
-      si.alpha = SmoothStepF(0.0f, 0.55f, age) * (1.0f - SmoothStepF(4.8f, 7.5f, age)) * 0.46f;
+      si.size = 0.46f + age * (0.95f + 0.25f * s4) + s4 * 0.45f;
+      si.rot = s2 * 6.2831853f + age * 0.09f * (s1 - 0.5f);
+      si.alpha = SmoothStepF(0.0f, 0.42f, age) * (1.0f - SmoothStepF(5.2f, 8.2f, age)) * 0.42f;
       si.seed = s1;
       si.kind = 0.0f;
-      si.tint = V3(0.78f, 0.83f, 0.90f);
+      si.tint = V3(0.80f + 0.08f * s4, 0.85f + 0.07f * s4, 0.92f + 0.05f * s4);
       smoke.push_back(si);
     }
   }
-  // Explosion smoke columns: 34 dark puffs per blast, drifting with the wind.
+  // Explosion smoke columns: 50 dark puffs per blast, rolling with the wind.
   for (int e = 0; e < kExplosionCount; e++) {
     float age = t - kExplosions[e].t;
     if (age < 0.0f || age > 8.5f) continue;
-    for (int k = 0; k < 36; k++) {
+    for (int k = 0; k < 50; k++) {
       float s1 = Hash01(e * 71 + k, 29, 401);
       float s2 = Hash01(e * 71 + k, 31, 402);
       float s3 = Hash01(e * 71 + k, 37, 403);
       float s4 = Hash01(e * 71 + k, 41, 404);
       Vec3 base = kExplosions[e].pos;
-      Vec3 vel{(s1 - 0.5f) * 5.5f, 1.4f + s2 * 3.2f, (s3 - 0.5f) * 5.5f};
+      Vec3 vel{(s1 - 0.5f) * 6.4f, 1.2f + s2 * 3.8f, (s3 - 0.5f) * 6.4f};
       Vec3 wind{2.6f, 0.10f, 0.8f};
-      Vec3 p = VAdd(base, VScale(vel, std::fmin(age, 2.4f)));
-      p = VAdd(p, VScale(wind, age * 0.60f));
-      p.y += age * 1.15f;
-      float fadeStart = 4.4f + s2 * 1.5f;
+      Vec3 p = VAdd(base, VScale(vel, std::fmin(age, 2.6f)));
+      p = VAdd(p, VScale(wind, age * 0.62f));
+      p.y += age * (1.05f + 0.45f * s1);
+      p.x += std::sin(s3 * 11.0f + age * 0.6f) * age * 0.55f;
+      p.z += std::cos(s1 * 9.0f + age * 0.5f) * age * 0.55f;
+      float fadeStart = 4.6f + s2 * 1.6f;
       SmokeInst si;
       si.center = p;
-      si.size = 1.25f + age * (1.85f + s4 * 0.95f) + (float)(k % 5) * 0.22f;
-      si.rot = s3 * 6.2831853f + age * 0.12f * (s1 - 0.5f);
-      si.alpha = SmoothStepF(0.0f, 0.22f, age) * (1.0f - SmoothStepF(fadeStart, 8.5f, age)) * 0.55f;
+      si.size = 1.15f + age * (1.75f + s4 * 1.05f) + (float)(k % 5) * 0.20f;
+      si.rot = s3 * 6.2831853f + age * 0.14f * (s1 - 0.5f);
+      si.alpha = SmoothStepF(0.0f, 0.20f, age) * (1.0f - SmoothStepF(fadeStart, 8.5f, age)) * 0.52f;
       si.seed = s2;
       si.kind = 1.0f;
-      si.tint = V3(0.20f, 0.185f, 0.17f);
+      float shade = 0.16f + 0.13f * s4;
+      si.tint = V3(shade, shade * 0.94f, shade * 0.88f);
       smoke.push_back(si);
+    }
+
+    // Snow kicked up from the ground by the blast front.
+    if (age >= 0.0f && age < 2.6f) {
+      for (int k = 0; k < 16; k++) {
+        float s1 = Hash01(e * 67 + k, 43, 451);
+        float s2 = Hash01(e * 67 + k, 47, 452);
+        float s3 = Hash01(e * 67 + k, 53, 453);
+        float s4 = Hash01(e * 67 + k, 59, 454);
+        float ang = s1 * 6.2831853f;
+        float sp = 2.4f + 5.2f * s2;
+        Vec3 base = kExplosions[e].pos;
+        Vec3 p{base.x + std::cos(ang) * sp * age, base.y + 0.35f + (0.45f + s3 * 0.8f) * age * 1.2f - 0.30f * age * age,
+               base.z + std::sin(ang) * sp * age};
+        float ground = TerrainHeight(p.x, p.z) + 0.75f;
+        if (p.y < ground) p.y = ground;
+        SmokeInst si;
+        si.center = p;
+        si.size = 1.0f + age * (2.6f + 0.9f * s4) + s4 * 0.6f;
+        si.rot = s3 * 6.2831853f + age * 0.15f * (s1 - 0.5f);
+        si.alpha = SmoothStepF(0.0f, 0.15f, age) * (1.0f - SmoothStepF(1.0f, 2.6f, age)) * 0.28f;
+        si.seed = s1;
+        si.kind = 2.0f;
+        si.tint = V3(0.82f, 0.88f, 0.96f);
+        smoke.push_back(si);
+      }
     }
 
     // Fireball, shock front and embers for 4 s after the blast.
     if (age >= 0.0f && age < 4.0f) {
-      float fade = 1.0f - SmoothStepF(0.75f, 2.1f, age);
+      float fade = 1.0f - SmoothStepF(0.80f, 2.3f, age);
       for (int k = 0; k < 5; k++) {
         if (fade <= 0.001f) continue;
         float s1 = Hash01(e * 23 + k, 7, 501);
         float s2 = Hash01(e * 23 + k, 11, 502);
         float s3 = Hash01(e * 23 + k, 13, 503);
+        float ang = s1 * 6.2831853f;
+        float rad = (0.75f + 1.30f * s2) * (0.55f + age * 1.0f);
+        Vec3 wind{2.0f, 0.0f, 0.7f};
         FxInst f;
-        f.center = VAdd(kExplosions[e].pos, V3((s1 - 0.5f) * 2.8f, 1.1f + age * 2.0f + s2 * 1.4f,
-                                               (s3 - 0.5f) * 2.8f));
-        f.size = (3.0f + age * 4.6f) * (0.72f + 0.35f * s2) * (0.7f + 0.3f * kExplosions[e].strength);
-        f.rot = s3 * 6.2831853f + age * 0.5f;
-        f.alpha = fade * (0.75f + 0.25f * s1);
+        f.center = VAdd(kExplosions[e].pos,
+                        VAdd(V3(std::cos(ang) * rad, 0.90f + age * (1.5f + 1.2f * s3) + s2 * 1.0f,
+                                std::sin(ang) * rad),
+                             VScale(wind, age * 0.45f)));
+        f.size = (2.1f + age * 3.6f) * (0.60f + 0.42f * s2) * (0.72f + 0.28f * kExplosions[e].strength);
+        f.rot = s3 * 6.2831853f + age * (0.55f + s1 * 0.7f);
+        f.alpha = fade * (0.58f + 0.25f * s1);
         f.seed = s1;
         f.kind = 0.0f;
-        f.tint = V3(1.0f, 0.72f, 0.42f);
+        f.tint = V3(1.0f, 0.74f + 0.12f * s2, 0.42f + 0.12f * s3);
         fx.push_back(f);
+      }
+      if (age < 0.42f) {
+        FxInst c;
+        c.center = VAdd(kExplosions[e].pos, V3(0.0f, 1.2f + age * 1.2f, 0.0f));
+        c.size = (1.8f + age * 4.5f) * (0.7f + 0.3f * kExplosions[e].strength);
+        c.rot = 0.3f + age * 0.4f;
+        c.alpha = std::pow(1.0f - age / 0.42f, 1.8f) * 0.75f;
+        c.seed = 0.73f;
+        c.kind = 0.0f;
+        c.tint = V3(1.0f, 0.88f, 0.68f);
+        fx.push_back(c);
       }
       float shockAge = age;
       if (shockAge < 0.95f) {
@@ -1313,7 +1644,7 @@ static void GatherSmokeAndFx(float t, const Vec3 &eye, std::vector<SmokeInst> &s
         fx.push_back(s);
       }
       if (age < 2.9f) {
-        for (int k = 0; k < 28; k++) {
+        for (int k = 0; k < 40; k++) {
           float s1 = Hash01(e * 53 + k, 3, 601);
           float s2 = Hash01(e * 53 + k, 5, 602);
           float s3 = Hash01(e * 53 + k, 9, 603);
@@ -1324,15 +1655,47 @@ static void GatherSmokeAndFx(float t, const Vec3 &eye, std::vector<SmokeInst> &s
                         VAdd(VScale(v0, age), V3(0, -4.9f * age * age, 0)));
           FxInst f;
           f.center = p;
-          f.size = 0.10f + s2 * 0.20f;
+          f.size = 0.055f + s2 * 0.12f;
           f.rot = s3 * 6.28f;
-          f.alpha = std::pow(1.0f - age / 2.9f, 1.2f);
+          f.alpha = std::pow(1.0f - age / 2.9f, 1.2f) * (0.6f + 0.4f * s1);
           f.seed = s1;
           f.kind = 2.0f;
-          f.tint = V3(1.0f, 0.42f, 0.10f);
+          f.tint = V3(1.0f, 0.46f + 0.20f * s1, 0.12f);
           fx.push_back(f);
         }
       }
+    }
+  }
+
+  // Dust and smoke where the hangars come apart.
+  for (int h = 0; h < 2; h++) {
+    int ev = h == 0 ? 1 : 2;
+    Vec3 centre = h == 0 ? V3(-38.0f, 4.5f, -30.0f) : V3(34.0f, 4.2f, -38.0f);
+    Vec3 half = h == 0 ? V3(11.0f, 4.4f, 17.0f) : V3(10.0f, 4.0f, 14.0f);
+    float age = t - (kExplosions[ev].t + 0.10f);
+    if (age <= 0.0f || age > 5.5f) continue;
+    for (int k = 0; k < 18; k++) {
+      float s1 = Hash01(h * 37 + k, 61, 471);
+      float s2 = Hash01(h * 37 + k, 67, 472);
+      float s3 = Hash01(h * 37 + k, 71, 473);
+      float s4 = Hash01(h * 37 + k, 73, 474);
+      float a = age - s1 * 0.55f;
+      if (a <= 0.0f) continue;
+      Vec3 p{centre.x + (s1 - 0.5f) * 2.0f * half.x * 0.9f,
+             1.0f + s2 * half.y * 1.6f + a * 0.5f,
+             centre.z + (s3 - 0.5f) * 2.0f * half.z * 0.9f};
+      p.x += 2.6f * a;
+      p.z += 0.8f * a;
+      p.y += a * a * 0.06f;
+      SmokeInst si;
+      si.center = p;
+      si.size = 1.4f + a * (1.8f + 0.6f * s4) + s4 * 0.6f;
+      si.rot = s3 * 6.2831853f + a * 0.10f * (s1 - 0.5f);
+      si.alpha = SmoothStepF(0.0f, 0.30f, a) * (1.0f - SmoothStepF(3.2f + s1 * 1.5f, 5.5f, a)) * 0.34f;
+      si.seed = s2;
+      si.kind = 0.0f;
+      si.tint = V3(0.62f + 0.08f * s2, 0.64f + 0.07f * s2, 0.66f + 0.06f * s2);
+      smoke.push_back(si);
     }
   }
 
@@ -1386,8 +1749,53 @@ static void DrawScene(float t, const Vec3 &eye, const Vec3 &target, float fov,
   std::vector<FxInst> fx;
   GatherSmokeAndFx(t, eye, smoke, fx);
 
-  // Static sun shadow map.
+  // Dynamic cubes: snowmobile, hangar panels and explosion debris.
+  std::vector<float> cubeRec;
+  cubeRec.reserve(512 * 24);
+  GatherDynamicCubes(t, cubeRec);
+  const GLsizei cubeCount = (GLsizei)(cubeRec.size() / 24);
+  if (!cubeRec.empty()) {
+    glBindBuffer(GL_ARRAY_BUFFER, gCubeMesh.instVbo);
+    const size_t cubeBytes = cubeRec.size() * sizeof(float);
+    if (cubeBytes > gCubeMesh.instCapacity) {
+      glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)cubeBytes, cubeRec.data(), GL_DYNAMIC_DRAW);
+      gCubeMesh.instCapacity = cubeBytes;
+    } else {
+      glBufferSubData(GL_ARRAY_BUFFER, 0, (GLsizeiptr)cubeBytes, cubeRec.data());
+    }
+  }
+
+  // Dynamic 2048 sun shadow pass: terrain, airbase, pines, the snowmobile,
+  // flying hangar panels and debris all cast shadows.
   if (gShadowReady) {
+    GLint prevFbo = 0, prevVp[4];
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prevFbo);
+    glGetIntegerv(GL_VIEWPORT, prevVp);
+    glBindFramebuffer(GL_FRAMEBUFFER, gShadowFbo);
+    glViewport(0, 0, kShadowSize, kShadowSize);
+    glEnable(GL_DEPTH_TEST);
+    glDepthMask(GL_TRUE);
+    glDisable(GL_BLEND);
+    glDisable(GL_CULL_FACE);
+    glClear(GL_DEPTH_BUFFER_BIT);
+    glUseProgram(gShadowProg.handle);
+    glUniformMatrix4fv(gShadowProg.loc("uLightVP"), 1, GL_FALSE, gLightVP.data());
+    glBindVertexArray(gTerrainMesh.vao);
+    glDrawElementsInstanced(GL_TRIANGLES, gTerrainMesh.indexCount, GL_UNSIGNED_INT, nullptr, 1);
+    glBindVertexArray(gWorldMesh.vao);
+    glDrawElementsInstanced(GL_TRIANGLES, gWorldMesh.indexCount, GL_UNSIGNED_INT, nullptr, 1);
+    if (!gTrees.empty()) {
+      glBindVertexArray(gTreeNearMesh.vao);
+      glDrawElementsInstanced(GL_TRIANGLES, gTreeNearMesh.indexCount, GL_UNSIGNED_INT, nullptr,
+                              (GLsizei)gTrees.size());
+    }
+    if (cubeCount > 0) {
+      glBindVertexArray(gCubeMesh.vao);
+      glDrawElementsInstanced(GL_TRIANGLES, gCubeMesh.indexCount, GL_UNSIGNED_INT, nullptr, cubeCount);
+    }
+    glBindVertexArray(0);
+    glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)prevFbo);
+    glViewport(prevVp[0], prevVp[1], prevVp[2], prevVp[3]);
     glActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D, gShadowTex);
     glActiveTexture(GL_TEXTURE0);
@@ -1411,6 +1819,9 @@ static void DrawScene(float t, const Vec3 &eye, const Vec3 &target, float fov,
   glUniformMatrix4fv(gSurfaceProg.loc("uLightVP"), 1, GL_FALSE, gLightVP.data());
   glUniform1f(gSurfaceProg.loc("uShadowTexel"), 1.0f / (float)kShadowSize);
   glUniform1f(gSurfaceProg.loc("uShadowBias"), 0.0015f);
+  glActiveTexture(GL_TEXTURE3);
+  glBindTexture(GL_TEXTURE_2D, gContactTex);
+  glUniform1i(gSurfaceProg.loc("uContactTex"), 3);
   glActiveTexture(GL_TEXTURE0);
   glBindTexture(GL_TEXTURE_2D, gTrailTex);
   glUniform1i(gSurfaceProg.loc("uTrailTex"), 0);
@@ -1428,79 +1839,12 @@ static void DrawScene(float t, const Vec3 &eye, const Vec3 &target, float fov,
   if (gDrawnTreesFar > 0) DrawSurfaceMesh(gTreeFarMesh, gDrawnTreesFar);
   glEnable(GL_CULL_FACE);
 
-  // Dynamic instanced boxes: snowmobile parts, rider and explosion debris.
-  glBindVertexArray(gCubeMesh.vao);
-  glBindBuffer(GL_ARRAY_BUFFER, gCubeMesh.instVbo);
-  std::vector<float> cubeRec;
-  cubeRec.reserve(220 * 24);
-  auto PushCube = [&](const Mat4 &m, const Vec3 &col, float mat, float emissive = 0.0f) {
-    size_t base = cubeRec.size();
-    cubeRec.resize(base + 24);
-    float *r = &cubeRec[base];
-    for (int k = 0; k < 16; k++) r[k] = m[k];
-    r[16] = col.x; r[17] = col.y; r[18] = col.z; r[19] = 0.0f;
-    r[20] = mat; r[21] = emissive; r[22] = 0.0f; r[23] = 0.0f;
-  };
-
-  // Snowmobile assembled from oriented boxes, with rider.
-  {
-    Vec3 p = SnowmobilePos(t);
-    float yaw = (t > 30.0f) ? std::atan2(SnowmobilePos(t + 0.05f).x - SnowmobilePos(t - 0.05f).x,
-                                        std::fmax(SnowmobilePos(t + 0.05f).z - SnowmobilePos(t - 0.05f).z, 0.001f))
-                           : 0.0f;
-    float pitch = SnowmobilePitch(t);
-    Mat4 base = MakeModel(p, yaw, pitch, 0.0f, V3(1.08f, 1.08f, 1.08f));
-    struct Part { Vec3 off, half, col; float mat, pitch; };
-    static const Part parts[] = {
-        {V3(0.0f, 0.62f, 0.0f), V3(0.52f, 0.30f, 1.15f), V3(0.55f, 0.045f, 0.03f), 8.0f, 0.0f},
-        {V3(0.0f, 0.93f, -0.25f), V3(0.38f, 0.16f, 0.62f), V3(0.035f, 0.034f, 0.036f), 9.0f, 0.0f},
-        {V3(0.0f, 0.25f, -0.35f), V3(0.34f, 0.22f, 1.05f), V3(0.022f, 0.022f, 0.024f), 9.0f, 0.0f},
-        {V3(0.0f, 0.62f, 0.95f), V3(0.46f, 0.22f, 0.45f), V3(0.55f, 0.045f, 0.03f), 8.0f, 0.0f},
-        {V3(-0.53f, 0.12f, 1.18f), V3(0.10f, 0.06f, 0.86f), V3(0.16f, 0.18f, 0.20f), 2.0f, 0.0f},
-        {V3(0.53f, 0.12f, 1.18f), V3(0.10f, 0.06f, 0.86f), V3(0.16f, 0.18f, 0.20f), 2.0f, 0.0f},
-        {V3(0.0f, 1.02f, 0.76f), V3(0.42f, 0.34f, 0.035f), V3(0.06f, 0.10f, 0.13f), 4.0f, 0.45f},
-        {V3(0.0f, 1.34f, -0.18f), V3(0.30f, 0.40f, 0.23f), V3(0.42f, 0.45f, 0.48f), 1.0f, 0.0f},
-        {V3(0.0f, 1.84f, -0.10f), V3(0.19f, 0.20f, 0.20f), V3(0.04f, 0.045f, 0.055f), 9.0f, 0.0f},
-        {V3(0.0f, 1.08f, 0.71f), V3(0.42f, 0.045f, 0.045f), V3(0.03f, 0.03f, 0.035f), 2.0f, 0.0f},
-        {V3(0.0f, 0.72f, 1.39f), V3(0.14f, 0.10f, 0.04f), V3(1.0f, 0.84f, 0.55f), 15.0f, 0.0f},
-        {V3(-0.30f, 1.38f, 0.22f), V3(0.10f, 0.11f, 0.40f), V3(0.40f, 0.43f, 0.46f), 1.0f, 0.0f},
-        {V3(0.30f, 1.38f, 0.22f), V3(0.10f, 0.11f, 0.40f), V3(0.40f, 0.43f, 0.46f), 1.0f, 0.0f},
-    };
-    for (const Part &part : parts) {
-      Mat4 local = MakeModel(part.off, 0.0f, part.pitch, 0.0f, VScale(part.half, 2.0f));
-      Mat4 wm;
-      Mat4Multiply(wm, base, local);
-      PushCube(wm, part.col, part.mat);
-    }
+  // Dynamic instanced boxes: snowmobile, hangar panels and explosion debris.
+  if (cubeCount > 0) {
+    glBindVertexArray(gCubeMesh.vao);
+    glDrawElementsInstanced(GL_TRIANGLES, gCubeMesh.indexCount, GL_UNSIGNED_INT, nullptr, cubeCount);
+    glBindVertexArray(0);
   }
-  // Explosion debris chunks.
-  for (int e = 0; e < kExplosionCount; e++) {
-    float age = t - kExplosions[e].t;
-    if (age < 0.0f || age > 6.0f) continue;
-    for (int k = 0; k < 16; k++) {
-      float s1 = Hash01(e * 41 + k, 2, 701);
-      float s2 = Hash01(e * 41 + k, 4, 702);
-      float s3 = Hash01(e * 41 + k, 6, 703);
-      float ang = s1 * 6.2831853f;
-      float horiz = 3.0f + s2 * 10.0f;
-      Vec3 v0{std::cos(ang) * horiz, 5.0f + s3 * 12.0f, std::sin(ang) * horiz};
-      Vec3 p = VAdd(VAdd(kExplosions[e].pos, V3(0, 0.5f, 0)),
-                    VAdd(VScale(v0, age), V3(0, -4.9f * age * age, 0)));
-      float s = 0.16f + s2 * 0.34f;
-      float ground = TerrainHeight(p.x, p.z) + s * 0.5f;
-      if (p.y < ground) p.y = ground;
-      Mat4 m = MakeModel(p, age * (2.0f + 4.0f * s1), age * (1.5f + 3.0f * s3),
-                         age * (1.0f + 2.0f * s2), V3(s, s * (0.6f + 0.6f * s3), s));
-      Vec3 col = (k % 3 == 0) ? V3(0.24f, 0.25f, 0.27f) : V3(0.055f, 0.058f, 0.064f);
-      PushCube(m, col, (k % 3 == 0) ? 6.0f : 2.0f);
-    }
-  }
-  if (!cubeRec.empty()) {
-    glBufferSubData(GL_ARRAY_BUFFER, 0, (GLsizeiptr)(cubeRec.size() * sizeof(float)), cubeRec.data());
-    glDrawElementsInstanced(GL_TRIANGLES, gCubeMesh.indexCount, GL_UNSIGNED_INT, nullptr,
-                            (GLsizei)(cubeRec.size() / 24));
-  }
-  glBindVertexArray(0);
 
   // Volumetric blizzard: copy scene depth, then ray-march snow plumes limited
   // by that depth and blend the result over the opaque frame.

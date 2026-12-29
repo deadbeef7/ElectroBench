@@ -11,14 +11,14 @@ uniform float uHdrOut;
 
 void main() {
     vec2 q = vUV * 2.0 - 1.0;
-    // Soft elongated flake: sharp core with a cold halo.
-    float d = length(q * vec2(1.0, 0.72));
-    float core = smoothstep(1.0, 0.20, d);
-    float halo = smoothstep(1.0, 0.42, d) * 0.16;
+    // Tapered streak: thin bright core, soft halo and faded ends.
+    float ends = smoothstep(1.0, 0.06, abs(q.y));
+    float core = exp(-q.x * q.x * 20.0) * ends * (0.72 + 0.28 * (1.0 - abs(q.y)));
+    float halo = exp(-q.x * q.x * 5.5 - q.y * q.y * 2.2) * 0.16;
     float a = (core + halo) * vAlpha;
     if (a < 0.004) discard;
-    vec3 col = mix(vec3(0.76, 0.85, 1.0), vec3(1.0, 0.93, 0.82), vSeed * 0.35);
-    col *= 1.15 + 0.35 * dot(uSunColor, vec3(0.333));
+    vec3 col = mix(vec3(0.80, 0.88, 1.0), vec3(1.0, 0.95, 0.86), vSeed * 0.45);
+    col *= 1.05 + 0.28 * dot(uSunColor, vec3(0.333));
     if (uHdrOut < 0.5) col = pow(col / (col + 1.0), vec3(1.0 / 2.2));
     fragColor = vec4(col, a);
 }

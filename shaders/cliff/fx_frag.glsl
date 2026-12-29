@@ -40,20 +40,33 @@ float fbm(vec2 p) {
 
 void main() {
     float r = length(vLocal);
-    if (r > 1.0) discard;
+    if (vKind < 1.5 && r > 1.0) discard;
     vec3 col = vec3(0.0);
 
     if (vKind < 0.5) {
-        // Volumetric-looking fireball: noisy yellow-white core to red edges.
+        // Turbulent fireball: domain-warped noise tears the silhouette into
+        // rolling flame tongues, with a hot yellow core and dark red edges.
         vec2 uv = vLocal * 0.5 + 0.5;
-        vec2 p = uv * 3.2 + vec2(vSeed * 19.3, vSeed * 7.1);
-        p += vec2(uTime * 0.55, -uTime * 0.85) * (0.7 + vSeed);
-        float n = fbm(p);
-        float n2 = fbm(p * 2.3 + 3.7);
-        float shape = 1.0 - smoothstep(0.05, 0.72, r + (n - 0.48) * 0.62 + (n2 - 0.5) * 0.20);
-        float core = exp(-r * r * 4.2) * (0.55 + 0.9 * n2);
-        vec3 hot = mix(vec3(1.0, 0.18, 0.02), vec3(1.0, 0.78, 0.42), clamp(core * 1.4, 0.0, 1.0));
-        col = hot * (0.45 + 2.3 * core) * shape * vAlpha;
+        vec2 p = uv * 3.8 + vec2(vSeed * 19.3, vSeed * 7.1);
+        p += vec2(uTime * 0.80, -uTime * 1.05) * (0.6 + vSeed);
+        vec2 w = vec2(fbm(p * 0.8 + 2.1), fbm(p * 0.8 + 9.7)) - 0.5;
+        float n = fbm(p + w * 1.5);
+        float n2 = fbm(p * 2.6 + w * 2.0 + 4.7);
+        float turb = n * 0.65 + n2 * 0.35;
+        float shape = 1.0 - smoothstep(0.10, 0.78, r + (turb - 0.5) * 0.86 +
+                                       (w.x - 0.5) * 0.18 * smoothstep(0.2, 0.8, r));
+        float tongues = smoothstep(0.30, 0.85, n2 * 0.60 +
+                                   (1.0 - smoothstep(0.15, 0.90, r)) * 0.65);
+        float core = exp(-r * r * 5.5) * (0.40 + 0.95 * n);
+        float temp = clamp(core * 1.45 + tongues * 0.30, 0.0, 1.0);
+        vec3 cEdge = vec3(0.62, 0.075, 0.008);
+        vec3 cMid = vec3(1.0, 0.32, 0.045);
+        vec3 cHot = vec3(1.0, 0.80, 0.48);
+        vec3 hot = temp < 0.45 ? mix(cEdge, cMid, temp / 0.45)
+                               : mix(cMid, cHot, (temp - 0.45) / 0.55);
+        float soot = smoothstep(0.50, 0.80, turb) * (0.45 + 0.55 * r);
+        hot *= 1.0 - soot * 0.90;
+        col = hot * (0.06 + 0.30 * temp + 0.42 * temp * temp) * shape * shape * vAlpha;
         col *= vTint;
     } else if (vKind < 1.5) {
         // Expanding shock ring: thin lens-like compression at the blast front.
@@ -64,9 +77,12 @@ void main() {
         col = vTint * (ring * 1.35 + inner * 0.6) * vAlpha;
         col *= smoothstep(1.0, 0.86, r);
     } else {
-        // Embers and sparks.
-        float spark = exp(-r * r * 16.0) + exp(-r * r * 3.0) * 0.22;
-        col = vTint * spark * vAlpha * 8.0;
+        // Elongated embers and sparks with a white-hot head.
+        float sx = exp(-vLocal.x * vLocal.x * 60.0);
+        float sy = smoothstep(1.0, 0.0, abs(vLocal.y) / 3.2) * exp(-vLocal.y * vLocal.y * 1.1);
+        float core = exp(-vLocal.x * vLocal.x * 25.0 - vLocal.y * vLocal.y * 4.0);
+        vec3 hot = mix(vTint, vec3(1.0, 0.84, 0.58), 0.55 * core);
+        col = hot * (sx * sy * 1.5 + core * 0.65) * vAlpha * 7.0;
     }
     fragColor = vec4(col, 1.0);
 }

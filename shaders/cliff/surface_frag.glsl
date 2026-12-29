@@ -23,6 +23,7 @@ uniform float uTime;
 uniform float uHdrOut;
 
 uniform sampler2D uShadowMap;
+uniform sampler2D uContactTex;
 uniform mat4 uLightVP;
 uniform float uShadowTexel;
 uniform float uShadowBias;
@@ -60,15 +61,21 @@ float fbm2(vec2 p) {
     return n;
 }
 
+float SnowRelief(vec2 xz) {
+    float base = fbm2(xz * 0.95 + 3.7);
+    float ridge = vnoise(vec2(xz.x * 2.6 + xz.y * 1.9, xz.y * 11.0 - xz.x * 7.5));
+    return base + 0.18 * ridge;
+}
+
 float ShadowFactor(vec3 P, vec3 N) {
-    vec4 sc = uLightVP * vec4(P + N * (uShadowBias + 0.03), 1.0);
+    vec4 sc = uLightVP * vec4(P + N * (uShadowBias + 0.018), 1.0);
     if (sc.w <= 0.0) return 1.0;
     vec3 p = sc.xyz / sc.w * 0.5 + 0.5;
     if (p.x < 0.0 || p.x > 1.0 || p.y < 0.0 || p.y > 1.0 || p.z > 1.0) return 1.0;
     float sum = 0.0;
     for (int y = -1; y <= 1; y++) {
         for (int x = -1; x <= 1; x++) {
-            float d = texture(uShadowMap, p.xy + vec2(float(x), float(y)) * uShadowTexel * 1.8).r;
+            float d = texture(uShadowMap, p.xy + vec2(float(x), float(y)) * uShadowTexel * 1.4).r;
             sum += (p.z - 0.0012 <= d) ? 1.0 : 0.0;
         }
     }
@@ -110,7 +117,7 @@ void main() {
     float n3 = vnoise(vWorld.xz * 6.5 + vWorld.y * 4.1);
 
     float mat = floor(vMat + 0.5);
-    vec3 snowCol = vec3(0.72, 0.79, 0.89);
+    vec3 snowCol = vec3(0.80, 0.84, 0.91);
     vec3 albedo = vColor.rgb;
     float rough = 0.78;
     float metal = 0.0;
@@ -122,15 +129,18 @@ void main() {
         vec3 rock = vec3(0.052, 0.059, 0.072) * (0.72 + 0.55 * n2);
         float rockMask = smoothstep(0.82, 0.46, N.y + (n1 - 0.5) * 0.22);
         rockMask = max(rockMask, smoothstep(0.48, 0.22, N.y));
-        albedo = mix(snowCol * (0.86 + 0.18 * n2), rock, rockMask);
-        // Wind scoured blue-grey patches in the snow.
-        albedo = mix(albedo, vec3(0.56, 0.66, 0.80), (1.0 - rockMask) * smoothstep(0.55, 0.88, n1) * 0.25);
+        albedo = mix(snowCol * (0.88 + 0.16 * n2), rock, rockMask);
+        // Wind scoured blue-grey patches and shallow troughs in the snow.
+        float drift = smoothstep(0.52, 0.86, vnoise(vec2(vWorld.x * 0.42 + vWorld.z * 0.31,
+                                                           vWorld.z * 1.65 - vWorld.x * 1.15) + vSeed));
+        albedo = mix(albedo, vec3(0.61, 0.70, 0.82), (1.0 - rockMask) * smoothstep(0.55, 0.88, n1) * 0.22);
+        albedo *= 1.0 - drift * (1.0 - rockMask) * 0.10;
         albedo *= 1.0 - vTrail * 0.52;
-        rough = mix(0.62, 0.94, rockMask);
+        rough = mix(0.58, 0.94, rockMask);
         rough += vTrail * 0.15;
-        // Fine drifting grain and sparkle.
-        float grain = vnoise(vWorld.xz * 24.0 + vWorld.y * 19.0);
-        albedo *= 0.93 + 0.14 * grain * clamp(1.0 - foot * 5.0, 0.0, 1.0);
+        // Fine drifting grain.
+        float grain = vnoise(vWorld.xz * 32.0 + vWorld.y * 23.0);
+        albedo *= 0.92 + 0.15 * grain * clamp(1.0 - foot * 4.0, 0.0, 1.0);
     } else if (mat < 1.5) {
         albedo = vColor.rgb * (0.80 + 0.30 * n2);
         rough = 0.52 + 0.16 * n1;
@@ -218,17 +228,26 @@ void main() {
         metal = mix(metal, 0.0, cover);
     }
 
-    // Procedural relief normal: fine snow sastrugi and rough rock/metal.
+    // Procedural relief normal: snow sastrugi, drifting ridges and rough rock/metal.
     if (foot < 0.8) {
-        float eps = max(0.08, foot * 1.6);
-        float hC = fbm2(vWorld.xz * 1.7 + vWorld.y * 1.1);
-        float hX = fbm2((vWorld.xz + vec2(eps, 0.0)) * 1.7 + vWorld.y * 1.1);
-        float hZ = fbm2((vWorld.xz + vec2(0.0, eps)) * 1.7 + vWorld.y * 1.1);
-        float strength = (mat < 0.5) ? 0.55 : (mat < 6.5 ? 0.30 : 0.12);
-        vec3 bump = vec3(hC - hX, 0.0, hC - hZ) * (strength / eps);
-        vec3 Np = N + bump * clamp(1.0 - foot * 0.8, 0.0, 1.0);
-        float nl = length(Np);
-        if (nl > 1e-4) N = Np / nl;
+        float eps = max(0.06, foot * 1.4);
+        if (mat < 0.5) {
+            float hC = SnowRelief(vWorld.xz);
+            float hX = SnowRelief(vWorld.xz + vec2(eps, 0.0));
+            float hZ = SnowRelief(vWorld.xz + vec2(0.0, eps));
+            vec3 bump = clamp(vec3(hC - hX, 0.0, hC - hZ) * (0.90 / eps), vec3(-1.8), vec3(1.8));
+            vec3 Np = N + bump * clamp(1.0 - foot * 0.8, 0.0, 1.0);
+            N = Np / max(length(Np), 1e-4);
+        } else {
+            float hC = fbm2(vWorld.xz * 1.7 + vWorld.y * 1.1);
+            float hX = fbm2((vWorld.xz + vec2(eps, 0.0)) * 1.7 + vWorld.y * 1.1);
+            float hZ = fbm2((vWorld.xz + vec2(0.0, eps)) * 1.7 + vWorld.y * 1.1);
+            float strength = (mat < 6.5) ? 0.30 : 0.12;
+            vec3 bump = vec3(hC - hX, 0.0, hC - hZ) * (strength / eps);
+            vec3 Np = N + bump * clamp(1.0 - foot * 0.8, 0.0, 1.0);
+            float nl = length(Np);
+            if (nl > 1e-4) N = Np / nl;
+        }
     }
 
     float shadow = ShadowFactor(vWorld, N);
@@ -240,6 +259,8 @@ void main() {
     // Sky and snow-bounce ambient.
     vec3 ambient = mix(uGroundColor, uSkyColor, 0.5 + 0.5 * N.y);
     total += albedo * (1.0 - metal) * ambient;
+    // A little sunlight wraps through the top snow layer, softening shadows.
+    total += albedo * uSunColor * shadow * ((mat < 0.5) ? 0.055 : 0.025);
 
     // Dynamic explosion flashes, fires and the snowmobile headlight.
     for (int i = 0; i < uLightCount; i++) {
@@ -258,6 +279,34 @@ void main() {
     }
 
     total += emission;
+
+    // Baked contact shadows from every airbase footprint.
+    float contact = 1.0;
+    if (mat < 0.5) {
+        vec2 cuv = vec2((vWorld.x + 70.0) / 140.0, (vWorld.z + 85.0) / 180.0);
+        if (cuv.x > 0.0 && cuv.x < 1.0 && cuv.y > 0.0 && cuv.y < 1.0)
+            contact = texture(uContactTex, cuv).r;
+    }
+    total *= mix(0.52, 1.0, contact);
+
+    // Contact darkening at the foot of walls, poles, crates and vehicles.
+    if (mat > 0.5 && mat < 14.5) {
+        float hem = mix(0.64, 1.0, smoothstep(-0.15, 1.35, vHeight + (n2 - 0.5) * 0.45));
+        total *= hem;
+    }
+
+    // Wind-polished snow grains glint in the sun near the camera.
+    if (mat < 0.5) {
+        float nearW = clamp(1.0 - foot * 7.0, 0.0, 1.0);
+        if (nearW > 0.001) {
+            vec2 cell = floor(vWorld.xz * 42.0 + vWorld.y * 9.0);
+            float rnd = hash21(cell);
+            vec3 Hh = normalize(uSunDir + V);
+            float glint = pow(clamp(dot(N, Hh), 0.0, 1.0), 90.0);
+            float flash = smoothstep(0.965, 1.0, rnd) * glint;
+            total += uSunColor * flash * nearW * shadow * 2.6;
+        }
+    }
 
     // Blizzard height fog.
     float fogAmt = 1.0 - exp(-dist * uFogDensity * exp(-max(vWorld.y + 12.0, 0.0) * 0.018));

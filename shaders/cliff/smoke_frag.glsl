@@ -46,7 +46,7 @@ float vnoise(vec2 p) {
 
 float fbm(vec2 p) {
     float n = 0.0, a = 0.5;
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 5; i++) {
         n += a * vnoise(p);
         p = mat2(0.80, -0.60, 0.60, 0.80) * p * 2.04 + 7.9;
         a *= 0.5;
@@ -60,38 +60,49 @@ void main() {
 
     vec2 uv = vLocal * 0.5 + 0.5;
     float seed = vSeed * 31.7;
-    // Billowing density: advected noise erodes the circular edge so no
-    // billboard silhouette reads as a flat card.
+    // Billowing density: two advected noise fields erode the circular edge
+    // so no billboard silhouette reads as a flat card.
     vec2 np = uv * 3.4 + vec2(seed, seed * 0.37);
     np += vec2(-uTime * 0.055, -uTime * 0.085) * (0.6 + 0.5 * seed);
-    float n = fbm(np);
-    float n2 = fbm(np * 2.1 + 5.3);
+    vec2 wv = vec2(fbm(np * 0.7 + 1.9), fbm(np * 0.7 + 8.3)) - 0.5;
+    float n = fbm(np + wv * 1.2);
+    float n2 = fbm(np * 2.15 + wv * 1.7 + 5.3);
     float edge = 1.0 - sqrt(r2);
-    float dens = smoothstep(0.02, 0.44, edge * 0.85 + (n - 0.48) * 0.62 + (n2 - 0.5) * 0.18);
-    dens *= smoothstep(1.0, 0.72, sqrt(r2));
-    if (dens < 0.01) discard;
+    float dens = smoothstep(0.0, 0.52, edge * 0.90 + (n - 0.46) * 0.74 + (n2 - 0.5) * 0.24);
+    dens *= smoothstep(1.0, 0.66, sqrt(r2));
+    if (dens < 0.008) discard;
 
     float z = sqrt(max(1.0 - r2, 0.0));
-    vec3 Nv = vRight * vLocal.x + vUp * vLocal.y + vViewDir * z;
-    float nvl = length(Nv);
-    vec3 N = nvl > 1e-4 ? Nv / nvl : vViewDir;
+    vec3 Ng = vRight * vLocal.x + vUp * vLocal.y + vViewDir * z;
+    vec3 Np = vRight * (n - 0.5) * 1.15 + vUp * (n2 - 0.5) * 0.95;
+    vec3 N = normalize(Ng + Np * 0.55);
+    if (dot(N, vViewDir) < 0.15) N = normalize(N + vViewDir * 0.35);
 
     vec3 albedo = vTint;
     float rough = 0.92;
     if (vKind > 0.5 && vKind < 1.5) {
-        albedo *= 0.55 + 0.25 * n;
+        // Explosion smoke: heavy dark soot with warm under-lighting.
+        albedo *= 0.48 + 0.42 * n + 0.16 * n2;
         rough = 0.98;
     } else if (vKind >= 1.5) {
-        albedo = mix(albedo, vec3(0.84, 0.90, 0.97), 0.5);
+        // Snow kicked up by the blast front.
+        albedo = mix(albedo, vec3(0.88, 0.93, 1.0), 0.55);
+    } else {
+        // Smoke grenade: pale billows with darker hollows.
+        albedo *= 0.84 + 0.20 * n;
     }
 
     // Sun and sky light, plus strong forward scattering when the sun is behind
     // the plume.
     float ndl = clamp(dot(N, uSunDir), 0.0, 1.0);
     float wrap = max(dot(N, uSunDir) * 0.5 + 0.5, 0.0);
-    float back = pow(clamp(dot(-vViewDir, uSunDir), 0.0, 1.0), 5.0) * (1.0 - dens * 0.55);
-    vec3 amb = mix(uGroundColor, uSkyColor, 0.65);
-    vec3 col = albedo * (amb * 0.85 + uSunColor * (ndl * 0.55 + wrap * 0.30 + back * 0.55));
+    float back = pow(clamp(dot(-vViewDir, uSunDir), 0.0, 1.0), 4.0) * (1.0 - dens * 0.50);
+    float rim = pow(1.0 - z, 2.4) * (0.30 + 0.70 * n);
+    float cavity = smoothstep(0.18, 0.80, n * 0.65 + n2 * 0.35);
+    vec3 amb = mix(uGroundColor, uSkyColor, 0.72);
+    vec3 sunLit = uSunColor * (ndl * 0.60 + wrap * 0.28 + back * (0.50 + rim * 0.85));
+    vec3 col = albedo * (amb * (0.58 + 0.42 * cavity) + sunLit * (0.78 + 0.22 * n));
+    col += albedo * uSunColor * back * rim * 0.40;
 
     vec3 P = vCenter + (vRight * vLocal.x + vUp * vLocal.y) * vSize * 0.42;
     for (int i = 0; i < uLightCount; i++) {
@@ -104,7 +115,7 @@ void main() {
         float win = clamp(1.0 - d / rad, 0.0, 1.0);
         float att = win * win / (1.0 + 0.05 * d2);
         float lndl = max(dot(N, L), 0.0) * 0.75 + 0.25;
-        col += albedo * uLightColor[i] * att * lndl;
+        col += albedo * uLightColor[i] * att * lndl * 1.15;
     }
 
     float dist = length(uEyePos - vCenter);

@@ -69,8 +69,9 @@ void main() {
         vec3 np = p * 0.070 + vec3(uTime * 1.35, -uTime * 0.95, uTime * 0.42);
         float n = noise3(np);
         float n2 = noise3(np * 2.6 + 7.1);
+        float n3 = noise3(p * 0.21 + vec3(-uTime * 1.8, uTime * 0.35, uTime * 0.9));
         float gust = 0.55 + 0.45 * sin(p.x * 0.036 + p.z * 0.022 + uTime * 0.65);
-        float dens = uDensity * (0.25 + 1.05 * n + 0.38 * n2) * gust * (0.45 + 0.55 * h);
+        float dens = uDensity * (0.20 + 0.95 * n + 0.42 * n2 + 0.30 * n3) * gust * (0.45 + 0.55 * h);
         float dd = dens * stepLen;
         if (dd > 0.0005) {
             float a = 1.0 - exp(-dd);

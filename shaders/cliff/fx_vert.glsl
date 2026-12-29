@@ -23,6 +23,8 @@ void main() {
     float rot = aParams.y;
     float cs = cos(rot), sn = sin(rot);
     vec2 r = vec2(q.x * cs - q.y * sn, q.x * sn + q.y * cs);
+    // Embers are elongated along their local axis into short streaks.
+    if (aExtra.x > 1.5) r.y *= 3.2;
     vec3 right = normalize(uCamRight);
     vec3 up = normalize(uCamUp);
     vec3 wp = aCenter + (right * r.x + up * r.y) * aParams.x;
