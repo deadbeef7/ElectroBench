@@ -822,8 +822,8 @@ static void BuildPineMesh(MeshData &d, bool nearLod) {
   MeshBuilder mb;
   mb.d = &d;
   const Vec3 trunk{0.15f, 0.11f, 0.075f};
-  const Vec3 pine{0.028f, 0.062f, 0.038f};
-  const Vec3 pine2{0.036f, 0.078f, 0.046f};
+  const Vec3 pine{0.055f, 0.095f, 0.050f};
+  const Vec3 pine2{0.070f, 0.115f, 0.062f};
   const Vec3 pineSnow{0.72f, 0.79f, 0.88f};
   mb.Cylinder(V3(0, 0, 0), V3(0, nearLod ? 2.4f : 2.0f, 0), 0.20f, 0.12f,
               nearLod ? 8 : 5, trunk, 10.0f);
@@ -835,16 +835,16 @@ static void BuildPineMesh(MeshData &d, bool nearLod) {
     for (int i = 0; i < 6; i++) {
       float jx = ((i % 2) ? 0.07f : -0.06f) * (1.0f - 0.12f * (float)i);
       float jz = ((i % 3) ? 0.05f : -0.04f) * (1.0f - 0.12f * (float)i);
-      mb.Cone(V3(jx, tierY[i], jz), tierR[i], tierH[i], 9, (i % 2) ? pine : pine2, 11.0f);
+      mb.Cone(V3(jx, tierY[i], jz), tierR[i], tierH[i], 12, (i % 2) ? pine : pine2, 11.0f);
       mb.Cone(V3(jx * 0.7f, tierY[i] + tierH[i] * 0.30f, jz * 0.7f),
-              tierR[i] * 0.72f, tierH[i] * 0.68f, 8, pineSnow, 7.0f);
+              tierR[i] * 0.72f, tierH[i] * 0.68f, 10, pineSnow, 7.0f);
     }
   } else {
-    mb.Cone(V3(0, 1.4f, 0), 1.95f, 3.4f, 6, pine, 11.0f);
-    mb.Cone(V3(0, 3.3f, 0), 1.55f, 3.6f, 6, pine2, 11.0f);
-    mb.Cone(V3(0, 5.2f, 0), 1.00f, 3.2f, 6, pine, 11.0f);
-    mb.Cone(V3(0, 2.0f, 0), 1.25f, 2.1f, 6, pineSnow, 7.0f);
-    mb.Cone(V3(0, 4.2f, 0), 0.95f, 2.3f, 6, pineSnow, 7.0f);
+    mb.Cone(V3(0, 1.4f, 0), 1.95f, 3.4f, 8, pine, 11.0f);
+    mb.Cone(V3(0, 3.3f, 0), 1.55f, 3.6f, 8, pine2, 11.0f);
+    mb.Cone(V3(0, 5.2f, 0), 1.00f, 3.2f, 8, pine, 11.0f);
+    mb.Cone(V3(0, 2.0f, 0), 1.25f, 2.1f, 8, pineSnow, 7.0f);
+    mb.Cone(V3(0, 4.2f, 0), 0.95f, 2.3f, 8, pineSnow, 7.0f);
   }
 }
 
@@ -1545,7 +1545,7 @@ static void GatherSmokeAndFx(float t, const Vec3 &eye, std::vector<SmokeInst> &s
       si.alpha = SmoothStepF(0.0f, 0.42f, age) * (1.0f - SmoothStepF(5.2f, 8.2f, age)) * 0.40f;
       si.seed = s1;
       si.kind = 0.0f;
-      si.tint = V3(0.68f + 0.06f * s4, 0.73f + 0.06f * s4, 0.80f + 0.05f * s4);
+      si.tint = V3(0.42f + 0.05f * s4, 0.44f + 0.05f * s4, 0.48f + 0.04f * s4);
       smoke.push_back(si);
     }
   }
@@ -1703,7 +1703,7 @@ static void GatherSmokeAndFx(float t, const Vec3 &eye, std::vector<SmokeInst> &s
       si.alpha = SmoothStepF(0.0f, 0.30f, a) * (1.0f - SmoothStepF(3.2f + s1 * 1.5f, 5.5f, a)) * 0.34f;
       si.seed = s2;
       si.kind = 0.0f;
-      si.tint = V3(0.54f + 0.07f * s2, 0.56f + 0.06f * s2, 0.59f + 0.05f * s2);
+      si.tint = V3(0.40f + 0.06f * s2, 0.42f + 0.05f * s2, 0.46f + 0.04f * s2);
       smoke.push_back(si);
     }
   }
