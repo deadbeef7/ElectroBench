@@ -99,8 +99,8 @@ void main() {
     float back = pow(clamp(dot(-vViewDir, uSunDir), 0.0, 1.0), 4.0) * (1.0 - dens * 0.50);
     float rim = pow(1.0 - z, 2.4) * (0.30 + 0.70 * n);
     float cavity = smoothstep(0.18, 0.80, n * 0.65 + n2 * 0.35);
-    vec3 amb = mix(uGroundColor, uSkyColor, 0.72);
-    vec3 sunLit = uSunColor * (ndl * 0.60 + wrap * 0.28 + back * (0.50 + rim * 0.85));
+    vec3 amb = mix(uGroundColor, uSkyColor, 0.40);
+    vec3 sunLit = uSunColor * (ndl * 0.32 + wrap * 0.16 + back * (0.22 + rim * 0.35));
     vec3 col = albedo * (amb * (0.58 + 0.42 * cavity) + sunLit * (0.78 + 0.22 * n));
     col += albedo * uSunColor * back * rim * 0.40;
 

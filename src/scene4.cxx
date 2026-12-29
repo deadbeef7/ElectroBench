@@ -528,7 +528,7 @@ static float SnowmobilePitch(float t) {
 static const Vec3 kSunDir = VNorm(V3(-0.42f, 0.31f, 0.85f));
 static const Vec3 kSunColor = V3(4.25f, 3.25f, 2.20f);
 static const Vec3 kSkyColor = V3(0.33f, 0.43f, 0.60f);
-static const Vec3 kGroundColor = V3(0.19f, 0.22f, 0.27f);
+static const Vec3 kGroundColor = V3(0.24f, 0.26f, 0.30f);
 static const Vec3 kFogColor = V3(0.19f, 0.25f, 0.34f);
 static const float kFogDensity = 0.0030f;
 static const float kNear = 0.15f;
@@ -1540,12 +1540,12 @@ static void GatherSmokeAndFx(float t, const Vec3 &eye, std::vector<SmokeInst> &s
       p.y += age * age * 0.050f;
       SmokeInst si;
       si.center = p;
-      si.size = 0.46f + age * (0.95f + 0.25f * s4) + s4 * 0.45f;
+      si.size = 0.72f + age * (1.35f + 0.35f * s4) + s4 * 0.60f;
       si.rot = s2 * 6.2831853f + age * 0.09f * (s1 - 0.5f);
       si.alpha = SmoothStepF(0.0f, 0.42f, age) * (1.0f - SmoothStepF(5.2f, 8.2f, age)) * 0.40f;
       si.seed = s1;
       si.kind = 0.0f;
-      si.tint = V3(0.42f + 0.05f * s4, 0.44f + 0.05f * s4, 0.48f + 0.04f * s4);
+      si.tint = V3(0.30f + 0.04f * s4, 0.32f + 0.04f * s4, 0.36f + 0.03f * s4);
       smoke.push_back(si);
     }
   }
@@ -1559,8 +1559,8 @@ static void GatherSmokeAndFx(float t, const Vec3 &eye, std::vector<SmokeInst> &s
       float s3 = Hash01(e * 71 + k, 37, 403);
       float s4 = Hash01(e * 71 + k, 41, 404);
       Vec3 base = kExplosions[e].pos;
-      Vec3 vel{(s1 - 0.5f) * 6.4f, 1.2f + s2 * 3.8f, (s3 - 0.5f) * 6.4f};
-      Vec3 wind{2.6f, 0.10f, 0.8f};
+      Vec3 vel{(s1 - 0.5f) * 7.2f, 1.8f + s2 * 4.6f, (s3 - 0.5f) * 7.2f};
+      Vec3 wind{3.2f, 0.12f, 1.0f};
       Vec3 p = VAdd(base, VScale(vel, std::fmin(age, 2.6f)));
       p = VAdd(p, VScale(wind, age * 0.62f));
       p.y += age * (1.05f + 0.45f * s1);
@@ -1569,13 +1569,13 @@ static void GatherSmokeAndFx(float t, const Vec3 &eye, std::vector<SmokeInst> &s
       float fadeStart = 4.6f + s2 * 1.6f;
       SmokeInst si;
       si.center = p;
-      si.size = 1.15f + age * (1.75f + s4 * 1.05f) + (float)(k % 5) * 0.20f;
+      si.size = 1.65f + age * (2.35f + s4 * 1.45f) + (float)(k % 5) * 0.24f;
       si.rot = s3 * 6.2831853f + age * 0.14f * (s1 - 0.5f);
-      si.alpha = SmoothStepF(0.0f, 0.20f, age) * (1.0f - SmoothStepF(fadeStart, 8.5f, age)) * 0.52f;
+      si.alpha = SmoothStepF(0.0f, 0.16f, age) * (1.0f - SmoothStepF(fadeStart, 8.5f, age)) * 0.68f;
       si.seed = s2;
       si.kind = 1.0f;
-      float shade = 0.16f + 0.13f * s4;
-      si.tint = V3(shade, shade * 0.94f, shade * 0.88f);
+      float shade = 0.10f + 0.10f * s4;
+      si.tint = V3(shade, shade * 0.96f, shade * 0.92f);
       smoke.push_back(si);
     }
 
@@ -1698,12 +1698,12 @@ static void GatherSmokeAndFx(float t, const Vec3 &eye, std::vector<SmokeInst> &s
       p.y += a * a * 0.06f;
       SmokeInst si;
       si.center = p;
-      si.size = 1.4f + a * (1.8f + 0.6f * s4) + s4 * 0.6f;
+      si.size = 1.8f + a * (2.2f + 0.7f * s4) + s4 * 0.8f;
       si.rot = s3 * 6.2831853f + a * 0.10f * (s1 - 0.5f);
       si.alpha = SmoothStepF(0.0f, 0.30f, a) * (1.0f - SmoothStepF(3.2f + s1 * 1.5f, 5.5f, a)) * 0.34f;
       si.seed = s2;
       si.kind = 0.0f;
-      si.tint = V3(0.40f + 0.06f * s2, 0.42f + 0.05f * s2, 0.46f + 0.04f * s2);
+      si.tint = V3(0.30f + 0.05f * s2, 0.32f + 0.04f * s2, 0.36f + 0.03f * s2);
       smoke.push_back(si);
     }
   }
