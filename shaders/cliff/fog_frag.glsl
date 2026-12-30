@@ -16,6 +16,26 @@ uniform float uFar;
 uniform float uDensity;
 uniform float uHdrOut;
 
+uniform sampler2D uShadowMap;
+uniform mat4 uLightVP;
+uniform float uShadowTexel;
+uniform int uLightCount;
+uniform vec4 uLightPos[12];
+uniform vec3 uLightColor[12];
+
+// Sun visibility of a fog sample from the dynamic sun shadow map. This is
+// what turns the blizzard into volumetric light shafts: only fog between the
+// camera and the sun that is not shadowed by a hangar, ridge or pine scatters
+// the sun forward into the view.
+float SunVisibility(vec3 p) {
+    vec4 sc = uLightVP * vec4(p, 1.0);
+    if (sc.w <= 0.0) return 1.0;
+    vec3 q = sc.xyz / sc.w * 0.5 + 0.5;
+    if (q.x < 0.0 || q.x > 1.0 || q.y < 0.0 || q.y > 1.0 || q.z > 1.0) return 1.0;
+    float d = texture(uShadowMap, q.xy).r;
+    return (q.z - 0.0020 <= d) ? 1.0 : 0.0;
+}
+
 float hash31(vec3 p) {
     p = fract(p * 0.1031);
     p += dot(p, p.yzx + 33.33);
@@ -54,13 +74,18 @@ void main() {
         return;
     }
 
-    const int STEPS = 14;
+    const int STEPS = 22;
     float stepLen = maxD / float(STEPS);
     float jitter = hash31(vec3(gl_FragCoord.xy, fract(uTime) * 37.0));
     float t = jitter * stepLen * 0.85;
     float trans = 1.0;
     vec3 acc = vec3(0.0);
-    float sunPhase = pow(max(dot(dir, uSunDir), 0.0), 10.0);
+    // Henyey-Greenstein phase: snow crystals scatter strongly forward, so the
+    // shafts are brightest when looking toward the low winter sun.
+    float cosT = dot(dir, uSunDir);
+    float g = 0.62;
+    float hg = (1.0 - g * g) / (12.566 * pow(max(1.0 + g * g - 2.0 * g * cosT, 0.001), 1.5));
+    float sunPhase = 0.28 + 1.35 * hg;
 
     for (int i = 0; i < STEPS; i++) {
         vec3 p = uEyePos + dir * t;
@@ -75,8 +100,20 @@ void main() {
         float dd = dens * stepLen;
         if (dd > 0.0005) {
             float a = 1.0 - exp(-dd);
+            float vis = SunVisibility(p);
             vec3 scat = uFogColor * (0.92 + 0.22 * n) +
-                        uSunColor * (0.07 + 0.55 * sunPhase) * (1.0 - 0.35 * h);
+                        uSunColor * (0.07 + 0.55 * sunPhase) * vis * (1.0 - 0.35 * h);
+            // Fireballs and burning wreckage light the fog around them.
+            for (int l = 0; l < uLightCount; l++) {
+                vec3 Lv = uLightPos[l].xyz - p;
+                float d2 = dot(Lv, Lv);
+                float rad = max(uLightPos[l].w, 0.1);
+                if (d2 > rad * rad) continue;
+                float d = sqrt(d2);
+                float win = clamp(1.0 - d / rad, 0.0, 1.0);
+                float att = win * win / (1.0 + 0.045 * d2);
+                scat += uLightColor[l] * att * (0.55 + 0.45 * hg) * 0.55;
+            }
             acc += trans * a * scat;
             trans *= exp(-dd);
         }

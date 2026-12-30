@@ -71,9 +71,17 @@ void main() {
         float detail = fbm(cp * 2.8 + 9.7);
         float cover = smoothstep(0.32, 0.78, n * 0.72 + detail * 0.38);
         float thick = smoothstep(0.42, 0.90, n);
-        vec3 cloudLit = vec3(0.45, 0.50, 0.59) + uSunColor * (pow(sd, 5.0) * 0.38 + 0.07);
+        // Volumetric self-shadowing: march one step toward the sun on the cloud
+        // plane and compare density. Thick banks go dark on their far side,
+        // while thin edges on the sun side light up.
+        vec2 sunXZ = normalize(uSunDir.xz + vec2(0.0001));
+        float nTowardSun = fbm(cp + sunXZ * 0.55);
+        float nFarSun = fbm(cp + sunXZ * 1.25);
+        float selfShadow = clamp(0.60 + (n - nTowardSun) * 2.1 + (n - nFarSun) * 0.6, 0.22, 1.0);
+        vec3 cloudLit = vec3(0.45, 0.50, 0.59) * (0.50 + 0.60 * selfShadow)
+                      + uSunColor * (pow(sd, 5.0) * 0.38 + 0.07) * (0.65 + 0.45 * selfShadow);
         vec3 cloudDark = vec3(0.090, 0.120, 0.170);
-        vec3 cloud = mix(cloudLit, cloudDark, thick * 0.78);
+        vec3 cloud = mix(cloudLit, cloudDark, thick * 0.78 * (1.15 - 0.35 * selfShadow));
         // Thin backlit rims near the sun.
         cloud += uSunColor * pow(sd, 9.0) * (1.0 - thick) * 0.60;
         float horizonFade = smoothstep(0.015, 0.20, dir.y);

@@ -204,8 +204,17 @@ inside the left hangar fills it with fire that rises through the roof and tears 
 it reaches, throwing up dry grey dust; one huge explosion rips down every
 remaining piece of the right-back hangar and throws a fireball and smoke column far larger than the
 rest. All
-surfaces use procedural PBR snow, rock, painted metal, concrete and glass with a dynamic 2048 sun
-shadow map, baked ground contact shadows and up to 12 dynamic lights.
+surfaces use procedural PBR snow, rock, painted metal, concrete and glass with Burley diffuse,
+GGX specular with energy compensation, a split-sum environment BRDF, subsurface snow scattering,
+a dynamic 2048 sun shadow map with percentage-closer soft shadows (a blocker search sets the
+penumbra, then a rotated Vogel disk filters it), baked ground contact shadows and up to 12
+dynamic lights. Game-style screen-space techniques run on the resolved HDR frame: ray-marched
+ambient occlusion and ray-marched screen-space reflections on snow, ice, wet tarmac and roofs
+(masked by the reconstructed normal), followed by HDR bloom, ACES filmic tone mapping,
+chromatic aberration, lens ghosts, vignette, film grain, motion blur and blast shock-wave
+distortion. The ray-marched blizzard pass samples the sun shadow map for volumetric light
+shafts and scatters explosion light, snow and smoke use Henyey-Greenstein phase, and smoke
+billboards fade against the opaque depth as soft particles.
 The forest uses CPU frustum culling and near/far instanced LODs, 56,000 snow streaks (including low blowing snow) are generated on the
 GPU, and a per-frame ray-marched blizzard pass is limited by the scene depth. Snow-laden pines are
 built like the scene 3 trees: a bark trunk and limbs, hundreds of small foliage cards with

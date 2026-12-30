@@ -27,6 +27,13 @@ uniform int uLightCount;
 uniform vec4 uLightPos[12];
 uniform vec3 uLightColor[12];
 
+// Soft particles: the opaque scene depth lets the billboard fade out where it
+// intersects snow, buildings or trees instead of cutting a hard card edge.
+uniform sampler2D uDepth;
+uniform mat4 uInvViewProj;
+uniform vec2 uViewport;
+uniform float uSoftParticles;
+
 float hash21(vec2 p) {
     vec3 p3 = fract(vec3(p.xyx) * 0.1031);
     p3 += dot(p3, p3.yzx + 33.33);
@@ -103,11 +110,18 @@ void main() {
     // the plume.
     float ndl = clamp(dot(N, uSunDir), 0.0, 1.0);
     float wrap = max(dot(N, uSunDir) * 0.5 + 0.5, 0.0);
-    float back = pow(clamp(dot(-vViewDir, uSunDir), 0.0, 1.0), 4.0) * (1.0 - dens * 0.50);
+    float cosT = clamp(dot(-vViewDir, uSunDir), -1.0, 1.0);
+    float back = pow(clamp(cosT, 0.0, 1.0), 4.0) * (1.0 - dens * 0.50);
+    // Dual-lobe Henyey-Greenstein phase for the soot and snow crystals: the
+    // forward lobe makes backlit smoke edges glow instead of staying flat grey.
+    float gF = 0.58;
+    float hg = (1.0 - gF * gF) /
+               (12.566 * pow(max(1.0 + gF * gF - 2.0 * gF * cosT, 0.001), 1.5));
     float rim = pow(1.0 - z, 2.4) * (0.30 + 0.70 * n);
     float cavity = smoothstep(0.18, 0.80, n * 0.65 + n2 * 0.35);
     vec3 amb = mix(uGroundColor, uSkyColor, 0.25);
-    vec3 sunLit = uSunColor * (ndl * 0.20 + wrap * 0.10 + back * (0.14 + rim * 0.22));
+    vec3 sunLit = uSunColor * (ndl * 0.20 + wrap * 0.10 + back * (0.14 + rim * 0.22)
+                               + hg * 0.85 * (1.0 - dens * 0.40));
     vec3 col = albedo * (amb * (0.52 + 0.48 * cavity) + sunLit * (0.68 + 0.18 * n));
     col += albedo * uSunColor * back * rim * 0.22;
 
@@ -134,6 +148,15 @@ void main() {
     col = mix(col, uFogColor, fogAmt * 0.35);
 
     float alpha = clamp(vAlpha * dens, 0.0, 1.0);
+    if (uSoftParticles > 0.5) {
+        float sceneD = texture(uDepth, gl_FragCoord.xy / uViewport).r;
+        vec2 ndc = gl_FragCoord.xy / uViewport * 2.0 - 1.0;
+        vec4 sp = uInvViewProj * vec4(ndc, sceneD * 2.0 - 1.0, 1.0);
+        float sceneDist = length(sp.xyz / sp.w - uEyePos);
+        float fragDist = length(P - uEyePos);
+        alpha *= clamp((sceneDist - fragDist) / (0.55 + fragDist * 0.030), 0.0, 1.0);
+        if (alpha < 0.003) discard;
+    }
     if (uHdrOut < 0.5) {
         col = col / (col + 1.0);
         col = pow(col, vec3(1.0 / 2.2));

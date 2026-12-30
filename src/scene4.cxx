@@ -2253,6 +2253,14 @@ static void DrawScene(float t, const Vec3 &eye, const Vec3 &target, float fov,
     glUniform1f(gFogProg.loc("uFar"), kFar);
     glUniform1f(gFogProg.loc("uDensity"), 0.0026f);
     glUniform1f(gFogProg.loc("uHdrOut"), 1.0f);
+    // Sun and explosion visibility for the volumetric light shafts.
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, gShadowTex);
+    glUniform1i(gFogProg.loc("uShadowMap"), 1);
+    glActiveTexture(GL_TEXTURE0);
+    glUniformMatrix4fv(gFogProg.loc("uLightVP"), 1, GL_FALSE, gLightVP.data());
+    glUniform1f(gFogProg.loc("uShadowTexel"), 1.0f / (float)kShadowSize);
+    SetLightUniforms(gFogProg);
     glBindVertexArray(gFullVao);
     glDrawElementsInstanced(GL_TRIANGLES, 3, GL_UNSIGNED_INT, nullptr, 1);
     glBindVertexArray(0);
@@ -2302,6 +2310,15 @@ static void DrawScene(float t, const Vec3 &eye, const Vec3 &target, float fov,
     glUniform1f(gSmokeProg.loc("uFogDensity"), kFogDensity);
     glUniform1f(gSmokeProg.loc("uTime"), t);
     glUniform1f(gSmokeProg.loc("uHdrOut"), hdr ? 1.0f : 0.0f);
+    // Soft particles: the fog pass left the opaque scene depth in gFogDepth.
+    const bool softParticles = hdr && gPost.ready;
+    glUniform1f(gSmokeProg.loc("uSoftParticles"), softParticles ? 1.0f : 0.0f);
+    glUniformMatrix4fv(gSmokeProg.loc("uInvViewProj"), 1, GL_FALSE, invVp.data());
+    glUniform2f(gSmokeProg.loc("uViewport"), (float)rw, (float)rh);
+    glActiveTexture(GL_TEXTURE2);
+    glBindTexture(GL_TEXTURE_2D, gFogDepth);
+    glUniform1i(gSmokeProg.loc("uDepth"), 2);
+    glActiveTexture(GL_TEXTURE0);
     SetLightUniforms(gSmokeProg);
     glBindVertexArray(gSmokeVao);
     glDrawElementsInstanced(GL_TRIANGLES, 6, GL_UNSIGNED_INT, nullptr, (GLsizei)smoke.size());
@@ -2555,6 +2572,20 @@ static void RenderScene() {
     settings.shock[s][2] = 0.06f + age * 0.92f;
     settings.shock[s][3] = (1.0f - age / 0.55f) * 0.045f * kExplosions[e].strength;
   }
+
+  // Ray-marched screen-space ambient occlusion and reflections.
+  settings.ssao = 1;
+  settings.ssr = 1;
+  settings.ssaoStrength = 0.66f;
+  settings.ssaoRadius = 1.45f;
+  settings.ssrStrength = 0.58f;
+  for (int i = 0; i < 16; i++) {
+    settings.viewProj[i] = vp[i];
+    settings.invViewProj[i] = invVp[i];
+  }
+  settings.eye[0] = eye.x;
+  settings.eye[1] = eye.y;
+  settings.eye[2] = eye.z;
 
   if (!paused) gGpu.Begin();
   const bool hdr = postproc::Begin(gPost, gWindowWidth, gWindowHeight);

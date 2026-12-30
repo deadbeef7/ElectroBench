@@ -299,6 +299,154 @@ void main() {
 }
 )GLSL";
 
+// Ray-marched screen-space pass: horizon AO from the resolved depth buffer and
+// screen-space reflections raymarched in world space against that depth. It
+// runs on the resolved HDR colour, before bloom and the ACES composite, so AO
+// and reflections are graded and bloomed like the rest of the frame. Alpha of
+// the HDR buffer is not used: reflections are masked to upward-facing
+// surfaces (snow, ice, wet tarmac and roofs) by the reconstructed normal.
+static const char *kPostFrag = R"GLSL(
+#version 330 core
+in vec2 vUv;
+out vec4 fragColor;
+
+uniform sampler2D uHdr;
+uniform sampler2D uDepth;
+uniform mat4 uViewProj;
+uniform mat4 uInvViewProj;
+uniform vec3 uEyePos;
+uniform vec2 uRes;
+uniform float uTime;
+uniform float uSsao;
+uniform float uSsr;
+uniform float uSsaoRadius;
+uniform float uSsrStrength;
+
+float Hash(vec2 p) {
+    vec3 q = fract(vec3(p.xyx) * 0.1031);
+    q += dot(q, q.yzx + 33.33);
+    return fract((q.x + q.y) * q.z);
+}
+
+vec3 WorldAt(vec2 uv, float d) {
+    vec4 w = uInvViewProj * vec4(uv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0);
+    return w.xyz / w.w;
+}
+
+void main() {
+    vec3 col = texture(uHdr, vUv).rgb;
+    float depth = texture(uDepth, vUv).r;
+    if (depth >= 0.9999) {
+        fragColor = vec4(col, 1.0);
+        return;
+    }
+
+    vec3 P = WorldAt(vUv, depth);
+    vec2 tx = 1.0 / uRes;
+    float dx = texture(uDepth, vUv + vec2(tx.x, 0.0)).r;
+    float dy = texture(uDepth, vUv + vec2(0.0, tx.y)).r;
+    vec3 Px = WorldAt(vUv + vec2(tx.x, 0.0), dx);
+    vec3 Py = WorldAt(vUv + vec2(0.0, tx.y), dy);
+    vec3 N = normalize(cross(Px - P, Py - P));
+    if (dot(N, uEyePos - P) < 0.0) N = -N;
+    vec3 toEye = uEyePos - P;
+    float dist = length(toEye);
+    vec3 V = toEye / max(dist, 1e-4);
+
+    // ---- ray-marched ambient occlusion ----
+    if (uSsao > 0.5 && dist < 95.0) {
+        float radius = uSsaoRadius;
+        float rot = Hash(gl_FragCoord.xy + fract(uTime) * 37.0) * 6.2831853;
+        vec3 up = abs(N.y) < 0.92 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+        vec3 T = normalize(cross(up, N));
+        vec3 B = cross(N, T);
+        float occ = 0.0;
+        const int SAMPLES = 12;
+        for (int i = 0; i < SAMPLES; i++) {
+            float fi = float(i);
+            float ang = fi * 2.39996323 + rot;
+            float r = sqrt((fi + 0.5) / float(SAMPLES));
+            float z = sqrt(max(1.0 - r * r * 0.80, 0.05));
+            vec3 dir = T * (cos(ang) * r) + B * (sin(ang) * r) + N * z;
+            vec3 sp = P + dir * (radius * (0.20 + 0.80 * r));
+            vec4 cx = uViewProj * vec4(sp, 1.0);
+            if (cx.w <= 0.001) continue;
+            vec2 suv = cx.xy / cx.w * 0.5 + 0.5;
+            if (suv.x < 0.002 || suv.x > 0.998 || suv.y < 0.002 || suv.y > 0.998) continue;
+            float sd = texture(uDepth, suv).r;
+            if (sd >= 0.9999) continue;
+            vec3 sP = WorldAt(suv, sd);
+            float dScene = length(sP - uEyePos);
+            float dSample = length(sp - uEyePos);
+            float sep = length(sP - P);
+            if (dScene < dSample - 0.03 && sep < radius * 1.7) {
+                occ += smoothstep(radius * 1.25, 0.0, sep) *
+                       smoothstep(0.0, radius * 0.35, dSample - dScene);
+            }
+        }
+        float ao = clamp(1.0 - uSsao * (occ / float(SAMPLES)) * 1.75, 0.28, 1.0);
+        float fade = 1.0 - smoothstep(35.0, 92.0, dist);
+        col *= mix(1.0, ao, fade);
+    }
+
+    // ---- ray-marched screen-space reflections ----
+    if (uSsr > 0.5) {
+        float NoV = clamp(dot(N, V), 0.0, 1.0);
+        float mask = smoothstep(0.42, 0.82, N.y);
+        if (mask > 0.01 && dist < 110.0) {
+            float fres = 0.04 + 0.96 * pow(1.0 - NoV, 5.0);
+            vec3 R = reflect(-V, N);
+            R = normalize(R + vec3(0.0, 0.04, 0.0));
+            float jitter = Hash(gl_FragCoord.xy * 1.37 + fract(uTime) * 19.0);
+            float t = 0.30 + jitter * 0.25;
+            float stepLen = 0.26;
+            vec3 hitCol = vec3(0.0);
+            float hit = 0.0;
+            for (int i = 0; i < 32; i++) {
+                vec3 sp = P + R * t;
+                vec4 cx = uViewProj * vec4(sp, 1.0);
+                if (cx.w <= 0.001) break;
+                vec2 suv = cx.xy / cx.w * 0.5 + 0.5;
+                if (suv.x < 0.004 || suv.x > 0.996 || suv.y < 0.004 || suv.y > 0.996) break;
+                float sd = texture(uDepth, suv).r;
+                if (sd < 0.9999) {
+                    vec3 sP = WorldAt(suv, sd);
+                    float dScene = length(sP - uEyePos);
+                    float dRay = length(sp - uEyePos);
+                    if (dScene < dRay && dRay - dScene < 2.2) {
+                        vec2 huv = suv;
+                        vec3 sp2 = sp;
+                        for (int k = 0; k < 3; k++) {
+                            sp2 = mix(sP, sp2, 0.55);
+                            vec4 c2 = uViewProj * vec4(sp2, 1.0);
+                            vec2 u2 = c2.xy / c2.w * 0.5 + 0.5;
+                            vec3 p2 = WorldAt(u2, texture(uDepth, u2).r);
+                            if (length(p2 - uEyePos) < length(sp2 - uEyePos)) huv = u2;
+                        }
+                        hitCol = texture(uHdr, huv).rgb;
+                        hit = smoothstep(2.2, 0.35, dRay - dScene);
+                        break;
+                    }
+                }
+                t += stepLen;
+                stepLen *= 1.09;
+                if (t > 70.0) break;
+            }
+            if (hit > 0.0) {
+                float edge = smoothstep(0.0, 0.06, min(min(vUv.x, 1.0 - vUv.x),
+                                                       min(vUv.y, 1.0 - vUv.y)));
+                float distFade = 1.0 - smoothstep(28.0, 95.0, dist);
+                float k = clamp(mask * fres * uSsrStrength * 4.5, 0.0, 0.82) * hit * edge * distFade;
+                col = mix(col, hitCol, k);
+                col += hitCol * k * 0.30;
+            }
+        }
+    }
+
+    fragColor = vec4(col, 1.0);
+}
+)GLSL";
+
 // ----------------------------------------------------------------- pipeline
 struct Settings {
   float exposure = 1.0f;
@@ -313,6 +461,16 @@ struct Settings {
   float shock[8][4] = {};      // centre uv, radius, strength
   float blurX = 0.0f;          // optional screen-space motion blur vector
   float blurY = 0.0f;
+
+  // Ray-marched screen-space pass (off unless a scene enables it).
+  int ssao = 0;
+  int ssr = 0;
+  float ssaoStrength = 0.70f;
+  float ssaoRadius = 1.35f;
+  float ssrStrength = 0.55f;
+  float viewProj[16] = {};
+  float invViewProj[16] = {};
+  float eye[3] = {};
 };
 
 struct Pipeline {
@@ -339,9 +497,17 @@ struct Pipeline {
   int bloomW[kLevels] = {0};
   int bloomH[kLevels] = {0};
 
+  // Resolved depth texture + destination for the screen-space AO/SSR pass.
+  bool postReady = false;
+  GLuint depthTex = 0;
+  GLuint depthFbo = 0;
+  GLuint postTex = 0;
+  GLuint postFbo = 0;
+
   GLuint progDown = 0;
   GLuint progUp = 0;
   GLuint progFinal = 0;
+  GLuint progPost = 0;
   GLuint emptyVao = 0;
   GLuint fullscreenEbo = 0;
 
@@ -356,6 +522,10 @@ struct Pipeline {
   GLint locFinalGrain = -1, locFinalFlare = -1;
   GLint locFinalAspect = -1, locFinalShockCount = -1, locFinalShock = -1;
   GLint locFinalMotionBlur = -1;
+  GLint locPostHdr = -1, locPostDepth = -1, locPostViewProj = -1;
+  GLint locPostInvViewProj = -1, locPostEye = -1, locPostRes = -1;
+  GLint locPostTime = -1, locPostSsao = -1, locPostSsr = -1;
+  GLint locPostSsaoRadius = -1, locPostSsrStrength = -1;
 };
 
 inline GLuint CompileStage(GLenum type, const char *src, const char *label) {
@@ -413,6 +583,12 @@ inline void DestroyTargets(Pipeline &p) {
   p.msColorRb = p.msDepthRb = 0;
   p.ssColorTex = 0;
   p.msFbo = p.resolveFbo = p.resolveTex = 0;
+  if (p.depthTex) glDeleteTextures(1, &p.depthTex);
+  if (p.depthFbo) glDeleteFramebuffers(1, &p.depthFbo);
+  if (p.postTex) glDeleteTextures(1, &p.postTex);
+  if (p.postFbo) glDeleteFramebuffers(1, &p.postFbo);
+  p.depthTex = p.depthFbo = p.postTex = p.postFbo = 0;
+  p.postReady = false;
   p.msaaPath = false;
   p.ssaaPath = false;
   p.renderW = p.renderH = 0;
@@ -566,6 +742,46 @@ inline bool AllocateTargets(Pipeline &p, int w, int h, int requestedSamples) {
     if (bh < 2) bh = 2;
   }
 
+  // Screen-space pass targets: a sampleable depth resolve and an HDR output.
+  p.postReady = false;
+  glGenTextures(1, &p.depthTex);
+  glBindTexture(GL_TEXTURE_2D, p.depthTex);
+  glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, p.width, p.height, 0,
+               GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+  glGenFramebuffers(1, &p.depthFbo);
+  glBindFramebuffer(GL_FRAMEBUFFER, p.depthFbo);
+  glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D,
+                         p.depthTex, 0);
+  glDrawBuffer(GL_NONE);
+  glReadBuffer(GL_NONE);
+  bool postOk = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+
+  glGenTextures(1, &p.postTex);
+  glBindTexture(GL_TEXTURE_2D, p.postTex);
+  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, p.width, p.height, 0,
+               GL_RGBA, GL_FLOAT, nullptr);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+  glGenFramebuffers(1, &p.postFbo);
+  glBindFramebuffer(GL_FRAMEBUFFER, p.postFbo);
+  glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+                         p.postTex, 0);
+  postOk = postOk && glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+  if (!postOk) {
+    if (p.depthTex) glDeleteTextures(1, &p.depthTex);
+    if (p.depthFbo) glDeleteFramebuffers(1, &p.depthFbo);
+    if (p.postTex) glDeleteTextures(1, &p.postTex);
+    if (p.postFbo) glDeleteFramebuffers(1, &p.postFbo);
+    p.depthTex = p.depthFbo = p.postTex = p.postFbo = 0;
+  }
+  p.postReady = postOk;
+
   glBindFramebuffer(GL_FRAMEBUFFER, 0);
   return true;
 }
@@ -576,7 +792,8 @@ inline bool Init(Pipeline &p, int w, int h, int samples = 4) {
   p.progDown = BuildProgram(kDownFrag, "bloom downsample");
   p.progUp = BuildProgram(kUpFrag, "bloom upsample");
   p.progFinal = BuildProgram(kFinalFrag, "composite");
-  if (!p.progDown || !p.progUp || !p.progFinal) {
+  p.progPost = BuildProgram(kPostFrag, "screen-space AO/SSR");
+  if (!p.progDown || !p.progUp || !p.progFinal || !p.progPost) {
     Destroy(p);
     return false;
   }
@@ -600,6 +817,17 @@ inline bool Init(Pipeline &p, int w, int h, int samples = 4) {
   p.locFinalShockCount = glGetUniformLocation(p.progFinal, "uShockCount");
   p.locFinalShock = glGetUniformLocation(p.progFinal, "uShock[0]");
   p.locFinalMotionBlur = glGetUniformLocation(p.progFinal, "uMotionBlur");
+  p.locPostHdr = glGetUniformLocation(p.progPost, "uHdr");
+  p.locPostDepth = glGetUniformLocation(p.progPost, "uDepth");
+  p.locPostViewProj = glGetUniformLocation(p.progPost, "uViewProj");
+  p.locPostInvViewProj = glGetUniformLocation(p.progPost, "uInvViewProj");
+  p.locPostEye = glGetUniformLocation(p.progPost, "uEyePos");
+  p.locPostRes = glGetUniformLocation(p.progPost, "uRes");
+  p.locPostTime = glGetUniformLocation(p.progPost, "uTime");
+  p.locPostSsao = glGetUniformLocation(p.progPost, "uSsao");
+  p.locPostSsr = glGetUniformLocation(p.progPost, "uSsr");
+  p.locPostSsaoRadius = glGetUniformLocation(p.progPost, "uSsaoRadius");
+  p.locPostSsrStrength = glGetUniformLocation(p.progPost, "uSsrStrength");
   if (!p.emptyVao) glGenVertexArrays(1, &p.emptyVao);
   if (!p.fullscreenEbo) {
     // Indexed fullscreen triangle so every pass draws through the instanced
@@ -625,9 +853,10 @@ inline void Destroy(Pipeline &p) {
   if (p.progDown) glDeleteProgram(p.progDown);
   if (p.progUp) glDeleteProgram(p.progUp);
   if (p.progFinal) glDeleteProgram(p.progFinal);
+  if (p.progPost) glDeleteProgram(p.progPost);
   if (p.emptyVao) glDeleteVertexArrays(1, &p.emptyVao);
   if (p.fullscreenEbo) glDeleteBuffers(1, &p.fullscreenEbo);
-  p.progDown = p.progUp = p.progFinal = 0;
+  p.progDown = p.progUp = p.progFinal = p.progPost = 0;
   p.emptyVao = 0;
   p.fullscreenEbo = 0;
   p.ready = false;
@@ -685,6 +914,42 @@ inline void End(Pipeline &p, const Settings &s, float timeSeconds) {
   glDisable(GL_SCISSOR_TEST);
   glDepthMask(GL_FALSE);
 
+  // ---- ray-marched SSAO and SSR on the resolved frame ----
+  GLuint sceneSrc = p.resolveTex;
+  if ((s.ssao || s.ssr) && p.postReady) {
+    // Resolve the depth buffer into a sampleable texture. The scene depth is
+    // still in msFbo (multisampled or 2x supersampled); a NEAREST depth blit
+    // brings it to the display resolution.
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, p.msFbo);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, p.depthFbo);
+    glBlitFramebuffer(0, 0, p.renderW, p.renderH, 0, 0, p.width, p.height,
+                      GL_DEPTH_BUFFER_BIT, GL_NEAREST);
+    glBindFramebuffer(GL_FRAMEBUFFER, p.postFbo);
+    glViewport(0, 0, p.width, p.height);
+    glDisable(GL_SCISSOR_TEST);
+    glUseProgram(p.progPost);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, p.resolveTex);
+    glUniform1i(p.locPostHdr, 0);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, p.depthTex);
+    glUniform1i(p.locPostDepth, 1);
+    glActiveTexture(GL_TEXTURE0);
+    glUniformMatrix4fv(p.locPostViewProj, 1, GL_FALSE, s.viewProj);
+    glUniformMatrix4fv(p.locPostInvViewProj, 1, GL_FALSE, s.invViewProj);
+    glUniform3f(p.locPostEye, s.eye[0], s.eye[1], s.eye[2]);
+    glUniform2f(p.locPostRes, (float)p.width, (float)p.height);
+    glUniform1f(p.locPostTime, timeSeconds);
+    glUniform1f(p.locPostSsao, s.ssao ? 1.0f : 0.0f);
+    glUniform1f(p.locPostSsr, s.ssr ? 1.0f : 0.0f);
+    glUniform1f(p.locPostSsaoRadius, s.ssaoRadius);
+    glUniform1f(p.locPostSsrStrength, s.ssrStrength);
+    glBindVertexArray(p.emptyVao);
+    glDrawElementsInstanced(GL_TRIANGLES, 3, GL_UNSIGNED_INT, nullptr, 1);
+    sceneSrc = p.postTex;
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  }
+
   // ---- bloom: thresholded downsample chain ----
   glUseProgram(p.progDown);
   glActiveTexture(GL_TEXTURE0);
@@ -695,7 +960,7 @@ inline void End(Pipeline &p, const Settings &s, float timeSeconds) {
   for (int i = 0; i < Pipeline::kLevels; i++) {
     glBindFramebuffer(GL_FRAMEBUFFER, p.bloomFbo[i]);
     glViewport(0, 0, p.bloomW[i], p.bloomH[i]);
-    glBindTexture(GL_TEXTURE_2D, i == 0 ? p.resolveTex : p.bloomTex[i - 1]);
+    glBindTexture(GL_TEXTURE_2D, i == 0 ? sceneSrc : p.bloomTex[i - 1]);
     const int srcW = i == 0 ? p.width : p.bloomW[i - 1];
     const int srcH = i == 0 ? p.height : p.bloomH[i - 1];
     glUniform2f(p.locDownTexel, 1.0f / (float)srcW, 1.0f / (float)srcH);
@@ -723,7 +988,7 @@ inline void End(Pipeline &p, const Settings &s, float timeSeconds) {
   glViewport(0, 0, p.width, p.height);
   glUseProgram(p.progFinal);
   glActiveTexture(GL_TEXTURE0);
-  glBindTexture(GL_TEXTURE_2D, p.resolveTex);
+  glBindTexture(GL_TEXTURE_2D, sceneSrc);
   glUniform1i(p.locFinalHdr, 0);
   glActiveTexture(GL_TEXTURE1);
   glBindTexture(GL_TEXTURE_2D, p.bloomTex[0]);

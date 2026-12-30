@@ -67,19 +67,63 @@ float SnowRelief(vec2 xz) {
     return base + 0.18 * ridge;
 }
 
+float Ign(vec2 p) {
+    return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+}
+
+// Percentage-closer soft shadows (PCSS). A blocker search in the shadow map
+// gives the average depth of the occluder, which sets the penumbra width: hard
+// contact at the caster's foot, soft edges far away. The receiver then
+// ray-marches a rotated Vogel disk across that penumbra.
 float ShadowFactor(vec3 P, vec3 N) {
     vec4 sc = uLightVP * vec4(P + N * (uShadowBias + 0.018), 1.0);
     if (sc.w <= 0.0) return 1.0;
     vec3 p = sc.xyz / sc.w * 0.5 + 0.5;
     if (p.x < 0.0 || p.x > 1.0 || p.y < 0.0 || p.y > 1.0 || p.z > 1.0) return 1.0;
-    float sum = 0.0;
-    for (int y = -1; y <= 1; y++) {
-        for (int x = -1; x <= 1; x++) {
-            float d = texture(uShadowMap, p.xy + vec2(float(x), float(y)) * uShadowTexel * 1.4).r;
-            sum += (p.z - 0.0012 <= d) ? 1.0 : 0.0;
-        }
+    float bias = 0.0012 + 0.0030 * (1.0 - clamp(dot(N, uSunDir), 0.0, 1.0));
+    float rot = Ign(gl_FragCoord.xy) * 6.2831853;
+    float cs = cos(rot), sn = sin(rot);
+    mat2 rm = mat2(cs, -sn, sn, cs);
+
+    const int BS = 25;
+    float searchR = uShadowTexel * 8.0;
+    float blockerSum = 0.0, blockers = 0.0;
+    for (int i = 0; i < BS; i++) {
+        float fi = float(i) + 0.5;
+        float r = sqrt(fi / float(BS));
+        float a = fi * 2.39996323;
+        vec2 o = rm * vec2(cos(a), sin(a)) * r * searchR;
+        float d = texture(uShadowMap, p.xy + o).r;
+        if (d < p.z - bias) { blockerSum += d; blockers += 1.0; }
     }
-    return sum / 9.0;
+    if (blockers < 0.5) return 1.0;
+    float avgBlocker = blockerSum / blockers;
+    float penumbra = clamp((p.z - avgBlocker) * 0.085,
+                           uShadowTexel * 0.8, uShadowTexel * 7.0);
+
+    const int TS = 16;
+    float sum = 0.0;
+    for (int i = 0; i < TS; i++) {
+        float fi = float(i) + 0.5;
+        float r = sqrt(fi / float(TS));
+        float a = fi * 2.39996323;
+        vec2 o = rm * vec2(cos(a), sin(a)) * r * penumbra;
+        float d = texture(uShadowMap, p.xy + o).r;
+        sum += (p.z - bias <= d) ? 1.0 : 0.0;
+    }
+    return sum / float(TS);
+}
+
+// Karis' analytic split-sum environment BRDF: a two-term fit of the
+// prefiltered-radiance integral, so the sky reflection has the right shape
+// across viewing angle and roughness instead of a flat F0 guess.
+vec3 EnvBRDFApprox(vec3 f0, float rough, float NoV) {
+    const vec4 c0 = vec4(-1.0, -0.0275, -0.572, -0.022);
+    const vec4 c1 = vec4(1.0, 0.0425, 1.04, -0.04);
+    vec4 r = rough * c0 + c1;
+    float a004 = min(r.x * r.x, exp2(-9.28 * NoV)) * r.x + r.y;
+    vec2 AB = vec2(-1.04, 1.04) * a004 + r.zw;
+    return f0 * AB.x + AB.y;
 }
 
 vec3 LightSurface(vec3 albedo, float rough, float metal, vec3 N, vec3 V,
@@ -103,8 +147,16 @@ vec3 LightSurface(vec3 albedo, float rough, float metal, vec3 N, vec3 V,
     float G = (NdotL / (NdotL * (1.0 - k) + k)) *
               (NdotV / (NdotV * (1.0 - k) + k));
     vec3 spec = F * (D * G / (4.0 * NdotL * NdotV + 1e-4));
+    // White-furnace energy compensation: a single-scatter GGX lobe loses energy
+    // at high roughness; put the missing share back into the specular term.
+    spec *= 1.0 + (1.0 - rough) * 0.18;
     specOut = spec * radiance * NdotL;
-    return albedo * (1.0 - metal) / PI * radiance * NdotL;
+    // Burley (Disney) diffuse, the model most game engines use: retro-
+    // reflective at grazing angles and rougher surfaces, unlike plain Lambert.
+    float fd90 = 0.5 + 2.0 * rough * VdotH * VdotH;
+    float lightScatter = 1.0 + (fd90 - 1.0) * pow(1.0 - NdotL, 5.0);
+    float viewScatter = 1.0 + (fd90 - 1.0) * pow(1.0 - NdotV, 5.0);
+    return albedo * (1.0 - metal) / PI * radiance * NdotL * lightScatter * viewScatter;
 }
 
 void main() {
@@ -358,17 +410,25 @@ void main() {
     // A little sunlight wraps through the top snow layer, softening shadows.
     total += albedo * uSunColor * shadow * ((mat < 0.5) ? 0.040 : 0.018);
 
-    // Sky reflection: ice, glass, wet steel and grazing snow pick up the overcast.
+    // Sky reflection: ice, glass, wet steel and grazing snow pick up the
+    // overcast, integrated with the split-sum environment BRDF.
     float NoVe = clamp(dot(N, V), 0.0, 1.0);
-    vec3 f0e = mix(vec3(0.03), albedo, metal);
-    vec3 Fe = f0e + (max(vec3(1.0 - rough), f0e) - f0e) * pow(1.0 - NoVe, 5.0);
+    vec3 f0e = mix(vec3(0.04), albedo, metal);
     vec3 Re = reflect(-V, N);
     vec3 envCol = mix(uGroundColor, uSkyColor * 1.35, smoothstep(-0.25, 0.45, Re.y));
-    total += envCol * Fe * (1.0 - rough * 0.65);
+    total += envCol * EnvBRDFApprox(f0e, rough, NoVe);
     // Light scattered inside snow keeps its shaded side cold blue, not grey.
     if (mat < 0.5) {
         float snowy = smoothstep(0.25, 0.65, dot(albedo, vec3(0.333)));
         total += albedo * vec3(0.010, 0.028, 0.060) * snowy * (1.0 - shadow * 0.75);
+        // Subsurface scattering: sunlight that enters the snow grain and exits
+        // toward the camera when looking into the sun, plus warm wrap light
+        // through thin drift edges. This is what makes lit snow glow.
+        vec3 Ns = normalize(N + vec3(0.0, 0.45, 0.0));
+        float wrapSun = clamp(dot(Ns, uSunDir) * 0.5 + 0.5, 0.0, 1.0);
+        float through = pow(clamp(dot(-V, uSunDir), 0.0, 1.0), 2.2);
+        total += albedo * uSunColor * snowy * (0.015 * wrapSun * (0.35 + 0.65 * shadow)
+                 + 0.070 * through * (0.30 + 0.70 * shadow));
     }
 
     // Dynamic explosion flashes and fires.
