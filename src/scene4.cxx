@@ -697,31 +697,85 @@ static void AddWorldProps(MeshData &d) {
                   V3(-52.0f + sx * 0.55f, 6.6f, -55.0f + sz * 0.55f), 0.11f, 0.08f, 6, darkMetal, 2.0f);
   mb.Box(V3(-45.9f, 1.1f, -50.6f), V3(0.75f, 1.1f, 0.5f), V3(0.20f, 0.23f, 0.22f), 1.0f);
 
-  // Fuel depot: three tanks, red hazard bands, pipes and a bund wall.
+  // Fuel depot: three detailed storage tanks with domed roofs, stiffening
+  // ribs, trim rings, ladders, vents, pipework and a bund wall.
   const Vec3 tankPos[3] = {V3(48.0f, 0.0f, -8.0f), V3(55.0f, 0.0f, -2.0f), V3(50.0f, 0.0f, 5.0f)};
-  for (int i = 0; i < 3; i++) {
-    Vec3 b = tankPos[i];
-    mb.Cylinder(b, VAdd(b, V3(0, 7.2f, 0)), 3.25f, 3.25f, 20, tankCol, 12.0f);
-    mb.Cylinder(VAdd(b, V3(0, 3.0f, 0)), VAdd(b, V3(0, 3.7f, 0)), 3.29f, 3.29f, 20, redCol, 8.0f);
-    mb.Cylinder(VAdd(b, V3(0, 7.2f, 0)), VAdd(b, V3(0, 8.1f, 0)), 3.25f, 1.2f, 20, tankCol, 12.0f);
-    mb.Cylinder(VAdd(b, V3(0, 7.8f, 0)), VAdd(b, V3(0, 9.8f, 0)), 0.16f, 0.12f, 8, darkMetal, 2.0f);
-    if (i == 0) {
-      // Access ladder and top handrail on the nearest tank.
-      for (int r = 0; r < 16; r++)
-        mb.Box(VAdd(b, V3(-3.38f, 0.45f + (float)r * 0.44f, 0.0f)),
-               V3(0.045f, 0.035f, 0.32f), darkMetal, 2.0f);
-      mb.Cylinder(VAdd(b, V3(-3.38f, 0.2f, -0.32f)), VAdd(b, V3(-3.38f, 7.4f, -0.32f)),
-                  0.045f, 0.045f, 6, darkMetal, 2.0f);
-      mb.Cylinder(VAdd(b, V3(-3.38f, 0.2f, 0.32f)), VAdd(b, V3(-3.38f, 7.4f, 0.32f)),
-                  0.045f, 0.045f, 6, darkMetal, 2.0f);
-      mb.Box(VAdd(b, V3(0.0f, 7.55f, 3.08f)), V3(2.9f, 0.05f, 0.05f), darkMetal, 2.0f);
-      mb.Box(VAdd(b, V3(0.0f, 7.55f, -3.08f)), V3(2.9f, 0.05f, 0.05f), darkMetal, 2.0f);
-      mb.Box(VAdd(b, V3(3.08f, 7.55f, 0.0f)), V3(0.05f, 0.05f, 2.9f), darkMetal, 2.0f);
-      mb.Box(VAdd(b, V3(-3.08f, 7.55f, 0.0f)), V3(0.05f, 0.05f, 2.9f), darkMetal, 2.0f);
+  const int kTankSeg = 48;
+  auto AddFuelTank = [&](const Vec3 &b, float seed) {
+    // Shell in three slightly tapered courses with a dark skirt and curb ring.
+    mb.Cylinder(b, VAdd(b, V3(0, 0.50f, 0)), 3.30f, 3.27f, kTankSeg, tankCol, 12.0f);
+    mb.Cylinder(VAdd(b, V3(0, 0.50f, 0)), VAdd(b, V3(0, 3.60f, 0)), 3.27f, 3.25f, kTankSeg, tankCol, 12.0f);
+    mb.Cylinder(VAdd(b, V3(0, 3.60f, 0)), VAdd(b, V3(0, 6.82f, 0)), 3.25f, 3.22f, kTankSeg, tankCol, 12.0f);
+    mb.Cylinder(b, VAdd(b, V3(0, 0.32f, 0)), 3.37f, 3.37f, kTankSeg, darkMetal, 2.0f);
+    mb.Cylinder(VAdd(b, V3(0, 6.82f, 0)), VAdd(b, V3(0, 7.06f, 0)), 3.31f, 3.31f, kTankSeg, darkMetal, 2.0f);
+    // Shallow domed roof: snow settles on the shallow dome.
+    mb.Cylinder(VAdd(b, V3(0, 7.06f, 0)), VAdd(b, V3(0, 7.34f, 0)), 3.27f, 2.70f, kTankSeg, tankCol, 12.0f);
+    mb.Cylinder(VAdd(b, V3(0, 7.34f, 0)), VAdd(b, V3(0, 7.50f, 0)), 2.70f, 1.70f, kTankSeg, tankCol, 12.0f);
+    mb.Cylinder(VAdd(b, V3(0, 7.50f, 0)), VAdd(b, V3(0, 7.58f, 0)), 1.70f, 0.55f, 24, tankCol, 12.0f);
+    // Hard-edged red hazard band with dark steel trim strips.
+    mb.Cylinder(VAdd(b, V3(0, 2.90f, 0)), VAdd(b, V3(0, 2.99f, 0)), 3.31f, 3.31f, kTankSeg, darkMetal, 2.0f);
+    mb.Cylinder(VAdd(b, V3(0, 2.99f, 0)), VAdd(b, V3(0, 3.73f, 0)), 3.325f, 3.325f, kTankSeg, redCol, 8.0f);
+    mb.Cylinder(VAdd(b, V3(0, 3.73f, 0)), VAdd(b, V3(0, 3.82f, 0)), 3.31f, 3.31f, kTankSeg, darkMetal, 2.0f);
+    // Vertical stiffening ribs around the shell.
+    for (int r = 0; r < 12; r++) {
+      float ang = seed + 6.2831853f * (float)r / 12.0f;
+      float ca = std::cos(ang), sa = std::sin(ang);
+      Vec3 rc = VAdd(b, V3(ca * 3.27f, 3.86f, sa * 3.27f));
+      mb.Box(rc, V3(0.055f, 2.96f, 0.075f), tankCol, 12.0f, std::atan2(ca, sa));
     }
-  }
-  mb.Cylinder(V3(48.0f, 5.2f, -8.0f), V3(55.0f, 5.2f, -2.0f), 0.18f, 0.18f, 8, darkMetal, 2.0f);
-  mb.Cylinder(V3(55.0f, 5.2f, -2.0f), V3(50.0f, 5.2f, 5.0f), 0.18f, 0.18f, 8, darkMetal, 2.0f);
+    // Roof vents, manway hatch and center breather stack.
+    mb.Cylinder(VAdd(b, V3(1.25f, 7.42f, 0.70f)), VAdd(b, V3(1.25f, 7.95f, 0.70f)), 0.26f, 0.22f, 12, tankCol, 12.0f);
+    mb.Cylinder(VAdd(b, V3(1.25f, 7.95f, 0.70f)), VAdd(b, V3(1.25f, 8.08f, 0.70f)), 0.40f, 0.32f, 12, darkMetal, 2.0f);
+    mb.Cylinder(VAdd(b, V3(-1.15f, 7.36f, -0.85f)), VAdd(b, V3(-1.15f, 7.64f, -0.85f)), 0.50f, 0.50f, 16, tankCol, 12.0f);
+    mb.Cylinder(VAdd(b, V3(-1.15f, 7.64f, -0.85f)), VAdd(b, V3(-1.15f, 7.78f, -0.85f)), 0.58f, 0.50f, 16, darkMetal, 2.0f);
+    mb.Cylinder(VAdd(b, V3(0, 7.56f, 0)), VAdd(b, V3(0, 9.00f, 0)), 0.18f, 0.13f, 12, darkMetal, 2.0f);
+    mb.Cylinder(VAdd(b, V3(0, 9.00f, 0)), VAdd(b, V3(0, 9.24f, 0)), 0.30f, 0.12f, 12, darkMetal, 2.0f);
+    // Roof-edge handrail on short posts.
+    const int kPosts = 16;
+    for (int k = 0; k < kPosts; k++) {
+      float a0 = 6.2831853f * (float)k / (float)kPosts;
+      float a1 = 6.2831853f * (float)(k + 1) / (float)kPosts;
+      Vec3 p0 = VAdd(b, V3(std::cos(a0) * 3.02f, 7.10f, std::sin(a0) * 3.02f));
+      Vec3 p1 = VAdd(b, V3(std::cos(a1) * 3.02f, 7.10f, std::sin(a1) * 3.02f));
+      mb.Cylinder(p0, VAdd(p0, V3(0, 0.62f, 0)), 0.032f, 0.032f, 6, darkMetal, 2.0f);
+      mb.Cylinder(VAdd(p0, V3(0, 0.62f, 0)), VAdd(p1, V3(0, 0.62f, 0)), 0.032f, 0.032f, 6, darkMetal, 2.0f);
+      mb.Cylinder(VAdd(p0, V3(0, 0.34f, 0)), VAdd(p1, V3(0, 0.34f, 0)), 0.026f, 0.026f, 6, darkMetal, 2.0f);
+    }
+    // Access ladder facing the airfield, with rails, rungs and a downpipe.
+    Vec3 ld = VNorm(V3(-0.16f, 0.0f, -1.0f));
+    Vec3 tan{-ld.z, 0.0f, ld.x};
+    float lyaw = std::atan2(tan.x, tan.z);
+    for (int side = -1; side <= 1; side += 2) {
+      Vec3 rp = VAdd(b, VAdd(VScale(ld, 3.42f), VScale(tan, side * 0.32f)));
+      mb.Cylinder(VAdd(rp, V3(0, 0.22f, 0)), VAdd(rp, V3(0, 7.36f, 0)), 0.045f, 0.045f, 8, darkMetal, 2.0f);
+    }
+    for (int r = 0; r < 19; r++) {
+      float y = 0.45f + (float)r * 0.37f;
+      Vec3 rp = VAdd(b, VAdd(VScale(ld, 3.40f), V3(0, y, 0)));
+      mb.Box(rp, V3(0.032f, 0.032f, 0.32f), darkMetal, 2.0f, lyaw);
+    }
+    Vec3 pp = VAdd(b, VAdd(VScale(ld, 3.44f), VScale(tan, 0.78f)));
+    mb.Cylinder(VAdd(pp, V3(0, 0.15f, 0)), VAdd(pp, V3(0, 6.55f, 0)), 0.10f, 0.10f, 10, darkMetal, 2.0f);
+    mb.Cylinder(VAdd(pp, V3(0, 6.55f, 0)), VAdd(pp, VAdd(VScale(ld, -0.42f), V3(0, 6.55f, 0))), 0.10f, 0.10f, 10, darkMetal, 2.0f);
+    // Flange collars where the pipe elbows meet.
+    mb.Cylinder(VAdd(pp, V3(0, 1.20f, 0)), VAdd(pp, V3(0, 1.38f, 0)), 0.17f, 0.17f, 10, tankCol, 12.0f);
+    mb.Cylinder(VAdd(pp, V3(0, 5.20f, 0)), VAdd(pp, V3(0, 5.38f, 0)), 0.17f, 0.17f, 10, tankCol, 12.0f);
+    AddContact(b.x, b.z, 3.5f, 3.5f, 0.0f, 0.80f, 4.3f, true);
+  };
+  for (int i = 0; i < 3; i++) AddFuelTank(tankPos[i], (float)i * 0.35f);
+  // Interconnecting pipe manifold with flanges and a valve body.
+  auto AddPipe = [&](const Vec3 &a, const Vec3 &b) {
+    mb.Cylinder(a, b, 0.18f, 0.18f, 14, darkMetal, 2.0f);
+    Vec3 dir = VNorm(VSub(b, a));
+    Vec3 mid = VMix(a, b, 0.5f);
+    mb.Cylinder(VAdd(mid, VScale(dir, -0.28f)), VAdd(mid, VScale(dir, 0.28f)), 0.34f, 0.34f, 14, tankCol, 12.0f);
+    mb.Cylinder(VAdd(mid, VScale(dir, -0.20f)), VAdd(mid, VScale(dir, -0.06f)), 0.42f, 0.42f, 14, tankCol, 12.0f);
+    mb.Cylinder(VAdd(mid, VScale(dir, 0.06f)), VAdd(mid, VScale(dir, 0.20f)), 0.42f, 0.42f, 14, tankCol, 12.0f);
+    mb.Box(VAdd(mid, V3(0, 0.48f, 0)), V3(0.34f, 0.26f, 0.34f), darkMetal, 2.0f, 0.4f);
+    mb.Cylinder(VAdd(mid, V3(0, 0.70f, 0)), VAdd(mid, V3(0, 0.86f, 0)), 0.28f, 0.28f, 12, redCol, 8.0f);
+  };
+  AddPipe(V3(48.0f, 5.2f, -8.0f), V3(55.0f, 5.2f, -2.0f));
+  AddPipe(V3(55.0f, 5.2f, -2.0f), V3(50.0f, 5.2f, 5.0f));
   mb.Box(V3(42.0f, 0.6f, -19.0f), V3(11.0f, 0.6f, 0.35f), concrete, 3.0f);
   mb.Box(V3(42.0f, 0.6f, 11.0f), V3(11.0f, 0.6f, 0.35f), concrete, 3.0f);
   mb.Box(V3(31.0f, 0.6f, -4.0f), V3(0.35f, 0.6f, 15.0f), concrete, 3.0f);

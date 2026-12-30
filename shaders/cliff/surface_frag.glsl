@@ -325,16 +325,31 @@ void main() {
         rough = mix(0.62, 0.86, 1.0 - gap) + 0.08 * fine;
         snowAccum = 0.62;
     } else if (mat < 12.5) {
-        // Storage tanks: rolled steel, weld seams, weather streaks and frost.
+        // Storage tanks: rolled painted steel with plate courses, horizontal
+        // and vertical weld seams, rivet rows, rust streaks running down from
+        // the roof, grime at the base and rime frost on the upper shell.
+        float wall = 1.0 - smoothstep(0.35, 0.70, abs(N.y));
         float bands = 0.5 + 0.5 * sin(vWorld.y * 4.4 + 0.6);
         float seamsV = smoothstep(0.94, 1.0, abs(sin((vWorld.x + vWorld.z) * 2.8 + vWorld.y * 0.4)));
+        float course = smoothstep(0.035, 0.0, abs(fract(vWorld.y * 0.42 + 0.21) - 0.5));
         float weather = smoothstep(0.52, 0.86, vnoise(vec2((vWorld.x - vWorld.z) * 1.9, vWorld.y * 0.6)));
+        // Long vertical rust and dirt streaks that start near the rim.
+        float streak = smoothstep(0.54, 0.90, vnoise(vec2((vWorld.x + vWorld.z) * 4.4, vWorld.y * 0.16 + 3.1)));
+        streak *= wall * smoothstep(2.2, 6.8, vWorld.y);
+        // Dotted rivet rows along the seams.
+        float rivet = smoothstep(0.80, 0.96, vnoise(vec2((vWorld.x - vWorld.z) * 15.0,
+                                                         vWorld.y * 15.0 + 1.3)));
+        rivet *= wall * smoothstep(0.02, 0.0, abs(fract(vWorld.y * 0.42 + 0.21) - 0.5) - 0.045);
         float frost = smoothstep(0.58, 0.90, vnoise(vec2((vWorld.x + vWorld.z) * 1.4, vWorld.y * 2.4)));
-        albedo = vColor.rgb * (0.82 + 0.18 * n2 + 0.04 * bands) * (1.0 - seamsV * 0.22);
-        albedo = mix(albedo, vec3(0.45, 0.33, 0.20), weather * 0.18);
-        albedo = mix(albedo, snowCol * 0.94, frost * 0.22);
-        rough = 0.28 + 0.16 * n1 + weather * 0.18;
-        metal = 0.78;
+        float rime = smoothstep(5.0, 7.0, vWorld.y) * frost * wall;
+        albedo = vColor.rgb * (0.80 + 0.20 * n2 + 0.05 * bands);
+        albedo *= 1.0 - wall * (seamsV * 0.30 + course * 0.26);
+        albedo *= 1.0 - rivet * 0.32;
+        albedo = mix(albedo, vec3(0.42, 0.27, 0.13), weather * 0.14 + streak * 0.34);
+        albedo = mix(albedo, vec3(0.20, 0.19, 0.17), smoothstep(1.8, 0.0, vWorld.y) * wall * 0.32);
+        albedo = mix(albedo, snowCol * 0.94, rime * 0.30);
+        rough = 0.26 + 0.16 * n1 + weather * 0.20 + streak * 0.22 + rime * 0.28;
+        metal = mix(0.78, 0.30, streak * 0.6);
         snowAccum = 1.0;
     } else if (mat < 13.5) {
         // Ploughed runway and apron: wet dark tarmac with slush and ice sheen.
