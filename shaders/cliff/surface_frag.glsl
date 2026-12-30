@@ -144,7 +144,7 @@ void main() {
         albedo = mix(albedo, snowCol * 0.85, rockMask * ledge * 0.7 * detailFade);
         // Explosion scorch marks on the ground.
         vec2 scorchPos[9];
-        scorchPos[0] = vec2(48.0, -8.0); scorchPos[1] = vec2(-25.5, -24.0);
+        scorchPos[0] = vec2(48.0, -8.0); scorchPos[1] = vec2(-37.0, -28.0);
         scorchPos[2] = vec2(21.5, -28.0); scorchPos[3] = vec2(52.0, 2.0);
         scorchPos[4] = vec2(-46.0, -48.0); scorchPos[5] = vec2(-10.0, 30.0);
         scorchPos[6] = vec2(11.0, 61.0); scorchPos[7] = vec2(-6.0, 87.0);

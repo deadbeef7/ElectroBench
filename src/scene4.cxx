@@ -392,7 +392,7 @@ struct MeshBuilder {
 struct Explosion { float t; Vec3 pos; float radius; float strength; };
 static const Explosion kExplosions[] = {
     {11.2f, V3(48.0f, 1.0f, -8.0f), 24.0f, 1.25f},
-    {15.6f, V3(-25.5f, 1.0f, -24.0f), 32.0f, 1.85f},
+    {15.6f, V3(-37.0f, 1.0f, -28.0f), 42.0f, 2.40f},
     {20.2f, V3(21.5f, 1.0f, -28.0f), 18.0f, 0.95f},
     {24.2f, V3(52.0f, 1.0f, 2.0f), 24.0f, 1.15f},
     {28.6f, V3(-46.0f, 1.0f, -48.0f), 18.0f, 0.92f},
@@ -424,7 +424,8 @@ static const CamKey kCamKeys[] = {
     {0.0f,  V3(48.0f, 30.0f, -100.0f), V3(0.0f, 6.0f, 5.0f), 50.0f},
     {6.5f,  V3(38.0f, 15.0f, -72.0f),  V3(2.0f, 5.0f, -8.0f), 55.0f},
     {11.0f, V3(18.0f, 9.0f, -22.0f),   V3(48.0f, 4.0f, -8.0f), 58.0f},
-    {15.0f, V3(4.0f, 6.5f, -24.0f),    V3(-34.0f, 5.0f, -27.0f), 56.0f},
+    {15.0f, V3(4.0f, 6.5f, -24.0f),    V3(-36.0f, 7.5f, -28.0f), 58.0f},
+    {17.4f, V3(-5.0f, 9.0f, -31.0f),   V3(-37.0f, 8.5f, -28.0f), 60.0f},
     {20.0f, V3(-16.0f, 7.0f, -14.0f),  V3(38.0f, 5.0f, -14.0f), 54.0f},
     {24.5f, V3(-16.0f, 10.0f, -50.0f), V3(28.0f, 7.0f, -42.0f), 58.0f},
     // After the huge blast the camera stays over the base and simply turns
@@ -596,6 +597,7 @@ static const float kContactMinZ = -85.0f, kContactMaxZ = 95.0f;
 struct HangarPanel {
   Vec3 pos, half, col, vel, landPos, angVel;
   float roll, mat, breakT, landT, strength, seed;
+  float yaw0, pitch0;
   int ev;
 };
 static std::vector<HangarPanel> gHangarPanels;
@@ -1109,51 +1111,68 @@ static void BuildHangarPanels() {
   const Vec3 roofCol{0.120f, 0.135f, 0.140f};
   const Vec3 darkMetal{0.052f, 0.057f, 0.064f};
   const Vec3 redCol{0.44f, 0.050f, 0.036f};
-  const float T = 0.22f;
-  auto add = [&](int ev, const Vec3 &pos, const Vec3 &half, const Vec3 &col, float mat, float roll) {
+  const float T = 0.14f;
+  auto add = [&](int ev, const Vec3 &pos, const Vec3 &half, const Vec3 &col, float mat, float roll,
+                 float yaw0 = 0.0f, float pitch0 = 0.0f) {
     HangarPanel p{};
     p.ev = ev; p.pos = pos; p.half = half; p.col = col; p.mat = mat; p.roll = roll;
+    p.yaw0 = yaw0; p.pitch0 = pitch0;
     gHangarPanels.push_back(p);
   };
   int pieceId = 0;
-  // Shred a wall into irregular cladding pieces: jittered columns and rows,
-  // overlap so no gap opens, random tilt and uneven tint. Big slabs would read
-  // as boxes when they fly; these small shards tumble like torn steel sheet.
+  // Shred a wall into ragged cladding shards: every row and every cell has its
+  // own random size, depth, colour and slight tilt in and out of the wall
+  // plane, so the facade reads as a jumble of torn plates instead of a grid.
   auto shredWall = [&](int ev, const Vec3 &c0, const Vec3 &uAxis, const Vec3 &vAxis,
                        const Vec3 &normal, float W, float H, float colW, float rowH,
                        const Vec3 &baseCol, float mat, float thick, bool sideWall,
-                       float rollJitter) {
-    float u = 0.0f;
-    while (u < W - 0.02f) {
-      int ci = ++pieceId;
-      float w = colW * (0.55f + 0.95f * Hash01(ci, 11, ev * 131 + 7));
-      if (u + w > W || W - (u + w) < colW * 0.35f) w = W - u;
-      float v = 0.0f;
-      while (v < H - 0.02f) {
-        int ri = ++pieceId;
-        float h = rowH * (0.55f + 0.95f * Hash01(ri, 17, ev * 131 + 11));
-        if (v + h > H || H - (v + h) < rowH * 0.35f) h = H - v;
-        int id = ci * 97 + ri * 7;
+                       float tilt) {
+    float v = 0.0f;
+    int row = 0;
+    while (v < H - 0.02f) {
+      int ri = ++pieceId;
+      float h = rowH * (0.45f + 1.20f * Hash01(ri, 17, ev * 131 + 11));
+      if (v + h > H || H - (v + h) < rowH * 0.30f) h = H - v;
+      float u = 0.0f;
+      while (u < W - 0.02f) {
+        int ci = ++pieceId;
+        float w = colW * (0.42f + 1.30f * Hash01(ci, 11, ev * 131 + 7 + row * 13));
+        if (u + w > W || W - (u + w) < colW * 0.26f) w = W - u;
+        int id = ci * 97 + ri * 7 + row * 31;
         float r1 = Hash01(id, 23, ev * 131 + 13), r2 = Hash01(id, 29, ev * 131 + 17);
         float r3 = Hash01(id, 31, ev * 131 + 19), r4 = Hash01(id, 37, ev * 131 + 23);
         float r5 = Hash01(id, 41, ev * 131 + 29), r6 = Hash01(id, 43, ev * 131 + 31);
-        Vec3 ctr = VAdd(VAdd(c0, VScale(uAxis, u + w * 0.5f + (r1 - 0.5f) * 0.12f)),
-                        VScale(vAxis, v * 0.0f + v + h * 0.5f + (r2 - 0.5f) * 0.12f));
-        float tk = thick * (0.60f + 0.70f * r3);
+        // Each plate is its own size and shifts off the cell centre, so edges
+        // stagger over their neighbours instead of lining up in rows.
+        float pw = w * (1.22f + 0.35f * r1);
+        float ph = h * (1.18f + 0.36f * r2);
+        Vec3 ctr = VAdd(VAdd(c0, VScale(uAxis, u + w * 0.5f + (r1 - 0.5f) * 0.16f * w)),
+                        VScale(vAxis, v + h * 0.5f + (r2 - 0.5f) * 0.14f * h));
+        float tk = thick * (0.55f + 0.45f * r3);
         ctr = VAdd(ctr, VScale(normal, tk + thick * (r4 - 0.5f) * 0.9f));
-        Vec3 col = VScale(baseCol, 0.68f + 0.58f * r5);
-        col.x *= 0.92f + 0.18f * r6;
-        col.y *= 0.94f + 0.14f * r1;
-        col.z *= 0.94f + 0.14f * r2;
-        Vec3 half = sideWall ? V3(tk, h * 0.5f * 1.06f, w * 0.5f * 1.06f)
-                             : V3(w * 0.5f * 1.06f, h * 0.5f * 1.06f, tk);
-        add(ev, ctr, half, col, mat, (r6 - 0.5f) * rollJitter);
-        v += h;
+        Vec3 col = VScale(baseCol, 0.72f + 0.50f * r5);
+        col.x *= 0.88f + 0.24f * r6;
+        col.y *= 0.92f + 0.18f * r1;
+        col.z *= 0.92f + 0.18f * r2;
+        if (r6 > 0.86f) col = VMix(col, V3(0.115f, 0.082f, 0.060f), 0.60f);
+        else if (r6 < 0.10f) col = VScale(col, 0.70f);
+        Vec3 half = sideWall ? V3(tk, ph * 0.5f, pw * 0.5f)
+                             : V3(pw * 0.5f, ph * 0.5f, tk);
+        float inJit = (r6 - 0.5f) * tilt;
+        float outJit = (r4 - 0.5f) * tilt * 0.8f;
+        float yawJit = (r1 - 0.5f) * tilt * 0.9f;
+        if (sideWall)
+          add(ev, ctr, half, col, mat, outJit, yawJit, inJit);
+        else
+          add(ev, ctr, half, col, mat, inJit, yawJit, outJit);
+        u += w;
       }
-      u += w;
+      v += h;
+      row++;
     }
   };
-  // Roof plate shredder: random plates across both gable slopes.
+  // Roof plate shredder: ragged plates across both gable slopes, each nudged
+  // off the slope in its own direction so the roof never reads as a grid.
   auto shredRoof = [&](int ev, float cx, float cz, float ridgeY, float eaveY, float run,
                        float slabHZ, const Vec3 &baseCol, float thick) {
     float rise = ridgeY - eaveY;
@@ -1163,32 +1182,38 @@ static void BuildHangarPanels() {
       float cr = std::cos(baseRoll), sr = std::sin(baseRoll);
       float midX = cx + (float)s * run * 0.5f, midY = 0.5f * (ridgeY + eaveY);
       float nrx = -sr, nry = cr;
-      float u = -L * 0.5f;
-      while (u < L * 0.5f - 0.02f) {
-        int ci = ++pieceId;
-        float w = 1.55f * (0.55f + 0.95f * Hash01(ci, 51, 700 + ev * 17));
-        if (u + w > L * 0.5f || L * 0.5f - (u + w) < 0.45f) w = L * 0.5f - u;
-        float v = cz - slabHZ;
-        while (v < cz + slabHZ - 0.02f) {
-          int ri = ++pieceId;
-          float h = 2.05f * (0.55f + 0.95f * Hash01(ri, 57, 720 + ev * 17));
-          if (v + h > cz + slabHZ || cz + slabHZ - (v + h) < 0.6f) h = cz + slabHZ - v;
-          int id = ci * 89 + ri * 13;
+      float lz = cz - slabHZ;
+      int row = 0;
+      while (lz < cz + slabHZ - 0.02f) {
+        int ri = ++pieceId;
+        float h = 1.95f * (0.45f + 1.20f * Hash01(ri, 57, 720 + ev * 17));
+        if (lz + h > cz + slabHZ || cz + slabHZ - (lz + h) < 0.55f) h = cz + slabHZ - lz;
+        float lx = -L * 0.5f;
+        while (lx < L * 0.5f - 0.02f) {
+          int ci = ++pieceId;
+          float w = 1.50f * (0.42f + 1.30f * Hash01(ci, 51, 700 + ev * 17 + row * 19));
+          if (lx + w > L * 0.5f || L * 0.5f - (lx + w) < 0.40f) w = L * 0.5f - lx;
+          int id = ci * 89 + ri * 13 + row * 29;
           float r1 = Hash01(id, 61, 733), r2 = Hash01(id, 67, 741), r3 = Hash01(id, 71, 757);
           float r4 = Hash01(id, 73, 761), r5 = Hash01(id, 79, 773);
-          float lx = u + w * 0.5f + (r1 - 0.5f) * 0.10f;
-          float lz = v + h * 0.5f + (r2 - 0.5f) * 0.10f;
-          float tk = thick * (0.60f + 0.70f * r3);
+          float pw = w * (1.22f + 0.35f * r1);
+          float ph = h * (1.18f + 0.36f * r2);
+          float px = lx + w * 0.5f + (r1 - 0.5f) * 0.16f * w;
+          float pz = lz + h * 0.5f + (r2 - 0.5f) * 0.14f * h;
+          float tk = thick * (0.55f + 0.45f * r3);
           float lift = tk + thick * (r4 - 0.5f) * 0.8f;
-          Vec3 ctr{midX + cr * lx + nrx * lift, midY + sr * lx + nry * lift, lz};
-          Vec3 col = VScale(baseCol, 0.64f + 0.62f * r5);
-          col.x *= 0.92f + 0.16f * r1;
-          col.z *= 0.94f + 0.12f * r2;
-          add(ev, ctr, V3(w * 0.5f * 1.07f, tk, h * 0.5f * 1.07f),
-              col, 1.0f, baseRoll + (r5 - 0.5f) * 0.06f);
-          v += h;
+          Vec3 ctr{midX + cr * px + nrx * lift, midY + sr * px + nry * lift, pz};
+          Vec3 col = VScale(baseCol, 0.68f + 0.55f * r5);
+          col.x *= 0.88f + 0.22f * r1;
+          col.z *= 0.92f + 0.16f * r2;
+          if (r5 > 0.87f) col = VMix(col, V3(0.17f, 0.11f, 0.07f), 0.55f);
+          add(ev, ctr, V3(pw * 0.5f, tk, ph * 0.5f),
+              col, 1.0f, baseRoll + (r5 - 0.5f) * 0.12f,
+              (r2 - 0.5f) * 0.14f, (r1 - 0.5f) * 0.10f);
+          lx += w;
         }
-        u += w;
+        lz += h;
+        row++;
       }
     }
   };
@@ -1207,7 +1232,7 @@ static void BuildHangarPanels() {
     shredWall(ev, V3(cx + hx, 0.0f, cz + hz), V3(0, 0, -1), V3(0, 1, 0), V3(1, 0, 0),
               2.0f * hz, hh, 2.05f, 1.70f, wallCol, 1.0f, T, true, 0.020f);
     shredWall(ev, V3(cx - 5.6f, 0.10f, cz + hz + 0.24f), V3(1, 0, 0), V3(0, 1, 0), V3(0, 0, 1),
-              11.2f, 7.3f, 1.40f, 1.50f, darkMetal, 2.0f, 0.16f, false, 0.040f);
+              11.2f, 7.3f, 1.40f, 1.50f, darkMetal, 2.0f, 0.12f, false, 0.040f);
     for (int i = 0; i < 6; i++) {
       float h = Hash01(i, 91, 781);
       float x = cx - hx * 0.72f + ((float)i + 0.5f) * (2.0f * hx * 0.72f / 6.0f);
@@ -1215,7 +1240,7 @@ static void BuildHangarPanels() {
           V3(hx * 0.72f / 6.0f * 1.04f, 0.21f * (0.8f + 0.4f * h), 0.10f),
           VScale(redCol, 0.85f + 0.30f * h), 8.0f, (h - 0.5f) * 0.06f);
     }
-    shredRoof(ev, cx, cz, hh + 3.9f, hh - 0.15f, hx + 0.55f, hz + 0.75f, roofCol, 0.26f);
+    shredRoof(ev, cx, cz, hh + 3.9f, hh - 0.15f, hx + 0.55f, hz + 0.75f, roofCol, 0.14f);
   }
   // Hangar B (right-back): blast 2 clips its left-front corner at t = 20.2 s,
   // then the huge blast at t = 25.0 s tears down every remaining piece.
@@ -1231,7 +1256,7 @@ static void BuildHangarPanels() {
     shredWall(ev, V3(cx + hx, 0.0f, cz + hz), V3(0, 0, -1), V3(0, 1, 0), V3(1, 0, 0),
               2.0f * hz, hh, 2.00f, 1.65f, wallCol, 1.0f, T, true, 0.020f);
     shredWall(ev, V3(cx - 4.8f, 0.10f, cz + hz + 0.24f), V3(1, 0, 0), V3(0, 1, 0), V3(0, 0, 1),
-              9.6f, 6.6f, 1.35f, 1.45f, darkMetal, 2.0f, 0.16f, false, 0.040f);
+              9.6f, 6.6f, 1.35f, 1.45f, darkMetal, 2.0f, 0.12f, false, 0.040f);
     for (int i = 0; i < 5; i++) {
       float h = Hash01(i, 93, 783);
       float x = cx - hx * 0.70f + ((float)i + 0.5f) * (2.0f * hx * 0.70f / 5.0f);
@@ -1239,7 +1264,7 @@ static void BuildHangarPanels() {
           V3(hx * 0.70f / 5.0f * 1.04f, 0.20f * (0.8f + 0.4f * h), 0.10f),
           VScale(redCol, 0.85f + 0.30f * h), 8.0f, (h - 0.5f) * 0.06f);
     }
-    shredRoof(ev, cx, cz, hh + 3.3f, hh - 0.15f, hx + 0.55f, hz + 0.65f, roofCol, 0.26f);
+    shredRoof(ev, cx, cz, hh + 3.3f, hh - 0.15f, hx + 0.55f, hz + 0.65f, roofCol, 0.14f);
   }
   // Blast response: the shock from each nearby impact tears loose only the
   // panels it reaches. Hangar B's remaining shell is torn down whole by the
@@ -1249,7 +1274,7 @@ static void BuildHangarPanels() {
     const Explosion &part = kExplosions[p.ev];
     Vec3 dp = VSub(p.pos, part.pos);
     float distPart = VLen(dp);
-    float partR = (p.ev == 1) ? 19.0f : 17.0f;
+    float partR = (p.ev == 1) ? 15.5f : 17.0f;
     int pickEv = -1;
     if (distPart < partR) pickEv = p.ev;
     else if (p.ev == 2) pickEv = kBigBlast;
@@ -1266,7 +1291,8 @@ static void BuildHangarPanels() {
     Vec3 tangH{-d.z, 0.0f, d.x};
     float tl = std::sqrt(tangH.x * tangH.x + tangH.z * tangH.z);
     Vec3 tang = tl > 1e-3f ? VScale(tangH, 1.0f / tl) : V3(1.0f, 0.0f, 0.0f);
-    float speed = big ? (8.5f + 8.0f * h1) : (3.0f + 3.8f * h1);
+    float speed = big ? (8.5f + 8.0f * h1)
+                      : (2.4f + 2.6f * h1) * (0.6f + 0.4f * ex.strength);
     p.vel = VAdd(VScale(dn, speed * radial * (0.65f + 0.5f * h4)),
                  VAdd(V3(0.0f, (big ? 3.5f + 5.5f * h2 : 1.0f + 2.4f * h2) * radial, 0.0f),
                       VScale(tang, (h3 - 0.5f) * speed * 0.8f * radial)));
@@ -1291,7 +1317,7 @@ static void BuildHangarPanels() {
 static void PanelMatrix(const HangarPanel &p, float t, Mat4 &out) {
   float age = t - p.breakT;
   if (age <= 0.0f) {
-    out = MakeModel(p.pos, 0.0f, 0.0f, p.roll, VScale(p.half, 2.0f));
+    out = MakeModel(p.pos, p.yaw0, p.pitch0, p.roll, VScale(p.half, 2.0f));
     return;
   }
   float airAge = std::fmin(age, p.landT);
@@ -1302,7 +1328,7 @@ static void PanelMatrix(const HangarPanel &p, float t, Mat4 &out) {
     float floorY = TerrainHeight(pos.x, pos.z);
     if (pos.y < floorY) pos.y = floorY;
   }
-  out = MakeModel(pos, p.angVel.y * airAge, p.angVel.x * airAge,
+  out = MakeModel(pos, p.yaw0 + p.angVel.y * airAge, p.pitch0 + p.angVel.x * airAge,
                   p.roll + p.angVel.z * airAge, VScale(p.half, 2.0f));
 }
 
@@ -1343,7 +1369,7 @@ static void GatherDynamicCubes(float t, std::vector<float> &cubeRec) {
       Vec3 v0{std::cos(ang) * horiz, (5.0f + s3 * 12.0f) * boost, std::sin(ang) * horiz};
       Vec3 p = VAdd(VAdd(kExplosions[e].pos, V3(0, 0.5f, 0)),
                     VAdd(VScale(v0, age), V3(0, -4.9f * age * age, 0)));
-      float s = 0.16f + s2 * 0.34f;
+      float s = 0.10f + s2 * 0.30f;
       // Ballistic flight until the chunk hits the snow, then it lies still.
       // A small bounce settles it, and snow slowly buries it over 6 s.
       float tRest = age;
@@ -1382,8 +1408,12 @@ static void GatherDynamicCubes(float t, std::vector<float> &cubeRec) {
       p.y -= s * 0.45f * bury;
       float spin = std::fmin(age, tRest);
       Mat4 m = MakeModel(p, spin * (2.0f + 4.0f * s1), spin * (1.5f + 3.0f * s3),
-                         spin * (1.0f + 2.0f * s2), V3(s, s * (0.6f + 0.6f * s3), s));
-      Vec3 col = (k % 3 == 0) ? V3(0.24f, 0.25f, 0.27f) : V3(0.055f, 0.058f, 0.064f);
+                         spin * (1.0f + 2.0f * s2),
+                         V3(s * (0.75f + 0.7f * s1), s * (0.35f + 0.55f * s3),
+                            s * (0.6f + 0.8f * s2)));
+      Vec3 col = (k % 3 == 0) ? V3(0.22f, 0.23f, 0.25f) : V3(0.055f, 0.058f, 0.064f);
+      if (k % 7 == 0) col = V3(0.16f, 0.10f, 0.065f);
+      col = VScale(col, 0.78f + 0.50f * s1);
       col = VMix(col, V3(0.55f, 0.60f, 0.68f), SmoothStepF(3.6f, 6.0f, age) * 0.45f);
       (void)h;
       PushCubeRecord(cubeRec, m, col, (k % 3 == 0) ? 6.0f : 2.0f);
@@ -1788,8 +1818,9 @@ static void GatherSmokeAndFx(float t, const Vec3 &eye, std::vector<SmokeInst> &s
     float age = t - kExplosions[e].t;
     if (age < 0.0f || age > 8.5f) continue;
     bool huge = (e == kBigBlast);
-    int puffCount = huge ? 110 : 50;
+    int puffCount = huge ? 110 : (e == 1 ? 84 : 50);
     float boost = huge ? 1.75f : 1.0f;
+    float column = (e == 1) ? 1.75f : 1.0f;
     float strengthSize = 0.80f + 0.20f * kExplosions[e].strength;
     for (int k = 0; k < puffCount; k++) {
       float s1 = Hash01(e * 71 + k, 29, 401);
@@ -1797,11 +1828,11 @@ static void GatherSmokeAndFx(float t, const Vec3 &eye, std::vector<SmokeInst> &s
       float s3 = Hash01(e * 71 + k, 37, 403);
       float s4 = Hash01(e * 71 + k, 41, 404);
       Vec3 base = kExplosions[e].pos;
-      Vec3 vel{(s1 - 0.5f) * 7.2f * boost, (1.8f + s2 * 4.6f) * boost, (s3 - 0.5f) * 7.2f * boost};
+      Vec3 vel{(s1 - 0.5f) * 7.2f * boost, (1.8f + s2 * 4.6f) * boost * column, (s3 - 0.5f) * 7.2f * boost};
       Vec3 wind{3.2f, 0.12f, 1.0f};
       Vec3 p = VAdd(base, VScale(vel, std::fmin(age, 2.6f)));
       p = VAdd(p, VScale(wind, age * 0.62f));
-      p.y += age * (1.05f + 0.45f * s1) * (huge ? 1.25f : 1.0f);
+      p.y += age * (1.05f + 0.45f * s1) * (0.65f + 0.45f * kExplosions[e].strength);
       p.x += std::sin(s3 * 11.0f + age * 0.6f) * age * 0.55f * boost;
       p.z += std::cos(s1 * 9.0f + age * 0.5f) * age * 0.55f * boost;
       float fadeStart = 4.6f + s2 * 1.6f;
@@ -1849,7 +1880,7 @@ static void GatherSmokeAndFx(float t, const Vec3 &eye, std::vector<SmokeInst> &s
     if (age >= 0.0f && age < 4.0f) {
       float fade = 1.0f - SmoothStepF(1.00f, 2.9f, age);
       bool huge = (e == kBigBlast);
-      int fireCount = huge ? 12 : 5;
+      int fireCount = huge ? 12 : (e == 1 ? 16 : 5);
       float boost = huge ? 1.7f : 1.0f;
       float strengthRad = 0.75f + 0.25f * kExplosions[e].strength;
       float strengthSize = 0.55f + 0.45f * kExplosions[e].strength;
@@ -1861,13 +1892,18 @@ static void GatherSmokeAndFx(float t, const Vec3 &eye, std::vector<SmokeInst> &s
         float ang = s1 * 6.2831853f;
         float rad = (0.75f + 1.30f * s2) * (0.55f + age * 1.0f) * boost * strengthRad;
         Vec3 wind{2.0f, 0.0f, 0.7f};
+        // The left-hangar blast is born inside the building: its fire starts
+        // at mid-height and climbs fast through the roof.
+        float fireBaseY = (e == 1) ? 3.0f : 0.90f;
+        float fireRise = (e == 1) ? 2.6f : 1.0f;
         FxInst f;
         f.center = VAdd(kExplosions[e].pos,
-                        VAdd(V3(std::cos(ang) * rad, 0.90f + age * (1.5f + 1.2f * s3) + s2 * 1.0f,
+                        VAdd(V3(std::cos(ang) * rad,
+                                fireBaseY + age * (1.5f + 1.2f * s3) * fireRise + s2 * 1.2f,
                                 std::sin(ang) * rad),
                              VScale(wind, age * 0.45f)));
         f.size = (2.1f + age * 3.6f) * (0.60f + 0.42f * s2) *
-                 strengthSize * (huge ? 1.45f : 1.0f);
+                 strengthSize * (huge ? 1.45f : 1.0f) * (e == 1 ? 1.35f : 1.0f);
         f.rot = s3 * 6.2831853f + age * (0.55f + s1 * 0.7f);
         f.alpha = fade * (0.58f + 0.25f * s1);
         f.seed = s1;
@@ -1875,16 +1911,41 @@ static void GatherSmokeAndFx(float t, const Vec3 &eye, std::vector<SmokeInst> &s
         f.tint = V3(1.0f, 0.74f + 0.12f * s2, 0.42f + 0.12f * s3);
         fx.push_back(f);
       }
-      if (age < 0.42f) {
+      // The left-hangar blast holds a long, big core flash in the middle of
+      // the building, then a tall flame column climbs out through the roof.
+      float flashDur = (e == 1) ? 0.80f : 0.42f;
+      if (age < flashDur) {
         FxInst c;
-        c.center = VAdd(kExplosions[e].pos, V3(0.0f, 1.2f + age * 1.2f, 0.0f));
-        c.size = (1.8f + age * 4.5f) * (0.6f + 0.4f * kExplosions[e].strength) * (huge ? 1.6f : 1.0f);
+        float flashY = (e == 1) ? 3.2f + age * 4.0f : 1.2f + age * 1.2f;
+        c.center = VAdd(kExplosions[e].pos, V3(0.0f, flashY, 0.0f));
+        c.size = ((e == 1 ? 3.2f : 1.8f) + age * (e == 1 ? 6.5f : 4.5f)) *
+                 (0.6f + 0.4f * kExplosions[e].strength) * (huge ? 1.6f : 1.0f);
         c.rot = 0.3f + age * 0.4f;
-        c.alpha = std::pow(1.0f - age / 0.42f, 2.6f) * 0.55f;
+        c.alpha = std::pow(1.0f - age / flashDur, 2.6f) * 0.55f;
         c.seed = 0.73f;
         c.kind = 0.0f;
         c.tint = V3(1.0f, 0.88f, 0.68f);
         fx.push_back(c);
+      }
+      if (e == 1 && fade > 0.001f) {
+        for (int k = 0; k < 5; k++) {
+          float sk = Hash01(23 + k, 17, 521);
+          float sk2 = Hash01(23 + k, 19, 522);
+          FxInst f;
+          float ang = sk * 6.2831853f;
+          float rad = 1.2f + 1.8f * sk2;
+          f.center = VAdd(kExplosions[e].pos,
+                          V3(std::cos(ang) * rad,
+                             2.6f + age * (4.2f + 1.2f * sk) + (float)k * 0.9f,
+                             std::sin(ang) * rad));
+          f.size = (2.6f + age * 3.4f) * (0.80f + 0.30f * sk2);
+          f.rot = sk * 6.2831853f + age * (0.45f + 0.5f * sk);
+          f.alpha = fade * (0.50f + 0.24f * sk);
+          f.seed = sk2;
+          f.kind = 0.0f;
+          f.tint = V3(1.0f, 0.72f + 0.14f * sk, 0.40f + 0.10f * sk2);
+          fx.push_back(f);
+        }
       }
       float shockAge = age;
       if (shockAge < 0.95f) {
@@ -1899,7 +1960,7 @@ static void GatherSmokeAndFx(float t, const Vec3 &eye, std::vector<SmokeInst> &s
         fx.push_back(s);
       }
       if (age < 2.9f) {
-        int emberCount = (e == kBigBlast) ? 80 : (e == 1 ? 60 : 40);
+        int emberCount = (e == kBigBlast) ? 80 : (e == 1 ? 70 : 40);
         for (int k = 0; k < emberCount; k++) {
           float s1 = Hash01(e * 53 + k, 3, 601);
           float s2 = Hash01(e * 53 + k, 5, 602);

@@ -199,8 +199,9 @@ snowy mountain airbase in a heavy blizzard, sweeps past a fuel depot, hangars, c
 station and a pine forest.
 Explosions fire white-hot flashes, rolling fireballs, dark grey smoke columns, snow kick-up, embers, debris
 and expanding shock fronts; smoke grenades lay billowing grey clouds that drift with the wind. Each
-hangar is built from hundreds of small, randomly sized and tilted cladding pieces. A nearby blast
-tears off only the pieces it reaches and throws up dry grey dust; one huge explosion rips down every
+hangar is built from hundreds of small, randomly sized, tilted and tinted cladding pieces. A blast
+inside the left hangar fills it with fire that rises through the roof and tears off only the plates
+it reaches, throwing up dry grey dust; one huge explosion rips down every
 remaining piece of the right-back hangar and throws a fireball and smoke column far larger than the
 rest. All
 surfaces use procedural PBR snow, rock, painted metal, concrete and glass with a dynamic 2048 sun
