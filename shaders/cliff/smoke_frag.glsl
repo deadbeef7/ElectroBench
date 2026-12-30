@@ -86,9 +86,13 @@ void main() {
         albedo *= mix(0.78, 1.08, edge);
         albedo = mix(albedo, vec3(0.018, 0.016, 0.014), (1.0 - edge) * 0.55);
         rough = 0.98;
-    } else if (vKind >= 1.5) {
+    } else if (vKind > 1.5 && vKind < 2.5) {
         // Snow kicked up by the blast front.
         albedo = mix(albedo, vec3(0.88, 0.93, 1.0), 0.55);
+    } else if (vKind > 2.5) {
+        // Concrete and cladding dust torn off a building: dry, warm grey.
+        albedo *= 0.76 + 0.36 * n;
+        albedo *= mix(0.86, 1.12, edge);
     } else {
         // Smoke grenade: pale billows with darker hollows.
         albedo *= 0.76 + 0.22 * n;

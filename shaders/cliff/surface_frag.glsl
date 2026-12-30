@@ -143,15 +143,17 @@ void main() {
         albedo *= 1.0 + rockMask * ((bed - 0.5) * 0.8 - crevice * 0.35 * detailFade);
         albedo = mix(albedo, snowCol * 0.85, rockMask * ledge * 0.7 * detailFade);
         // Explosion scorch marks on the ground.
-        vec2 scorchPos[8];
+        vec2 scorchPos[9];
         scorchPos[0] = vec2(48.0, -8.0); scorchPos[1] = vec2(-25.5, -24.0);
         scorchPos[2] = vec2(21.5, -28.0); scorchPos[3] = vec2(52.0, 2.0);
         scorchPos[4] = vec2(-46.0, -48.0); scorchPos[5] = vec2(-10.0, 30.0);
         scorchPos[6] = vec2(11.0, 61.0); scorchPos[7] = vec2(-6.0, 87.0);
-        float scorchT[8];
+        scorchPos[8] = vec2(34.0, -36.0);
+        float scorchT[9];
         scorchT[0]=11.2;scorchT[1]=15.6;scorchT[2]=20.2;scorchT[3]=24.2;
         scorchT[4]=28.6;scorchT[5]=33.2;scorchT[6]=38.8;scorchT[7]=43.2;
-        for (int i=0;i<8;i++){
+        scorchT[8]=25.0;
+        for (int i=0;i<9;i++){
             float age = uTime - scorchT[i];
             if (age < 0.0) continue;
             float r = distance(vWorld.xz, scorchPos[i]);
@@ -236,23 +238,40 @@ void main() {
         rough = 0.96;
         snowAccum = 0.35;
     } else if (mat < 10.5) {
-        albedo = vColor.rgb * (0.70 + 0.42 * n2);
-        rough = 0.94;
+        // Pine bark: furrowed vertical ridges and corky plates with lichen,
+        // built the same way as the scene 3 street trees.
+        float hcoord = vWorld.x + vWorld.z * 1.31 + vSeed * 2.7;
+        float warp = vnoise(vec2(hcoord * 1.9, vWorld.y * 0.55));
+        float along = vWorld.y * 1.05 + warp * 1.6;
+        float ridge = vnoise(vec2(hcoord * 7.5 + warp * 2.2, along));
+        float plate = vnoise(vec2(hcoord * 3.1 + warp, vWorld.y * 1.7 + 4.0));
+        float furrow = 1.0 - smoothstep(0.0, 0.16, abs(ridge - 0.5));
+        float gRidge = 1.0 - smoothstep(0.10, 0.40, foot * 7.5);
+        albedo = vColor.rgb * (0.80 + 0.34 * plate);
+        albedo *= mix(1.0, 0.84 + 0.34 * ridge, gRidge * 0.9 + 0.1);
+        albedo *= 1.0 - 0.50 * furrow * gRidge;
+        float lichen = smoothstep(0.62, 0.88, vnoise(vec2(hcoord * 2.7, vWorld.y * 1.35) + 17.0));
+        albedo = mix(albedo, vec3(0.150, 0.158, 0.128), lichen * 0.32);
+        rough = 0.92;
         snowAccum = 0.5;
     } else if (mat < 11.5) {
-        albedo = vColor.rgb * (0.60 + 0.70 * n2);
-        // Bark grain on the lower trunk.
-        float bark = smoothstep(0.45, 0.85, vnoise(vec2(vWorld.x * 14.0 + vWorld.z * 6.0, vWorld.y * 3.0)));
-        albedo *= mix(0.78, 1.05, bark);
-        // Ragged needle clumps: punch gaps so the cones stop reading as solids.
-        float clump = vnoise(vec2((vWorld.x - vWorld.z) * 5.5, vWorld.y * 8.0));
-        float clump2 = vnoise(vec2((vWorld.x + vWorld.z) * 9.0, vWorld.y * 14.0));
-        float nearTree = 1.0 - smoothstep(0.08, 0.30, foot);
-        if ((clump * 0.65 + clump2 * 0.35) * nearTree > 0.74) discard;
-        albedo *= 1.0 + (clump - 0.5) * 1.1 * nearTree;
-        albedo *= 0.88 + 0.24 * clump2 * nearTree;
-        rough = 0.86;
-        snowAccum = 1.0;
+        // Conifer foliage: each bough and needle card carries its own green
+        // tint and a crown-blended shading normal, like the scene 3 trees. The
+        // noise adds clumps, dark pockets inside the crown and sunlit tips.
+        float big = vnoise(vWorld.xz * 0.85 + vec2(vWorld.y * 0.50, 3.1));
+        float mid = vnoise(vWorld.xz * 3.4 + vec2(vWorld.y * 2.1, 7.3));
+        float fine = vnoise(vWorld.xz * 11.0 + vWorld.y * 5.6 + 1.7);
+        float gMid = 1.0 - smoothstep(0.18, 0.55, foot * 3.4);
+        float gFine = 1.0 - smoothstep(0.18, 0.55, foot * 11.0);
+        albedo = vColor.rgb;
+        albedo *= 0.78 + 0.36 * big + 0.26 * (mid - 0.5) * gMid;
+        float gap = smoothstep(0.30, 0.72, mid);
+        albedo *= mix(0.64, 1.12, gap);
+        albedo *= mix(1.0, 0.78 + 0.50 * fine, gFine);
+        albedo = mix(albedo, albedo * 1.30 + vec3(0.016, 0.020, 0.004),
+                     smoothstep(0.66, 0.95, fine) * 0.40 * gFine);
+        rough = mix(0.62, 0.86, 1.0 - gap) + 0.08 * fine;
+        snowAccum = 0.62;
     } else if (mat < 12.5) {
         // Storage tanks: rolled steel, weld seams, weather streaks and frost.
         float bands = 0.5 + 0.5 * sin(vWorld.y * 4.4 + 0.6);
@@ -284,6 +303,11 @@ void main() {
         rough = 0.35;
         emission = vec3(1.0, 0.72, 0.40) * (3.2 + 2.0 * vEmissive);
         snowAccum = 0.0;
+    } else if (mat < 16.5) {
+        // Snow heaped on pine boughs and the leader spire.
+        albedo = snowCol * (0.90 + 0.16 * n2);
+        rough = 0.58;
+        snowAccum = 1.0;
     } else {
         albedo = vColor.rgb * (0.75 + 0.4 * n2);
         rough = 0.75;
@@ -361,6 +385,13 @@ void main() {
         total += LightSurface(albedo, rough, metal, N, V, L,
                               uLightColor[i] * att, lcol);
         total += lcol;
+    }
+
+    // Thin evergreen needles glow green-gold when the sun is behind them,
+    // the same back-light term the scene 3 foliage uses.
+    if (mat > 10.5 && mat < 11.5) {
+        float leafBack = pow(clamp(dot(-V, uSunDir), 0.0, 1.0), 2.4);
+        total += albedo * uSunColor * leafBack * (0.16 + 0.20 * shadow) * vec3(1.10, 1.06, 0.62);
     }
 
     total += emission;

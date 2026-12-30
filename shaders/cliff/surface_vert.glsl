@@ -36,8 +36,9 @@ void main() {
     vec3 wp = (model * vec4(aPos, 1.0)).xyz;
     vec3 wn = normalize(mat3(model) * aNormal);
 
-    // Layered wind sway on pine trees: trunk stays, tips whip.
-    if (aMat > 10.5) {
+    // Layered wind sway on pine trees: trunk stays, tips whip. Snow cards
+    // (material 16) ride the same sway so they stay on their boughs.
+    if (aMat > 10.5 || (aMat > 15.5 && aMat < 16.5)) {
         float h = clamp(aPos.y / 8.0, 0.0, 1.0);
         float h2 = h * h;
         float ph = aInst.a * 6.2831853 + aPos.y * 0.35;

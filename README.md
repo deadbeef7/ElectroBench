@@ -22,7 +22,7 @@ capture runs (`--screenshot` or `--shot-times`) skip the loading card and warm-u
 | **Scene 1 — Armory of the Abyss** | OpenGL 3.3 core, GLSL 3.30 | **264 MP5s** suspended in a double-helix **helical conveyor core** inside a towering brutalist concrete shaft. |
 | **Scene 2** | OpenGL 3.3 core, pixel-shader workloads | An ocean at dusk (3DMark2001 SE "Pixel Shader" benchmark recreation): a **big rolling sea swell** with tall dark waves and breaking whitecaps, built from a **Phillips-spectrum wave set** with deep-water dispersion, ray-marched **screen-space sea reflections**, and a cloud deck with second-order light transport |
 | **Scene 3** | OpenGL 3.3 core, analytic shaders | A utility corridor with **mixed Japanese utility poles** (spun concrete, steel tube, timber and H-frame pairs), pole transformers, switchgear and a dense wire web, that runs from a **blue afternoon sky with a yellow sun and wind-blown cumulus** down to a **low sun on the horizon** (it sinks along a turning arc but never sets, so the shadows swing round their casters) while the sky turns **orange** and the clouds drift, all under a **physically-based atmosphere** (Rayleigh + Mie, limb-darkened sun disc, billowy cumulus). |
-| **Scene 4 — Cliffhanger** | OpenGL 3.3 core, heavy effects | A snowy mountain airbase in a blizzard: ground-level artillery explosions and dark grey smoke, intact hangars, instanced pine forest with culling and LOD, a GPU-driven snow streak field, a depth-limited volumetric blizzard, dynamic explosion lights, a dynamic sun shadow map with baked ground contact shadows, blast shockwave distortion. |
+| **Scene 4 — Cliffhanger** | OpenGL 3.3 core, heavy effects | A snowy mountain airbase in a blizzard: ground-level artillery explosions and dark grey smoke, hangars built from small shredded cladding pieces that partly tear loose with dust, one huge blast that levels a whole hangar, instanced pine forest built from foliage cards with culling and LOD, a GPU-driven snow streak field, a depth-limited volumetric blizzard, dynamic explosion lights, a dynamic sun shadow map with baked ground contact shadows, blast shockwave distortion. |
 
 # Pause menu and screenshots
 
@@ -198,13 +198,18 @@ Controls : `ESC` or `Space` opens the pause menu; `F12` saves a screenshot.
 snowy mountain airbase in a heavy blizzard, sweeps past a fuel depot, hangars, control tower, radar
 station and a pine forest.
 Explosions fire white-hot flashes, rolling fireballs, dark grey smoke columns, snow kick-up, embers, debris
-and expanding shock fronts; smoke grenades lay billowing grey clouds that drift with the wind. The
-hangars stay intact. All
+and expanding shock fronts; smoke grenades lay billowing grey clouds that drift with the wind. Each
+hangar is built from hundreds of small, randomly sized and tilted cladding pieces. A nearby blast
+tears off only the pieces it reaches and throws up dry grey dust; one huge explosion rips down every
+remaining piece of the right-back hangar and throws a fireball and smoke column far larger than the
+rest. All
 surfaces use procedural PBR snow, rock, painted metal, concrete and glass with a dynamic 2048 sun
 shadow map, baked ground contact shadows and up to 12 dynamic lights.
 The forest uses CPU frustum culling and near/far instanced LODs, 56,000 snow streaks (including low blowing snow) are generated on the
-GPU, and a per-frame ray-marched blizzard pass is limited by the scene depth. Snow-laden pines,
-glowing runway lamps, printed hangar cladding, corrugated doors, stained concrete, weathered tanks,
+GPU, and a per-frame ray-marched blizzard pass is limited by the scene depth. Snow-laden pines are
+built like the scene 3 trees: a bark trunk and limbs, hundreds of small foliage cards with
+crown-bent normals, a dark inner mass and snow cards resting on the boughs. Glowing runway lamps,
+printed hangar cladding, corrugated doors, stained concrete, weathered tanks,
 slush-covered tarmac and burning wreckage add surface and motion detail. A final detail: each scene's results card is
 shown for 8 seconds.
 
