@@ -214,7 +214,10 @@ ambient occlusion and ray-marched screen-space reflections on snow, ice, wet tar
 chromatic aberration, lens ghosts, vignette, film grain, motion blur and blast shock-wave
 distortion. The ray-marched blizzard pass samples the sun shadow map for volumetric light
 shafts and scatters explosion light, snow and smoke use Henyey-Greenstein phase, and smoke
-billboards fade against the opaque depth as soft particles.
+billboards fade against the opaque depth as soft particles. Explosion fireballs shade a
+blackbody emission ramp (deep red soot glow to white-hot core) with a fake-volume profile
+and eroded flame edges, ember flecks, shock-ring refraction and a heat-haze shimmer over
+each fireball.
 The forest uses CPU frustum culling and near/far instanced LODs, 56,000 snow streaks (including low blowing snow) are generated on the
 GPU, and a per-frame ray-marched blizzard pass is limited by the scene depth. Snow-laden pines are
 built like the scene 3 trees: a bark trunk and limbs, hundreds of small foliage cards with

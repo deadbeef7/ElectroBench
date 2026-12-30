@@ -2572,6 +2572,28 @@ static void RenderScene() {
     settings.shock[s][2] = 0.06f + age * 0.92f;
     settings.shock[s][3] = (1.0f - age / 0.55f) * 0.045f * kExplosions[e].strength;
   }
+  // Heat haze: rising hot air over each fireball shimmers the frame.
+  settings.heatCount = 0;
+  for (int e = 0; e < kExplosionCount && settings.heatCount < 8; e++) {
+    float age = t - kExplosions[e].t;
+    if (age < 0.0f || age > 2.8f) continue;
+    Vec3 wp = VAdd(kExplosions[e].pos, V3(0.0f, 1.8f, 0.0f));
+    float x = vp[0] * wp.x + vp[4] * wp.y + vp[8] * wp.z + vp[12];
+    float y = vp[1] * wp.x + vp[5] * wp.y + vp[9] * wp.z + vp[13];
+    float w = vp[3] * wp.x + vp[7] * wp.y + vp[11] * wp.z + vp[15];
+    if (w <= 0.001f) continue;
+    float u = (x / w) * 0.5f + 0.5f;
+    float v = (y / w) * 0.5f + 0.5f;
+    if (u < -0.35f || u > 1.35f || v < -0.35f || v > 1.35f) continue;
+    float rise = std::min(age / 0.12f, 1.0f);
+    float fadeH = 1.0f - age / 2.8f;
+    int h = settings.heatCount++;
+    settings.heat[h][0] = u;
+    settings.heat[h][1] = v + age * 0.015f;
+    settings.heat[h][2] = 0.085f + age * 0.055f;
+    settings.heat[h][3] = rise * fadeH * fadeH * 0.0030f *
+                          (0.65f + 0.35f * kExplosions[e].strength);
+  }
 
   // Ray-marched screen-space ambient occlusion and reflections.
   settings.ssao = 1;

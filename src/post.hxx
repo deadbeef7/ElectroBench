@@ -150,6 +150,8 @@ uniform float uFlare;
 uniform float uAspect;
 uniform int   uShockCount;
 uniform vec4  uShock[8];     // centre uv, radius (uv y units), strength
+uniform int   uHeatCount;
+uniform vec4  uHeat[8];      // fire centre uv, radius, heat-shimmer strength
 uniform vec2  uMotionBlur;  // screen-space blur offset at frame edge
 
 // ACES filmic RRT+ODT fit (Stephen Hill): linear sRGB in, display-referred
@@ -225,6 +227,26 @@ void main() {
             float rq = (d - rad) / w;
             float ring = exp(-rq * rq);
             sampleUv += (dv / d) * ring * str * vec2(1.0 / uAspect, 1.0);
+        }
+    }
+
+    // Heat haze: rising hot air over a fireball bends the image in a shimmering
+    // way. Two counter-moving sine waves perturb the sample along the radial
+    // and screen directions, falling off away from each fire.
+    if (uHeatCount > 0) {
+        for (int i = 0; i < uHeatCount; i++) {
+            vec2 c = uHeat[i].xy;
+            float rad = max(uHeat[i].z, 0.01);
+            float str = uHeat[i].w;
+            vec2 dv = uv - c;
+            dv.x *= uAspect;
+            float d = length(dv) + 1e-5;
+            float m = exp(-(d / rad) * (d / rad)) * str;
+            vec2 n = vec2(sin(uv.y * 44.0 + uTime * 13.0 + c.x * 17.0),
+                          sin(uv.x * 47.0 - uTime * 12.0 + c.y * 13.0));
+            vec2 wob = normalize(vec2(sin(d * 48.0 - uTime * 11.0 + c.x * 9.0),
+                                      cos(d * 41.0 - uTime * 9.0 + c.y * 7.0)));
+            sampleUv += ((dv / d).x * vec2(1.0 / uAspect, 1.0) * 0.55 + n * 0.45) * wob * m;
         }
     }
 
@@ -459,6 +481,8 @@ struct Settings {
   float knee = 0.55f;
   int shockCount = 0;          // 0..8 active blast shock fronts
   float shock[8][4] = {};      // centre uv, radius, strength
+  int heatCount = 0;           // 0..8 active heat-haze sources
+  float heat[8][4] = {};       // centre uv, radius, shimmer strength
   float blurX = 0.0f;          // optional screen-space motion blur vector
   float blurY = 0.0f;
 
@@ -522,6 +546,7 @@ struct Pipeline {
   GLint locFinalGrain = -1, locFinalFlare = -1;
   GLint locFinalAspect = -1, locFinalShockCount = -1, locFinalShock = -1;
   GLint locFinalMotionBlur = -1;
+  GLint locFinalHeatCount = -1, locFinalHeat = -1;
   GLint locPostHdr = -1, locPostDepth = -1, locPostViewProj = -1;
   GLint locPostInvViewProj = -1, locPostEye = -1, locPostRes = -1;
   GLint locPostTime = -1, locPostSsao = -1, locPostSsr = -1;
@@ -817,6 +842,8 @@ inline bool Init(Pipeline &p, int w, int h, int samples = 4) {
   p.locFinalShockCount = glGetUniformLocation(p.progFinal, "uShockCount");
   p.locFinalShock = glGetUniformLocation(p.progFinal, "uShock[0]");
   p.locFinalMotionBlur = glGetUniformLocation(p.progFinal, "uMotionBlur");
+  p.locFinalHeatCount = glGetUniformLocation(p.progFinal, "uHeatCount");
+  p.locFinalHeat = glGetUniformLocation(p.progFinal, "uHeat[0]");
   p.locPostHdr = glGetUniformLocation(p.progPost, "uHdr");
   p.locPostDepth = glGetUniformLocation(p.progPost, "uDepth");
   p.locPostViewProj = glGetUniformLocation(p.progPost, "uViewProj");
@@ -1006,6 +1033,10 @@ inline void End(Pipeline &p, const Settings &s, float timeSeconds) {
   glUniform1i(p.locFinalShockCount, shockCount);
   if (shockCount > 0)
     glUniform4fv(p.locFinalShock, shockCount, &s.shock[0][0]);
+  const int heatCount = s.heatCount < 0 ? 0 : (s.heatCount > 8 ? 8 : s.heatCount);
+  glUniform1i(p.locFinalHeatCount, heatCount);
+  if (heatCount > 0)
+    glUniform4fv(p.locFinalHeat, heatCount, &s.heat[0][0]);
   glUniform2f(p.locFinalMotionBlur, s.blurX, s.blurY);
   glDrawElementsInstanced(GL_TRIANGLES, 3, GL_UNSIGNED_INT, nullptr, 1);
   glBindVertexArray(0);
