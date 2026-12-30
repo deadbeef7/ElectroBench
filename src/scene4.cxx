@@ -392,7 +392,7 @@ struct MeshBuilder {
 struct Explosion { float t; Vec3 pos; float radius; float strength; };
 static const Explosion kExplosions[] = {
     {11.2f, V3(48.0f, 1.0f, -8.0f), 24.0f, 1.25f},
-    {15.6f, V3(-25.5f, 1.0f, -24.0f), 19.0f, 1.00f},
+    {15.6f, V3(-25.5f, 1.0f, -24.0f), 32.0f, 1.85f},
     {20.2f, V3(21.5f, 1.0f, -28.0f), 18.0f, 0.95f},
     {24.2f, V3(52.0f, 1.0f, 2.0f), 24.0f, 1.15f},
     {28.6f, V3(-46.0f, 1.0f, -48.0f), 18.0f, 0.92f},
@@ -427,12 +427,13 @@ static const CamKey kCamKeys[] = {
     {15.0f, V3(4.0f, 6.5f, -24.0f),    V3(-34.0f, 5.0f, -27.0f), 56.0f},
     {20.0f, V3(-16.0f, 7.0f, -14.0f),  V3(38.0f, 5.0f, -14.0f), 54.0f},
     {24.5f, V3(-16.0f, 10.0f, -50.0f), V3(28.0f, 7.0f, -42.0f), 58.0f},
+    // After the huge blast the camera stays over the base and simply turns
+    // to follow each explosion down the runway. It never heads for the cliff.
     {27.6f, V3(-10.0f, 8.0f, -40.0f),  V3(20.0f, 6.0f, -34.0f), 58.0f},
-    {34.0f, V3(4.2f, 4.4f, 28.0f),     V3(2.0f, 2.6f, 46.0f), 64.0f},
-    {38.5f, V3(3.8f, 4.4f, 48.0f),     V3(1.6f, 2.9f, 68.0f), 65.0f},
-    {42.0f, V3(3.0f, 5.5f, 70.0f),     V3(1.0f, 3.8f, 88.0f), 63.0f},
-    {44.0f, V3(2.6f, 7.5f, 84.0f),     V3(0.8f, 3.5f, 95.0f), 60.0f},
-    {45.0f, V3(2.2f, 9.5f, 88.0f),     V3(0.8f, 1.0f, 104.0f), 58.0f},
+    {31.2f, V3(-6.0f, 6.8f, -12.0f),   V3(-4.0f, 3.5f, 20.0f), 60.0f},
+    {34.2f, V3(-6.5f, 6.0f, 12.0f),    V3(-10.0f, 3.0f, 30.0f), 62.0f},
+    {38.8f, V3(-6.0f, 6.0f, 26.0f),    V3(11.0f, 3.0f, 61.0f), 64.0f},
+    {44.8f, V3(-6.5f, 6.8f, 38.0f),    V3(-6.0f, 3.0f, 87.0f), 62.0f},
 };
 static const int kCamKeyCount = (int)(sizeof(kCamKeys) / sizeof(kCamKeys[0]));
 
@@ -1789,6 +1790,7 @@ static void GatherSmokeAndFx(float t, const Vec3 &eye, std::vector<SmokeInst> &s
     bool huge = (e == kBigBlast);
     int puffCount = huge ? 110 : 50;
     float boost = huge ? 1.75f : 1.0f;
+    float strengthSize = 0.80f + 0.20f * kExplosions[e].strength;
     for (int k = 0; k < puffCount; k++) {
       float s1 = Hash01(e * 71 + k, 29, 401);
       float s2 = Hash01(e * 71 + k, 31, 402);
@@ -1805,7 +1807,8 @@ static void GatherSmokeAndFx(float t, const Vec3 &eye, std::vector<SmokeInst> &s
       float fadeStart = 4.6f + s2 * 1.6f;
       SmokeInst si;
       si.center = p;
-      si.size = (1.65f + age * (2.35f + s4 * 1.45f) + (float)(k % 5) * 0.24f) * (huge ? 1.85f : 1.0f);
+      si.size = (1.65f + age * (2.35f + s4 * 1.45f) + (float)(k % 5) * 0.24f) *
+                (huge ? 1.85f : strengthSize);
       si.rot = s3 * 6.2831853f + age * 0.14f * (s1 - 0.5f);
       float puffAlpha = huge ? 0.56f : 0.78f;
       si.alpha = SmoothStepF(0.0f, 0.16f, age) * (1.0f - SmoothStepF(fadeStart, 8.5f, age)) * puffAlpha;
@@ -1844,17 +1847,19 @@ static void GatherSmokeAndFx(float t, const Vec3 &eye, std::vector<SmokeInst> &s
 
     // Fireball, shock front and embers for 4 s after the blast.
     if (age >= 0.0f && age < 4.0f) {
-      float fade = 1.0f - SmoothStepF(0.80f, 2.3f, age);
+      float fade = 1.0f - SmoothStepF(1.00f, 2.9f, age);
       bool huge = (e == kBigBlast);
       int fireCount = huge ? 12 : 5;
       float boost = huge ? 1.7f : 1.0f;
+      float strengthRad = 0.75f + 0.25f * kExplosions[e].strength;
+      float strengthSize = 0.55f + 0.45f * kExplosions[e].strength;
       for (int k = 0; k < fireCount; k++) {
         if (fade <= 0.001f) continue;
         float s1 = Hash01(e * 23 + k, 7, 501);
         float s2 = Hash01(e * 23 + k, 11, 502);
         float s3 = Hash01(e * 23 + k, 13, 503);
         float ang = s1 * 6.2831853f;
-        float rad = (0.75f + 1.30f * s2) * (0.55f + age * 1.0f) * boost;
+        float rad = (0.75f + 1.30f * s2) * (0.55f + age * 1.0f) * boost * strengthRad;
         Vec3 wind{2.0f, 0.0f, 0.7f};
         FxInst f;
         f.center = VAdd(kExplosions[e].pos,
@@ -1862,7 +1867,7 @@ static void GatherSmokeAndFx(float t, const Vec3 &eye, std::vector<SmokeInst> &s
                                 std::sin(ang) * rad),
                              VScale(wind, age * 0.45f)));
         f.size = (2.1f + age * 3.6f) * (0.60f + 0.42f * s2) *
-                 (0.72f + 0.28f * kExplosions[e].strength) * (huge ? 1.45f : 1.0f);
+                 strengthSize * (huge ? 1.45f : 1.0f);
         f.rot = s3 * 6.2831853f + age * (0.55f + s1 * 0.7f);
         f.alpha = fade * (0.58f + 0.25f * s1);
         f.seed = s1;
@@ -1873,7 +1878,7 @@ static void GatherSmokeAndFx(float t, const Vec3 &eye, std::vector<SmokeInst> &s
       if (age < 0.42f) {
         FxInst c;
         c.center = VAdd(kExplosions[e].pos, V3(0.0f, 1.2f + age * 1.2f, 0.0f));
-        c.size = (1.8f + age * 4.5f) * (0.7f + 0.3f * kExplosions[e].strength) * (huge ? 1.6f : 1.0f);
+        c.size = (1.8f + age * 4.5f) * (0.6f + 0.4f * kExplosions[e].strength) * (huge ? 1.6f : 1.0f);
         c.rot = 0.3f + age * 0.4f;
         c.alpha = std::pow(1.0f - age / 0.42f, 2.6f) * 0.55f;
         c.seed = 0.73f;
@@ -1894,7 +1899,7 @@ static void GatherSmokeAndFx(float t, const Vec3 &eye, std::vector<SmokeInst> &s
         fx.push_back(s);
       }
       if (age < 2.9f) {
-        int emberCount = (e == kBigBlast) ? 80 : 40;
+        int emberCount = (e == kBigBlast) ? 80 : (e == 1 ? 60 : 40);
         for (int k = 0; k < emberCount; k++) {
           float s1 = Hash01(e * 53 + k, 3, 601);
           float s2 = Hash01(e * 53 + k, 5, 602);
@@ -1996,7 +2001,7 @@ static void GatherSmokeAndFx(float t, const Vec3 &eye, std::vector<SmokeInst> &s
   // blast cloud never turns the whole frame into a flat colour.
   for (SmokeInst &si : smoke) {
     float d = VLen(VSub(si.center, eye));
-    float k = ClampF((d - si.size * 0.55f) / (si.size * 0.85f + 0.001f), 0.0f, 1.0f);
+    float k = ClampF((d - si.size * 1.15f) / (si.size * 1.25f + 0.001f), 0.0f, 1.0f);
     si.alpha *= k;
   }
 
