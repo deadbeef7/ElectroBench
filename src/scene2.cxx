@@ -1299,8 +1299,8 @@ static void Setup() {
   gPostSettings.flare = 1.0f;
   // Chrome spheres over a dusk sea: focus on the nearest sphere, the far
   // swells and the sky soften; the low sun smears the dirt on the glass.
-  gPostSettings.near = 0.5f;
-  gPostSettings.far = 6000.0f;
+  gPostSettings.nearPlane = 0.5f;
+  gPostSettings.farPlane = 6000.0f;
   gPostSettings.dofFocus = 22.0f;
   gPostSettings.dofStrength = 3.0f;
   gPostSettings.dofFar = 0.28f;

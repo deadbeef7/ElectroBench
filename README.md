@@ -310,16 +310,18 @@ condensation cloud behind the front rather than a drawn ring.
 **Camera.** The scene renders at **4x supersampling (16 samples per pixel)**, filtered down with a
 tent filter. A thin-lens **depth of field** follows the camera's look-at point: distant ridges stay
 legible while flakes within a few metres of the lens open into **bokeh discs** as wide as their circle
-of confusion. Bloom, lens ghosts and **lens dirt** (procedural smudges catching the glare), ACES filmic
+of confusion; the discs scatter the sky and sun, so they glow white instead of reading as grey spots. Fast
+pans and blast shake add a smooth nine-tap **motion blur** along the camera velocity. Bloom, lens ghosts and **lens dirt** (procedural smudges catching the glare), ACES filmic
 tone mapping, an unsharp mask, a cool-lifted grade with slightly reduced saturation, lateral chromatic
 aberration, vignette, grain and dither finish the frame.
 
 **Effects.** Explosion fireballs shade a blackbody emission ramp and stay incandescent for over half a
 second before the soot column rolls out of them; smoke is lit by the captured sky and snow bounce
-through the same spherical harmonics as the surfaces, with soft-particle fades against the scene
-depth. The ray-marched blizzard pass takes 56 exponentially spaced steps through three advected noise
-fields, samples the sun shadow map for volumetric light shafts and scatters explosion light.
-56,000 snow streaks are generated on the GPU. Game-style screen-space techniques run on the resolved
+through the same spherical harmonics as the surfaces, samples the sun shadow map so plumes in a
+building's or ridge's shadow lose direct sun, and fades softly against the scene depth. The
+ray-marched blizzard pass takes 56 exponentially spaced steps through three advected noise fields,
+samples the sun shadow map for volumetric light shafts and scatters explosion light. 56,000 snow
+streaks are generated on the GPU, each flake lit by the sky hue and warmed toward the sun. Game-style screen-space techniques run on the resolved
 HDR frame (ray-marched ambient occlusion and faint screen-space reflections on wet tarmac), followed by
 heat haze over each fire.
 

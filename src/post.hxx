@@ -290,16 +290,23 @@ void main() {
         }
     }
 
-    // Optional scene motion blur: five HDR taps along the camera's velocity.
+    // Optional scene motion blur: a smooth shutter streak along the camera's
+    // velocity. Nine HDR taps with a Gaussian weight give a continuous blur
+    // instead of the discrete ghost copies five equal taps leave on a fast
+    // pan. The weights are constant so capture runs stay deterministic.
     vec3 hdr;
     if (dot(uMotionBlur, uMotionBlur) > 1e-10) {
         hdr = vec3(0.0);
-        for (int i = 0; i < 5; i++) {
-            vec2 su = clamp(sampleUv + uMotionBlur * (float(i) / 4.0 - 0.5),
+        float wsum = 0.0;
+        for (int i = 0; i < 9; i++) {
+            float k = float(i) / 8.0 - 0.5;
+            float w = exp(-k * k * 14.0);
+            vec2 su = clamp(sampleUv + uMotionBlur * k,
                             vec2(0.001), vec2(0.999));
-            hdr += SampleHdr(su, uAberration);
+            hdr += SampleHdr(su, uAberration) * w;
+            wsum += w;
         }
-        hdr /= 5.0;
+        hdr /= wsum;
     } else {
         hdr = SampleHdr(sampleUv, uAberration);
     }
@@ -659,8 +666,8 @@ struct Settings {
   float dofFocus = 12.0f;      // metres
   float dofStrength = 0.0f;    // display pixels
   float dofFar = 0.35f;        // share of dofStrength reached at infinity
-  float near = 0.1f;           // projection near plane, for depth linearisation
-  float far = 100.0f;          // projection far plane
+  float nearPlane = 0.1f;      // projection near plane, for depth linearisation
+  float farPlane = 100.0f;     // projection far plane
 
   // Lens: bloom caught by smudges on the front element (0 = off).
   float lensDirt = 0.0f;
@@ -1187,8 +1194,8 @@ inline void End(Pipeline &p, const Settings &s, float timeSeconds) {
     glUniform1f(p.locPostSsr, s.ssr ? 1.0f : 0.0f);
     glUniform1f(p.locPostSsaoRadius, s.ssaoRadius);
     glUniform1f(p.locPostSsrStrength, s.ssrStrength);
-    glUniform1f(p.locPostNear, s.near);
-    glUniform1f(p.locPostFar, s.far);
+    glUniform1f(p.locPostNear, s.nearPlane);
+    glUniform1f(p.locPostFar, s.farPlane);
     glUniform1f(p.locPostDofFocus, s.dofFocus);
     glUniform1f(p.locPostDofStrength, s.dofStrength);
     glUniform1f(p.locPostDofFar, s.dofFar);

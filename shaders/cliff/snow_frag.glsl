@@ -30,8 +30,15 @@ void main() {
         a = (core + halo) * vAlpha * vDiscFade;
     }
     if (a < 0.004) discard;
-    // Flakes scatter the sky and the sun; the ones toward the light warm up.
-    vec3 col = uSkyAmbient * (0.55 + 0.45 * vSeed) + uSunColor * (0.012 + 0.030 * vSeed);
+    // Ice crystals scatter light strongly and almost diffusely: a flake is
+    // about as bright as the overcast sky behind it (not lit only by ambient),
+    // tinted by the sky hue and warmed toward the sun. This is what keeps the
+    // blizzard readable against bright snow and makes near bokeh discs glow
+    // white instead of reading as grey blotches.
+    vec3 skyHue = uSkyAmbient / max(max(uSkyAmbient.r, uSkyAmbient.g), max(uSkyAmbient.b, 0.0001));
+    vec3 col = skyHue * (0.80 + 0.36 * vSeed);
+    col *= 0.94 + 0.26 * dot(uSunColor, vec3(0.3333));
+    col += uSunColor * (0.010 + 0.032 * vSeed);
     if (uHdrOut < 0.5) col = pow(col / (col + 1.0), vec3(1.0 / 2.2));
     fragColor = vec4(col, a);
 }

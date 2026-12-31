@@ -1680,8 +1680,8 @@ static void Setup() {
   gPostSettings.flare = 0.0f;
   // An armory lit by strips: focus down the hall, a whisper of blur on the
   // nearest girders, and the lens stays clean in the dark.
-  gPostSettings.near = 0.05f;
-  gPostSettings.far = 140.0f;
+  gPostSettings.nearPlane = 0.05f;
+  gPostSettings.farPlane = 140.0f;
   gPostSettings.dofFocus = 9.0f;
   gPostSettings.dofStrength = 2.5f;
   gPostSettings.dofFar = 0.30f;

@@ -4073,8 +4073,8 @@ static void Setup() {
   gPostSettings.flare = 0.30f;
   // A street at sunset: focus a few poles down the road so the nearest pole
   // and the far haze both fall off, the way a 35 mm photo of a street does.
-  gPostSettings.near = 0.1f;
-  gPostSettings.far = 900.0f;
+  gPostSettings.nearPlane = 0.1f;
+  gPostSettings.farPlane = 900.0f;
   gPostSettings.dofFocus = 28.0f;
   gPostSettings.dofStrength = 4.0f;
   gPostSettings.dofFar = 0.30f;

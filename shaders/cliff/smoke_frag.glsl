@@ -31,8 +31,30 @@ uniform vec3 uLightColor[12];
 // everything else instead of a flat ambient colour.
 uniform vec3 uShIrr[9];
 uniform samplerCube uSkyEnv;
+// Sun shadow map: a plume standing in the shadow of a hangar, ridge or tower
+// must lose its direct sun like everything else around it.
+uniform sampler2D uShadowMap;
+uniform mat4 uLightVP;
+uniform float uShadowTexel;
 
 const float PI = 3.14159265359;
+
+float SunVis(vec3 P) {
+    vec4 sc = uLightVP * vec4(P, 1.0);
+    if (sc.w <= 0.0) return 1.0;
+    vec3 q = sc.xyz / sc.w * 0.5 + 0.5;
+    if (q.x < 0.0 || q.x > 1.0 || q.y < 0.0 || q.y > 1.0 || q.z > 1.0) return 1.0;
+    float d = texture(uShadowMap, q.xy).r;
+    float s = smoothstep(0.0, 0.004, q.z - 0.0030 - d);
+    // A small four-tap average softens the shadow edge on big billows.
+    d = texture(uShadowMap, q.xy + vec2(uShadowTexel, 0.0)).r;
+    s += smoothstep(0.0, 0.004, q.z - 0.0030 - d);
+    d = texture(uShadowMap, q.xy + vec2(0.0, uShadowTexel)).r;
+    s += smoothstep(0.0, 0.004, q.z - 0.0030 - d);
+    d = texture(uShadowMap, q.xy + vec2(uShadowTexel, uShadowTexel)).r;
+    s += smoothstep(0.0, 0.004, q.z - 0.0030 - d);
+    return 1.0 - s * 0.25;
+}
 
 vec3 ShIrradiance(vec3 n) {
     const float kA = 0.282095, kB = 0.488603, kC = 1.092548, kD = 0.315392, kE = 0.546274;
@@ -141,12 +163,13 @@ void main() {
     // Sky from above and snow bounce from below, in the right proportion for
     // the lobe's normal; the hollows see less of it than the rims.
     vec3 amb = ShIrradiance(N) / PI;
+    vec3 P = vCenter + (vRight * vLocal.x + vUp * vLocal.y) * vSize * 0.42;
+    float vis = SunVis(P);
     vec3 sunLit = uSunColor * (ndl * 0.20 + wrap * 0.10 + back * (0.14 + rim * 0.22)
                                + hg * 0.85 * (1.0 - dens * 0.40));
+    sunLit *= mix(0.32, 1.0, vis);
     vec3 col = albedo * (amb * (0.60 + 0.40 * cavity) + sunLit * (0.68 + 0.18 * n));
-    col += albedo * uSunColor * back * rim * 0.22;
-
-    vec3 P = vCenter + (vRight * vLocal.x + vUp * vLocal.y) * vSize * 0.42;
+    col += albedo * uSunColor * back * rim * 0.22 * vis;
     for (int i = 0; i < uLightCount; i++) {
         vec3 Lv = uLightPos[i].xyz - P;
         float d2 = dot(Lv, Lv);

@@ -2564,12 +2564,12 @@ static void Setup() {
   gPostSettings.flare = 0.55f;
   gPostSettings.threshold = 1.15f;
   gPostSettings.knee = 0.60f;
-  gPostSettings.near = kNear;
-  gPostSettings.far = kFar;
+  gPostSettings.nearPlane = kNear;
+  gPostSettings.farPlane = kFar;
   // Depth of field: a 35 mm lens at about f/4. The focus plane follows the
   // camera's look-at point; the far blur stays small so the ranges stay legible,
   // while flakes within a couple of metres of the lens bloom into bokeh discs.
-  gPostSettings.dofStrength = 7.0f;
+  gPostSettings.dofStrength = 4.0f;
   gPostSettings.dofFar = 0.30f;
   gPostSettings.lensDirt = 0.55f;
   gPostSettings.saturation = 0.94f;
@@ -3305,6 +3305,14 @@ static void DrawScene(float t, const Vec3 &eye, const Vec3 &target, float fov,
     glUniform1i(gSmokeProg.loc("uDepth"), 2);
     glActiveTexture(GL_TEXTURE0);
     SetLightUniforms(gSmokeProg);
+    // Smoke particles read the sun shadow map: plumes in a hangar's or ridge's
+    // shadow lose direct sun, so billows sit in the scene lighting.
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, gShadowTex);
+    glUniform1i(gSmokeProg.loc("uShadowMap"), 1);
+    glActiveTexture(GL_TEXTURE0);
+    glUniformMatrix4fv(gSmokeProg.loc("uLightVP"), 1, GL_FALSE, gLightVP.data());
+    glUniform1f(gSmokeProg.loc("uShadowTexel"), 1.0f / (float)kShadowSize);
     glBindVertexArray(gSmokeVao);
     glDrawElementsInstanced(GL_TRIANGLES, 6, GL_UNSIGNED_INT, nullptr, (GLsizei)smoke.size());
     glBindVertexArray(0);
@@ -3543,8 +3551,8 @@ static void RenderScene() {
     float u1, vv1, uu0, vv0;
     Project(vp, probe, u1, vv1);
     Project(vp0, probe, uu0, vv0);
-    settings.blurX = ClampF((u1 - uu0) * 0.30f, -0.014f, 0.014f);
-    settings.blurY = ClampF((vv1 - vv0) * 0.30f, -0.014f, 0.014f);
+    settings.blurX = ClampF((u1 - uu0) * 0.30f, -0.009f, 0.009f);
+    settings.blurY = ClampF((vv1 - vv0) * 0.30f, -0.009f, 0.009f);
   }
   // Shock fronts: expanding pressure waves projected from each blast.
   for (int e = 0; e < kExplosionCount && settings.shockCount < 8; e++) {
