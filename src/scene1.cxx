@@ -1678,6 +1678,29 @@ static void Setup() {
   gPostSettings.vignette = 0.30f;
   gPostSettings.grain = 0.018f;
   gPostSettings.flare = 0.0f;
+  // An armory lit by strips: focus down the hall, a whisper of blur on the
+  // nearest girders, and the lens stays clean in the dark.
+  gPostSettings.near = 0.05f;
+  gPostSettings.far = 140.0f;
+  gPostSettings.dofFocus = 9.0f;
+  gPostSettings.dofStrength = 2.5f;
+  gPostSettings.dofFar = 0.30f;
+  gPostSettings.lensDirt = 0.18f;
+  // Photographic finish: 4x supersampling, gentle sharpening, a little dust
+  // on the front element and a thin-lens depth of field, all shared with
+  // scene 4 through the post pipeline (ELECTROBENCH_SSAA=N overrides the
+  // supersampling factor, ELECTROBENCH_NOFX=1 switches the lens effects off).
+  gPost.ssaaScale = 4;
+  gPostSettings.sharpen = 0.26f;
+  gPostSettings.saturation = 0.97f;
+  gPostSettings.contrast = 1.04f;
+  if (const char *s = std::getenv("ELECTROBENCH_SSAA")) {
+    int v = std::atoi(s);
+    if (v >= 1 && v <= 6) gPost.ssaaScale = v;
+  }
+  if (const char *s = std::getenv("ELECTROBENCH_NOFX")) {
+    if (std::atoi(s) != 0) { gPostSettings.dofStrength = 0.0f; gPostSettings.lensDirt = 0.0f; gPostSettings.sharpen = 0.0f; }
+  }
   // Custom 2x SSAA in every scene by default; ELECTROBENCH_MSAA=4 selects
   // hardware MSAA instead.
   int hdrSamples = 0;

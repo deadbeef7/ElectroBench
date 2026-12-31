@@ -254,8 +254,8 @@ void main() {
     // Sunlight scattered through a thin crest toward the eye; strongest when
     // the sun is behind the wave.
     float through = pow(clamp(dot(-V, L), 0.0, 1.0), 3.0);
-    body += vec3(0.020, 0.070, 0.085) * crestTop * (0.22 + 0.78 * through)
-          * (0.35 + 0.65 * shadow) * 0.45;
+    body += vec3(0.030, 0.110, 0.120) * crestTop * (0.22 + 0.78 * through)
+          * (0.35 + 0.65 * shadow) * 0.90;
     // A faint brightness grain keeps near wave faces from reading as flat
     // painted slopes; the colour stays the sea's own.
     float grain = texture(uRippleTex, vUV * 820.0 + vec2(uTime * 0.014, -uTime * 0.011)).r;
@@ -276,9 +276,9 @@ void main() {
     // Facets tilted away from the eye are shadowed by the waves in front of
     // them, so the reflected sky loses a good part of its energy on open water.
     // Blue reflection tone keeps the mauve sky from painting the sea purple.
-    float reflVis = 0.84 / (1.0 + 1.10 * dot(N.xz, N.xz));
-    reflColor *= vec3(0.46, 0.76, 1.10) * reflVis;
-    reflColor = min(reflColor, vec3(1.8));
+    float reflVis = 0.84 / (1.0 + 0.55 * dot(N.xz, N.xz));
+    reflColor *= vec3(0.94, 0.97, 1.04) * reflVis;
+    reflColor = min(reflColor, vec3(2.4));
 
     // ---- screen-space reflection of the sea itself -----------------------
     vec3 hitNormal;
@@ -296,7 +296,7 @@ void main() {
     // ---- sun: sharp lobe on the resolved normal + statistical broad lobe ---
     vec3 H = normalize(L + V);
     float sunE = 2.4;
-    vec3 sunTint = vec3(1.0, 0.70, 0.72);   // silver-pink glitter
+    vec3 sunTint = vec3(1.0, 0.80, 0.66);  // golden-white low-sun glitter
 
     vec3 Ns = normalize(N + vec3(pert.x, 0.0, pert.y) * 0.22);
     float NoHs = max(dot(Ns, H), 0.0);
@@ -344,14 +344,17 @@ void main() {
     vec2 adv = vec2(0.52, 0.30) * (uTime * 0.055);
     float foamTex = texture(uFoamTex, vUV * 38.0 + adv + vec2(uTime * 0.010, 0.0)).r;
     foamTex *= texture(uFoamTex, vUV * 67.0 + adv * 1.6 - vec2(0.0, uTime * 0.012)).g;
-    float foam = crest * steep * (0.25 + 0.75 * chaos)
-               * smoothstep(0.30, 0.72, foamTex) * 0.85;
+    float foam = crest * steep * (0.35 + 0.65 * chaos)
+               * smoothstep(0.22, 0.66, foamTex) * 1.25;
     foam *= exp(-dist * 0.0011);
-    foam = clamp(foam, 0.0, 0.70);
+    foam = clamp(foam, 0.0, 0.85);
     // Foam is a rough, sunlit-white diffuse sheet: the low sun and the sky
     // fill light it, not the mirror terms that shape the water around it.
-    vec3 foamColor = vec3(0.62, 0.65, 0.68) * (0.34 + 0.52 * NoL)
-                   + sunTint * (0.10 + 0.20 * NoL * (0.35 + 0.65 * shadow));
+    vec3 foamColor = vec3(0.78, 0.80, 0.84) * (0.55 + 0.45 * NoL)
+                   + vec3(1.0, 0.70, 0.50) * (0.06 + 0.14 * NoL * (0.35 + 0.65 * shadow));
+    // Thin foam keeps its brightness: a half-covered pixel is pale water,
+    // not a brown blend of white and dark blue.
+    foam = smoothstep(0.08, 0.75, foam);
 
     // ---- combine -----------------------------------------------------------
     vec3 color = mix(body, reflColor, fresnel) + glintCol * (1.0 - 0.85 * foam);
@@ -360,8 +363,8 @@ void main() {
     // ---- aerial perspective: melt into the sky's own horizon radiance ------
     vec3 horizonDir = normalize(vec3(vWorld.x - uEyePos.x, 0.020,
                                      vWorld.z - uEyePos.z));
-    vec3 skyAtHorizon = textureLod(uSkyEnvTex, horizonDir, 3.0).rgb * vec3(0.34, 0.62, 0.95);
-    skyAtHorizon = mix(skyAtHorizon, vec3(0.035, 0.095, 0.180), 0.30);
+    vec3 skyAtHorizon = textureLod(uSkyEnvTex, horizonDir, 3.0).rgb * vec3(0.60, 0.78, 1.00);
+    skyAtHorizon = mix(skyAtHorizon, vec3(0.035, 0.095, 0.180), 0.22);
     float haze = 1.0 - exp(-dist * 0.00115);
     color = mix(color, skyAtHorizon, haze * (0.22 + 0.78 * haze));
 

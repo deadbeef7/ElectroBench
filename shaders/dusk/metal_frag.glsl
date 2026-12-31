@@ -105,16 +105,19 @@ vec3 shadeWater(vec3 p, vec3 n, vec3 rd) {
     float NoV = max(dot(n, V), 0.02);
     vec3 R = reflect(rd, n);
     R.y = max(R.y, 0.002);
-    vec3 sky = textureLod(uSkyEnvTex, R, 0.9).rgb * vec3(0.58, 0.76, 1.00);
+    // The wave facets a ball mirrors are far smaller than the swell the trace
+    // resolves, so the reflection is smeared: a wider mip and a flatter
+    // Fresnel keep the lower half reading as water rather than craters.
+    vec3 sky = textureLod(uSkyEnvTex, R, 2.4).rgb * vec3(0.80, 0.90, 1.00);
     float fres = 0.10 + 0.90 * pow(1.0 - NoV, 5.0);
-    vec3 deep = vec3(0.032, 0.062, 0.118);
-    vec3 col = mix(deep, sky, clamp(fres + 0.28, 0.0, 0.97));
+    vec3 deep = vec3(0.040, 0.072, 0.120);
+    vec3 col = mix(deep, sky, clamp(fres * 0.75 + 0.42, 0.0, 0.95));
     // Warm sky bounce so the troughs inside a reflected wave never go black.
-    col += vec3(0.11, 0.075, 0.085) * (0.35 + 0.65 * max(dot(n, L), 0.0));
+    col += vec3(0.10, 0.085, 0.080) * (0.35 + 0.65 * max(dot(n, L), 0.0));
     vec3 H = normalize(L + V);
     float NoH = max(dot(n, H), 0.0);
-    float spec = pow(NoH, 320.0) * 2.4 + pow(NoH, 48.0) * 0.45;
-    col += vec3(1.0, 0.74, 0.68) * spec * clamp(L.y * 4.0, 0.0, 1.0);
+    float spec = pow(NoH, 320.0) * 1.6 + pow(NoH, 48.0) * 0.35;
+    col += vec3(1.0, 0.78, 0.58) * spec * clamp(L.y * 4.0, 0.0, 1.0);
     return col;
 }
 

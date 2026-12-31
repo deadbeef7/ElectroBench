@@ -41,6 +41,7 @@ void BenchApplyDesktopFullscreen(SDL_Window *win);
 #define CLIFF_BENCH_MS 45000
 
 // --------------------------------------------------------------- math block
+struct Vec2 { float x, y; };
 struct Vec3 { float x, y, z; };
 static inline Vec3 V3(float x, float y, float z) { return {x, y, z}; }
 static inline Vec3 VAdd(const Vec3 &a, const Vec3 &b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
@@ -208,9 +209,13 @@ static float TerrainHeight(float x, float z) {
   float roll = Fbm2(x * 0.032f + 10.2f, z * 0.032f + 5.7f, 4);
   float edge = std::fmax(std::fabs(x) / 86.0f, std::fabs(z + 5.0f) / 112.0f);
   edge += (roll - 0.5f) * 0.05f;
-  float m = SmoothStepF(0.92f, 1.65f, edge);
+  // The walls rise over a wider band so they read as snow-laden slopes with
+  // terraces and gullies rather than as a cliff around the valley.
+  float m = SmoothStepF(0.90f, 2.05f, edge);
   float h = m * (34.0f + 116.0f * ridge * ridge + 28.0f * roll);
-  h += SmoothStepF(1.55f, 2.9f, edge) * (58.0f + 88.0f * ridge);
+  h += SmoothStepF(1.60f, 3.1f, edge) * (58.0f + 88.0f * ridge);
+  // Gullies and spurs cut into the slopes.
+  h += m * (Ridged2(x * 0.045f + 1.7f, z * 0.045f + 8.1f, 3) - 0.45f) * 9.0f;
   // Cliff fall past z = 84 inside the runway corridor.
   float drop = SmoothStepF(84.0f, 102.0f, z) *
                (1.0f - SmoothStepF(34.0f, 64.0f, std::fabs(x))) * 56.0f;
@@ -422,7 +427,7 @@ static const int kGrenadeCount = (int)(sizeof(kGrenades) / sizeof(kGrenades[0]))
 struct CamKey { float t; Vec3 eye; Vec3 target; float fov; };
 static const CamKey kCamKeys[] = {
     {0.0f,  V3(48.0f, 30.0f, -100.0f), V3(0.0f, 6.0f, 5.0f), 50.0f},
-    {6.5f,  V3(38.0f, 15.0f, -72.0f),  V3(2.0f, 5.0f, -8.0f), 55.0f},
+    {6.5f,  V3(45.0f, 15.5f, -75.0f), V3(2.0f, 5.0f, -8.0f), 55.0f},
     {11.0f, V3(18.0f, 9.0f, -22.0f),   V3(48.0f, 4.0f, -8.0f), 58.0f},
     {15.0f, V3(4.0f, 6.5f, -24.0f),    V3(-36.0f, 7.5f, -28.0f), 58.0f},
     {17.4f, V3(-5.0f, 9.0f, -31.0f),   V3(-37.0f, 8.5f, -28.0f), 60.0f},
@@ -530,16 +535,16 @@ static float SnowmobilePitch(float t) {
 }
 
 // ------------------------------------------------------------------ GL state
-static const Vec3 kSunDir = VNorm(V3(-0.42f, 0.31f, 0.85f));
+static const Vec3 kSunDir = VNorm(V3(-0.42f, 0.50f, 0.85f));
 static const Vec3 kSunColor = V3(4.25f, 3.25f, 2.20f);
 static const Vec3 kSkyColor = V3(0.33f, 0.43f, 0.60f);
 static const Vec3 kGroundColor = V3(0.24f, 0.26f, 0.30f);
 static const Vec3 kFogColor = V3(0.19f, 0.25f, 0.34f);
-static const float kFogDensity = 0.0030f;
+static const float kFogDensity = 0.0052f;
 static const float kNear = 0.15f;
 static const float kFar = 900.0f;
 
-static Program gSkyProg, gSurfaceProg, gShadowProg, gSmokeProg, gFxProg, gSnowProg, gFogProg, gHudProg;
+static Program gSkyProg, gSkyFillProg, gSurfaceProg, gShadowProg, gSmokeProg, gFxProg, gSnowProg, gFogProg, gHudProg;
 static postproc::Pipeline gPost;
 static postproc::Settings gPostSettings;
 static GLuint gFontTex = 0;
@@ -560,7 +565,7 @@ static bool gTrailDirty = true;
 static Vec3 gTrailPrev{0, 0, 0};
 static bool gTrailPrevValid = false;
 
-static const int kShadowSize = 2048;
+static const int kShadowSize = 4096;
 static GLuint gShadowFbo = 0, gShadowTex = 0;
 static Mat4 gLightVP;
 static bool gShadowReady = false;
@@ -594,13 +599,20 @@ static const int kContactSize = 512;
 static const float kContactMinX = -70.0f, kContactMaxX = 70.0f;
 static const float kContactMinZ = -85.0f, kContactMaxZ = 95.0f;
 
+// One sheet of hangar cladding. rot0 is its rest orientation (local x along
+// the hangar axis, local y outward, local z up the arch), so the surface
+// shader can lay corrugation out in metres on every sheet.
 struct HangarPanel {
-  Vec3 pos, half, col, vel, landPos, angVel;
-  float roll, mat, breakT, landT, strength, seed;
-  float yaw0, pitch0;
+  Vec3 pos, half, col;
+  Mat4 rot0;
+  float mat, seed;
   int ev;
+  int chunk = -1;        // rigid body the sheet belongs to once torn off
+  Vec3 offPos;           // sheet centre in the chunk's frame
+  float offRot[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};   // row-major 3x3
 };
 static std::vector<HangarPanel> gHangarPanels;
+static std::vector<std::vector<int>> gChunks;   // sheets welded into each torn-off piece
 
 static const int kSnowInstanceCount = 56000;
 static const int kMaxLights = 12;
@@ -628,8 +640,257 @@ static size_t gNextShot = 0;
 static int gWindowWidthOverride = 0;
 static Mat4 gProj, gView;
 
-double gFusedCliffScore = 0.0;
-double gFusedCliffFps = 0.0;
+// ------------------------------------------------- storm sky and IBL captures
+// The storm sky (sky_frag.glsl) is ray-marched once per frame into a
+// display-sized texture, which every supersampled sky pixel then reads. The
+// same shader is captured into two cubemaps every quarter of a second:
+//   gEnvTex    sky + distant ranges + the snow field below the horizon, for
+//              image-based lighting: diffuse through nine spherical-harmonic
+//              coefficients (projected on the CPU from the read-back faces),
+//              specular through the mip chain (roughness picks the level);
+//   gSkyEnvTex clouds and sun glow only, for aerial perspective, the blizzard
+//              fog and the sun's visibility (alpha = transmittance toward the
+//              sun, so the texel under the disc says how much sun gets through).
+static const int kEnvSize = 128;
+static const int kSkyEnvSize = 32;
+static const double kEnvInterval = 0.25;
+static const float kSnowAlbedo = 0.90f;
+static GLuint gEnvTex = 0, gSkyEnvTex = 0, gEnvFbo = 0;
+static GLuint gSkyTex = 0, gSkyFbo = 0;
+static int gSkyW = 0, gSkyH = 0;
+static bool gSkyHalfRes = false;
+static Vec3 gShIrrRgb[9];       // SH irradiance coefficients, rgb per coefficient
+static float gSunVis = 1.0f, gSunVisFrom = 1.0f, gSunVisTo = 1.0f;
+static double gEnvTime = -1e9, gEnvPrevTime = -1e9;
+static float gEnvSceneTime = 0.0f;
+static bool gEnvValid = false;
+static Vec3 gSunLight = kSunColor;   // sun irradiance after the cloud deck
+static float gFocusDist = 20.0f;     // lens focus distance for the frame (snowflake bokeh)
+static const Vec3 kFaceDir[6] = {V3(1, 0, 0), V3(-1, 0, 0), V3(0, 1, 0),
+                                 V3(0, -1, 0), V3(0, 0, 1), V3(0, 0, -1)};
+static const Vec3 kFaceUp[6] = {V3(0, -1, 0), V3(0, -1, 0), V3(0, 0, 1),
+                                V3(0, 0, -1), V3(0, -1, 0), V3(0, -1, 0)};
+static Vec3 gFaceRight[6], gFaceUpv[6];
+
+static bool Mat4Inverse(const Mat4 &m, Mat4 &out) {
+  float a[4][8];
+  for (int r = 0; r < 4; r++) {
+    for (int c = 0; c < 4; c++) a[r][c] = m[c * 4 + r];
+    for (int c = 0; c < 4; c++) a[r][4 + c] = (r == c) ? 1.0f : 0.0f;
+  }
+  for (int c = 0; c < 4; c++) {
+    int piv = c;
+    for (int r = c + 1; r < 4; r++)
+      if (std::fabs(a[r][c]) > std::fabs(a[piv][c])) piv = r;
+    if (std::fabs(a[piv][c]) < 1e-9f) return false;
+    if (piv != c)
+      for (int k = 0; k < 8; k++) std::swap(a[c][k], a[piv][k]);
+    float inv = 1.0f / a[c][c];
+    for (int k = 0; k < 8; k++) a[c][k] *= inv;
+    for (int r = 0; r < 4; r++) {
+      if (r == c) continue;
+      float f = a[r][c];
+      if (f == 0.0f) continue;
+      for (int k = 0; k < 8; k++) a[r][k] -= f * a[c][k];
+    }
+  }
+  for (int r = 0; r < 4; r++)
+    for (int c = 0; c < 4; c++) out[c * 4 + r] = a[r][4 + c];
+  return true;
+}
+
+static void DrawSkyPass(Program &prog, const Mat4 &invVP, const Vec3 &eye, int mode,
+                        const Vec3 &groundRad) {
+  glUseProgram(prog.handle);
+  glUniformMatrix4fv(prog.loc("uInvViewProj"), 1, GL_FALSE, invVP.data());
+  glUniform3f(prog.loc("uEyePos"), eye.x, eye.y, eye.z);
+  glUniform3f(prog.loc("uSunDir"), kSunDir.x, kSunDir.y, kSunDir.z);
+  glUniform3f(prog.loc("uSunColor"), kSunColor.x, kSunColor.y, kSunColor.z);
+  glUniform1f(prog.loc("uTime"), gEnvSceneTime);
+  glUniform1f(prog.loc("uHdrOut"), 1.0f);
+  glUniform1i(prog.loc("uMode"), mode);
+  glUniform3f(prog.loc("uGroundRad"), groundRad.x, groundRad.y, groundRad.z);
+  glBindVertexArray(gFullVao);
+  glDrawElementsInstanced(GL_TRIANGLES, 3, GL_UNSIGNED_INT, nullptr, 1);
+  glBindVertexArray(0);
+}
+
+static void CaptureCubemap(GLuint tex, int size, const Mat4 *faceInv, int mode,
+                           const Vec3 &groundRad, std::vector<float> *readback) {
+  glBindFramebuffer(GL_FRAMEBUFFER, gEnvFbo);
+  glViewport(0, 0, size, size);
+  for (int f = 0; f < 6; f++) {
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_CUBE_MAP_POSITIVE_X + f, tex, 0);
+    glDrawBuffer(GL_COLOR_ATTACHMENT0);
+    glClear(GL_COLOR_BUFFER_BIT);
+    DrawSkyPass(gSkyProg, faceInv[f], V3(0, 0, 0), mode, groundRad);
+    // Read each face straight off the framebuffer: reading a cubemap face back
+    // with GetTexImage is not reliable on every driver (llvmpipe returns nothing).
+    if (readback)
+      glReadPixels(0, 0, size, size, GL_RGBA, GL_FLOAT,
+                   &(*readback)[(size_t)f * size * size * 4]);
+  }
+}
+
+// Read the six faces back and integrate them: the nine SH irradiance
+// coefficients (rgb each, band constants folded in) and the irradiance a
+// horizontal surface receives from the upper hemisphere alone.
+static void IntegrateCubemap(const std::vector<float> &px, int size, float shRgb[27],
+                             float upIrr[3]) {
+  static const float kBasis[9] = {0.282095f, 0.488603f, 0.488603f, 0.488603f,
+                                  1.092548f, 1.092548f, 0.315392f, 1.092548f, 0.546274f};
+  static const float kBand[9] = {3.141593f, 2.094395f, 2.094395f, 2.094395f,
+                                 0.785398f, 0.785398f, 0.785398f, 0.785398f, 0.785398f};
+  for (int k = 0; k < 27; k++) shRgb[k] = 0.0f;
+  for (int k = 0; k < 3; k++) upIrr[k] = 0.0f;
+  const float ds = 2.0f / (float)size;
+  for (int f = 0; f < 6; f++) {
+    const float *face = &px[(size_t)f * size * size * 4];
+    for (int j = 0; j < size; j++) {
+      float t = ((float)j + 0.5f) * ds - 1.0f;
+      for (int i = 0; i < size; i++) {
+        float s = ((float)i + 0.5f) * ds - 1.0f;
+        const float *p = &face[((size_t)j * size + i) * 4];
+        Vec3 d = VNorm(VAdd(kFaceDir[f], VAdd(VScale(gFaceRight[f], s), VScale(gFaceUpv[f], t))));
+        float omega = ds * ds / std::pow(1.0f + s * s + t * t, 1.5f);
+        float y[9];
+        y[0] = 1.0f;
+        y[1] = d.y; y[2] = d.z; y[3] = d.x;
+        y[4] = d.x * d.y; y[5] = d.y * d.z; y[6] = 3.0f * d.z * d.z - 1.0f;
+        y[7] = d.x * d.z; y[8] = d.x * d.x - d.y * d.y;
+        for (int k = 0; k < 9; k++) {
+          float w = kBasis[k] * kBand[k] * y[k] * omega;
+          shRgb[k * 3 + 0] += p[0] * w;
+          shRgb[k * 3 + 1] += p[1] * w;
+          shRgb[k * 3 + 2] += p[2] * w;
+        }
+        if (d.y > 0.0f)
+          for (int c = 0; c < 3; c++) upIrr[c] += p[c] * d.y * omega;
+      }
+    }
+  }
+}
+
+static void UpdateEnvironment(float t) {
+  if (!gEnvTex) return;
+  const bool debug = std::getenv("ELECTROBENCH_DEBUG_ENV") != nullptr;
+  GLint prevFbo = 0, prevVp[4];
+  glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prevFbo);
+  glGetIntegerv(GL_VIEWPORT, prevVp);
+  glDisable(GL_DEPTH_TEST);
+  glDepthMask(GL_FALSE);
+  glDisable(GL_BLEND);
+  glDisable(GL_CULL_FACE);
+  gEnvSceneTime = t;
+
+  Mat4 faceInv[6];
+  for (int f = 0; f < 6; f++) {
+    Mat4 view, proj, vp;
+    Mat4LookAt(view, V3(0, 0, 0), kFaceDir[f], kFaceUp[f]);
+    Mat4Perspective(proj, 90.0f, 1.0f, 0.1f, 10.0f);
+    Mat4Multiply(vp, proj, view);
+    Mat4Inverse(vp, faceInv[f]);
+    // The axes Mat4LookAt builds, so a read-back texel maps back to a direction.
+    Vec3 fw = VNorm(kFaceDir[f]);
+    Vec3 rt = VNorm(VCross(fw, kFaceUp[f]));
+    gFaceRight[f] = rt;
+    gFaceUpv[f] = VCross(rt, fw);
+  }
+
+  std::vector<float> px((size_t)6 * kEnvSize * kEnvSize * 4);
+  float shRgb[27], upIrr[3];
+  // Pass 1: upper hemisphere only, to get the sky irradiance on flat ground.
+  CaptureCubemap(gEnvTex, kEnvSize, faceInv, 1, V3(0, 0, 0), &px);
+  IntegrateCubemap(px, kEnvSize, shRgb, upIrr);
+  // Snow field radiance: sun (when the clouds allow it, on the lit share of
+  // the ground) plus sky, reflected by the snow albedo.
+  Vec3 groundRad = VScale(VAdd(VScale(gSunLight, kSunDir.y * 0.70f), V3(upIrr[0], upIrr[1], upIrr[2])),
+                          kSnowAlbedo / 3.14159265f);
+  // Pass 2: with the ground in place, for the lighting coefficients.
+  CaptureCubemap(gEnvTex, kEnvSize, faceInv, 1, groundRad, &px);
+  glGenerateMipmap(gEnvTex);
+  IntegrateCubemap(px, kEnvSize, shRgb, upIrr);
+  // One vec3 per coefficient is what the shader takes.
+  for (int k = 0; k < 9; k++)
+    gShIrrRgb[k] = V3(shRgb[k * 3 + 0], shRgb[k * 3 + 1], shRgb[k * 3 + 2]);
+  // Pass 3: sky only, for fog and the sun's visibility through the deck.
+  std::vector<float> spx((size_t)6 * kSkyEnvSize * kSkyEnvSize * 4);
+  CaptureCubemap(gSkyEnvTex, kSkyEnvSize, faceInv, 2, V3(0, 0, 0), &spx);
+  glGenerateMipmap(gSkyEnvTex);
+  {
+    // Texel under the sun: the face with the largest component, then its centre.
+    int best = 0;
+    float bestDot = -2.0f;
+    for (int f = 0; f < 6; f++) {
+      float d = VDot(kSunDir, kFaceDir[f]);
+      if (d > bestDot) { bestDot = d; best = f; }
+    }
+    float s = VDot(kSunDir, gFaceRight[best]) / bestDot;
+    float tt = VDot(kSunDir, gFaceUpv[best]) / bestDot;
+    int i = (int)ClampF((s + 1.0f) * 0.5f * (float)kSkyEnvSize, 0.0f, (float)(kSkyEnvSize - 1));
+    int j = (int)ClampF((tt + 1.0f) * 0.5f * (float)kSkyEnvSize, 0.0f, (float)(kSkyEnvSize - 1));
+    float tr = spx[((size_t)best * kSkyEnvSize * kSkyEnvSize + (size_t)j * kSkyEnvSize + (size_t)i) * 4 + 3];
+    if (debug) {
+      float maxA = 0.0f;
+      for (size_t q = 3; q < spx.size(); q += 4) maxA = std::fmax(maxA, spx[q]);
+      // Direction the chosen texel actually looks at.
+      float ss = ((float)i + 0.5f) / (float)kSkyEnvSize * 2.0f - 1.0f;
+      float st = ((float)j + 0.5f) / (float)kSkyEnvSize * 2.0f - 1.0f;
+      Vec3 td = VNorm(VAdd(kFaceDir[best], VAdd(VScale(gFaceRight[best], ss), VScale(gFaceUpv[best], st))));
+      std::printf("[env] sun texel face %d (%d %d) tr %.3f maxA %.3f | sun (%.3f %.3f %.3f) texel dir (%.3f %.3f %.3f) dot %.3f\n",
+                  best, i, j, tr, maxA, kSunDir.x, kSunDir.y, kSunDir.z, td.x, td.y, td.z, VDot(td, kSunDir));
+    }
+    gSunVisFrom = gSunVis;
+    // Partial disc: the transmittance along the sun ray, with a floor so the
+    // sun never vanishes completely behind the deck.
+    gSunVisTo = ClampF(std::pow(tr, 1.4f), 0.18f, 1.0f);
+    gEnvPrevTime = gEnvTime;
+    gEnvTime = t;
+  }
+  gEnvValid = true;
+  if (debug) {
+    auto Mean = [&](const std::vector<float> &v) {
+      Vec3 m{0, 0, 0};
+      for (size_t i = 0; i < v.size(); i += 4) { m.x += v[i]; m.y += v[i + 1]; m.z += v[i + 2]; }
+      return VScale(m, 1.0f / (float)(v.size() / 4));
+    };
+    Vec3 me = Mean(px), ms = Mean(spx);
+    auto DumpFaces = [&](const std::vector<float> &v, int size, const char *name, int chan) {
+      for (int f = 0; f < 6; f++) {
+        char path[128];
+        std::snprintf(path, sizeof(path), "/tmp/%s_face_%d.ppm", name, f);
+        FILE *g = std::fopen(path, "wb");
+        if (!g) continue;
+        std::fprintf(g, "P6\n%d %d\n255\n", size, size);
+        std::vector<unsigned char> rgb((size_t)size * size * 3, 0);
+        for (int j = 0; j < size; j++) for (int i = 0; i < size; i++) {
+          const float *q = &v[((size_t)f * size * size + (size_t)j * size + i) * 4];
+          float x = chan < 0 ? (q[0] + q[1] + q[2]) / 3.0f : q[chan];
+          float y = (x * 0.92f * (2.51f * x * 0.92f + 0.03f)) / (x * 0.92f * (2.43f * x * 0.92f + 0.59f) + 0.14f);
+          y = std::pow(std::clamp(y, 0.0f, 1.0f), 1.0f / 2.2f);
+          rgb[((size_t)j * size + i) * 3] = rgb[((size_t)j * size + i) * 3 + 1] = rgb[((size_t)j * size + i) * 3 + 2] = (unsigned char)(y * 255.0f + 0.5f);
+        }
+        std::fwrite(rgb.data(), 1, rgb.size(), g);
+        std::fclose(g);
+      }
+    };
+    DumpFaces(px, kEnvSize, "env", -1);
+    DumpFaces(spx, kSkyEnvSize, "skyenv", 3);
+    std::printf("[env] t=%.2f sunVis %.3f upIrr (%.3f %.3f %.3f) ground (%.3f %.3f %.3f) "
+                "envMean (%.3f %.3f %.3f) skyMean (%.3f %.3f %.3f)\n",
+                (double)t, gSunVisTo, upIrr[0], upIrr[1], upIrr[2], groundRad.x, groundRad.y, groundRad.z,
+                me.x, me.y, me.z, ms.x, ms.y, ms.z);
+    std::fflush(stdout);
+  }
+  glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)prevFbo);
+  glViewport(prevVp[0], prevVp[1], prevVp[2], prevVp[3]);
+  glDepthMask(GL_TRUE);
+  glEnable(GL_DEPTH_TEST);
+  glEnable(GL_CULL_FACE);
+}
+
+double gFusedCliffScore = 0.0f;
+double gFusedCliffFps = 0.0f;
 
 // ----------------------------------------------------------- mesh construction
 static void AddContact(float x, float z, float hx, float hz, float yaw, float strength,
@@ -640,6 +901,144 @@ static void AddContact(float x, float z, float hx, float hz, float yaw, float st
   f.radius = radius; f.strength = strength; f.round = round;
   gContacts.push_back(f);
 }
+
+// --------------------------------------------------------- arched hangars
+// Two arched steel hangars (the Cliffhanger airbase's): a low vertical wall
+// to the spring line, then a segmental arch clad in corrugated sheets laid
+// round the curve, the Nissen-hut way, so the ribs follow the arch. Every
+// sheet is one destructible panel with its own rest orientation, tint and
+// small imperfections; the steel frame underneath is static and stays
+// standing once the cladding has been blown off.
+
+struct HangarArch {
+  float cx, cz, a, b, spring, hz;   // centre, half span, rise, wall height, half length
+};
+
+// Point, outward normal and arc tangent on the arch at angle th (0 = crown).
+static void ArchFrame(const HangarArch &h, float th, Vec3 &p, Vec3 &n, Vec3 &t) {
+  float sx = std::sin(th), cx = std::cos(th);
+  p = V3(h.cx + h.a * sx, h.spring + h.b * cx, h.cz);
+  Vec3 nn{h.b * sx, h.a * cx, 0.0f};
+  Vec3 tt{h.a * cx, -h.b * sx, 0.0f};
+  n = VNorm(nn);
+  t = VNorm(tt);
+}
+
+// Rotation whose local x is the hangar axis (-world z), local y the sheet's
+// outward normal and local z its up-the-arch direction.
+static Mat4 SheetRotation(const Vec3 &n, const Vec3 &t) {
+  Vec3 ex{0.0f, 0.0f, -1.0f};
+  Vec3 ey = n;
+  Vec3 ez = t;
+  // ex x ey must equal ez for a right-handed frame; flip the axis if not.
+  if (VDot(VCross(ex, ey), ez) < 0.0f) { ex = VScale(ex, -1.0f); ez = VCross(ex, ey); ez = VNorm(ez); }
+  Mat4 m;
+  Mat4Identity(m);
+  m[0] = ex.x; m[1] = ex.y; m[2] = ex.z;
+  m[4] = ey.x; m[5] = ey.y; m[6] = ey.z;
+  m[8] = ez.x; m[9] = ez.y; m[10] = ez.z;
+  return m;
+}
+
+static Mat4 RotationFromEuler(float yaw, float pitch, float roll) {
+  return MakeModel(V3(0, 0, 0), yaw, pitch, roll, V3(1, 1, 1));
+}
+
+static void AddFrameBox(MeshBuilder &mb, const Vec3 &c, const Vec3 &ex, const Vec3 &ey,
+                        const Vec3 &ez, float hx, float hy, float hz, const Vec3 &col, float mat) {
+  // Six quads of an oriented box from its own axes.
+  Vec3 X = VScale(ex, hx), Y = VScale(ey, hy), Z = VScale(ez, hz);
+  auto P = [&](float sx, float sy, float sz) {
+    return VAdd(c, VAdd(VScale(X, sx), VAdd(VScale(Y, sy), VScale(Z, sz))));
+  };
+  mb.Quad(P(1, -1, -1), P(1, 1, -1), P(1, 1, 1), P(1, -1, 1), ex, col, mat);
+  mb.Quad(P(-1, -1, 1), P(-1, 1, 1), P(-1, 1, -1), P(-1, -1, -1), VScale(ex, -1), col, mat);
+  mb.Quad(P(-1, 1, -1), P(-1, 1, 1), P(1, 1, 1), P(1, 1, -1), ey, col, mat);
+  mb.Quad(P(-1, -1, 1), P(-1, -1, -1), P(1, -1, -1), P(1, -1, 1), VScale(ey, -1), col, mat);
+  mb.Quad(P(-1, -1, 1), P(1, -1, 1), P(1, 1, 1), P(-1, 1, 1), ez, col, mat);
+  mb.Quad(P(1, -1, -1), P(-1, -1, -1), P(-1, 1, -1), P(1, 1, -1), VScale(ez, -1), col, mat);
+}
+
+// Steel members that become wreckage when a hangar is levelled: registered
+// here and turned into rigid bodies by BuildBodies(), so the arch ribs and
+// purlins of the doomed hangar are standing steel until the blast and flying
+// beams afterwards.
+struct BeamSpec { Vec3 pos, ex, ey, ez, half; };
+static std::vector<BeamSpec> gBeamSpecs;
+
+// Steel frame of one hangar: arched ribs, purlins, wall columns and a curb.
+// dynamicUpper: the ribs and purlins go to the rigid-body set instead of the
+// static mesh (they stand in place until a blast breaks them loose).
+static void AddHangarFrame(MeshBuilder &mb, const HangarArch &h, const Vec3 &steel,
+                           const Vec3 &concrete, bool dynamicUpper = false) {
+  const int kRibs = 7;
+  const int kSeg = 18;
+  const float ribIn = 0.22f;   // how far the rib sits inside the cladding
+  for (int r = 0; r < kRibs; r++) {
+    float z = h.cz - h.hz + (float)r * (2.0f * h.hz / (float)(kRibs - 1));
+    for (int s = 0; s < kSeg; s++) {
+      float th0 = -1.5707963f + 3.1415926f * (float)s / (float)kSeg;
+      float th1 = -1.5707963f + 3.1415926f * (float)(s + 1) / (float)kSeg;
+      Vec3 p0, n0, t0, p1, n1, t1;
+      ArchFrame(h, th0, p0, n0, t0);
+      ArchFrame(h, th1, p1, n1, t1);
+      Vec3 mid = VScale(VAdd(p0, p1), 0.5f);
+      Vec3 n = VNorm(VAdd(n0, n1));
+      mid = VAdd(mid, VScale(n, -ribIn));
+      mid.z = z;
+      float len = 0.5f * VLen(VSub(p1, p0)) + 0.02f;
+      Vec3 t = VNorm(VSub(p1, p0));
+      if (dynamicUpper) gBeamSpecs.push_back({mid, V3(0, 0, -1), n, t, V3(0.09f, 0.14f, len)});
+      else AddFrameBox(mb, mid, V3(0, 0, 1), n, t, 0.09f, 0.14f, len, steel, 2.0f);
+    }
+    // Wall columns under the rib's feet.
+    for (int side = -1; side <= 1; side += 2) {
+      Vec3 c{h.cx + (float)side * (h.a - ribIn), h.spring * 0.5f, z};
+      AddFrameBox(mb, c, V3(1, 0, 0), V3(0, 1, 0), V3(0, 0, 1), 0.10f, h.spring * 0.5f, 0.12f, steel, 2.0f);
+    }
+  }
+  // Purlins along the length at seven stations round the arch.
+  for (int k = 0; k < 7; k++) {
+    float th = -1.5707963f + 3.1415926f * ((float)k + 0.5f) / 7.0f;
+    Vec3 p, n, t;
+    ArchFrame(h, th, p, n, t);
+    Vec3 c = VAdd(p, VScale(n, -0.10f));
+    c.z = h.cz;
+    if (dynamicUpper) {
+      // Purlins break into four lengths.
+      for (int q = 0; q < 4; q++) {
+        Vec3 cq = c;
+        cq.z = h.cz - h.hz + ((float)q + 0.5f) * (h.hz * 0.5f);
+        gBeamSpecs.push_back({cq, V3(0, 0, -1), n, t, V3(h.hz * 0.25f, 0.05f, 0.06f)});
+      }
+    } else {
+      AddFrameBox(mb, c, V3(0, 0, 1), n, t, h.hz, 0.05f, 0.06f, steel, 2.0f);
+    }
+  }
+  // Concrete curb round the foot and a door frame on the +z end.
+  mb.Box(V3(h.cx, 0.12f, h.cz), V3(h.a + 0.35f, 0.12f, h.hz + 0.35f), concrete, 3.0f);
+  const float doorHalf = h.a * 0.62f, doorH = h.spring + h.b * 0.42f;
+  Vec3 zF{h.cz + h.hz + 0.12f};
+  mb.Box(V3(h.cx - doorHalf - 0.15f, doorH * 0.5f, zF.x), V3(0.15f, doorH * 0.5f, 0.14f), steel, 2.0f);
+  mb.Box(V3(h.cx + doorHalf + 0.15f, doorH * 0.5f, zF.x), V3(0.15f, doorH * 0.5f, 0.14f), steel, 2.0f);
+  mb.Box(V3(h.cx, doorH + 0.15f, zF.x), V3(doorHalf + 0.3f, 0.15f, 0.14f), steel, 2.0f);
+  // Two sliding door leaves pushed apart, hanging on the outside of the end wall.
+  for (int side = -1; side <= 1; side += 2) {
+    Vec3 c{h.cx + (float)side * (doorHalf + 1.6f), doorH * 0.5f - 0.1f, h.cz + h.hz + 0.30f};
+    mb.Box(c, V3(1.7f, doorH * 0.5f - 0.1f, 0.07f), V3(0.16f, 0.19f, 0.19f), 2.0f);
+    for (int b = 0; b < 4; b++)
+      mb.Box(VAdd(c, V3(0, -doorH * 0.5f + 0.6f + (float)b * (doorH * 0.5f - 0.5f), 0.09f)),
+             V3(1.7f, 0.05f, 0.03f), steel, 2.0f);
+  }
+}
+
+// Utility pole line along both sides of the runway.
+static const float kPoleX = 16.5f, kPoleZ0 = -62.0f, kPoleSpacing = 20.0f;
+static const int kPoleCount = 8;
+static const Vec3 kPoleWood{0.250f, 0.190f, 0.132f};
+static const Vec3 kPorcelain{0.62f, 0.62f, 0.58f};
+static const Vec3 kWireCol{0.030f, 0.030f, 0.030f};
+static float PoleHeight(int i, int side) { return 9.0f + 0.5f * Hash01(i * 2 + (side > 0 ? 1 : 0), 7, 917); }
 
 static void AddWorldProps(MeshData &d) {
   MeshBuilder mb;
@@ -663,12 +1062,23 @@ static void AddWorldProps(MeshData &d) {
   mb.Box(V3(-6.45f, 0.125f, -3.0f), V3(0.10f, 0.015f, 72.0f), lineCol, 3.0f);
   mb.Box(V3(6.45f, 0.125f, -3.0f), V3(0.10f, 0.015f, 72.0f), lineCol, 3.0f);
 
-  // Hangar A (left) and Hangar B (right-back) are built from destructible
-  // panels in BuildHangarPanels(), so an explosion can tear them apart.
+  // Hangar A (left) and Hangar B (right-back): the steel frames are static
+  // geometry; the cladding is built from destructible sheets in
+  // BuildHangarPanels(), so an explosion can tear it off and leave the frame.
+  {
+    HangarArch A{-38.0f, -30.0f, 11.0f, 7.0f, 4.0f, 17.0f};
+    HangarArch B{34.0f, -38.0f, 10.0f, 6.4f, 3.8f, 14.0f};
+    const Vec3 steel{0.075f, 0.080f, 0.086f};
+    AddHangarFrame(mb, A, steel, concrete);
+    AddHangarFrame(mb, B, steel, concrete, true);
+    // Dark interior floor so the open door reads as depth, not a hole.
+    mb.Box(V3(A.cx, 0.075f, A.cz), V3(A.a - 0.3f, 0.02f, A.hz - 0.2f), V3(0.045f, 0.047f, 0.050f), 13.0f);
+    mb.Box(V3(B.cx, 0.075f, B.cz), V3(B.a - 0.3f, 0.02f, B.hz - 0.2f), V3(0.045f, 0.047f, 0.050f), 13.0f);
+  }
 
   // Control tower.
   mb.Box(V3(26.0f, 7.0f, -57.0f), V3(3.0f, 7.0f, 3.0f), concrete, 3.0f);
-  mb.Box(V3(26.0f, 15.6f, -57.0f), V3(4.4f, 2.3f, 4.4f), V3(0.22f, 0.26f, 0.30f), 1.0f);
+  mb.Box(V3(26.0f, 15.6f, -57.0f), V3(4.4f, 2.3f, 4.4f), V3(0.50f, 0.53f, 0.56f), 1.0f);  // light grey cab
   mb.Box(V3(26.0f, 15.7f, -52.55f), V3(4.0f, 1.55f, 0.07f), V3(0.05f, 0.07f, 0.09f), 4.0f);
   mb.Box(V3(21.55f, 15.7f, -57.0f), V3(0.07f, 1.55f, 4.0f), V3(0.05f, 0.07f, 0.09f), 4.0f);
   mb.Box(V3(30.45f, 15.7f, -57.0f), V3(0.07f, 1.55f, 4.0f), V3(0.05f, 0.07f, 0.09f), 4.0f);
@@ -823,15 +1233,88 @@ static void AddWorldProps(MeshData &d) {
       mb.Box(V3(x + 0.2f, s * 2.1f, z - 0.1f), V3(s * 0.72f, s * 0.55f, s * 0.72f), c, 5.0f, yaw + 0.3f);
   }
 
-  // Runway light poles: steel posts with warm emissive lamps.
-  for (int i = 0; i < 8; i++) {
-    float z = -70.0f + (float)i * 20.0f;
-    for (int s = -1; s <= 1; s += 2) {
-      float x = 10.5f * (float)s;
-      mb.Cylinder(V3(x, 0.0f, z), V3(x, 6.7f, z), 0.10f, 0.07f, 8, darkMetal, 2.0f);
-      mb.Box(V3(x - 0.45f * (float)s, 6.65f, z), V3(0.55f, 0.08f, 0.08f), darkMetal, 2.0f);
-      mb.Box(V3(x - 0.92f * (float)s, 6.54f, z), V3(0.32f, 0.06f, 0.18f), V3(1.0f, 0.72f, 0.4f), 15.0f);
-      AddContact(x, z, 0.35f, 0.35f, 0.0f, 0.45f, 0.7f, true);
+  // Utility poles along the runway, after the scene 3 poles and pared down
+  // to what an airbase carries: creosoted timber shafts, two crossarms of pin
+  // insulators, a transformer can on every third pole, a street lamp on every
+  // other one and catenary wires strung pole to pole.
+  for (int side = -1; side <= 1; side += 2) {
+    const float dir = -(float)side;            // from the shaft toward the runway
+    for (int i = 0; i < kPoleCount; i++) {
+      float z = kPoleZ0 + (float)i * kPoleSpacing;
+      float h = PoleHeight(i, side);
+      float lean = (Hash01(i, 21, 918 + side) - 0.5f) * 0.08f;
+      Vec3 top{kPoleX * (float)side + lean, h, z + lean * 0.5f};
+      Vec3 ax{dir, 0.0f, 0.0f};
+      mb.Cylinder(V3(kPoleX * (float)side, 0.0f, z), top, 0.16f, 0.10f, 10, kPoleWood, 17.0f);
+      const float armY = h - 0.75f, lowY = h - 1.95f;
+      auto arm = [&](float y, float reach, float back) {
+        Vec3 c = VAdd(top, VScale(ax, (reach - back) * 0.5f));
+        c.y = y;
+        mb.Box(c, V3((reach + back) * 0.5f, 0.06f, 0.07f), darkMetal, 2.0f);
+      };
+      arm(armY, 1.75f, 0.35f);
+      arm(lowY, 1.35f, 0.35f);
+      auto insulator = [&](float y, float reach) {
+        Vec3 p = VAdd(top, VScale(ax, reach));
+        p.y = y + 0.06f;
+        Vec3 q = p;
+        q.y += 0.17f;
+        mb.Cylinder(p, q, 0.045f, 0.035f, 6, kPorcelain, 3.0f);
+        Vec3 s1 = p, s2 = p;
+        s1.y += 0.04f;
+        s2.y += 0.09f;
+        mb.Cylinder(s1, s2, 0.075f, 0.06f, 6, kPorcelain, 3.0f);
+      };
+      for (int k = 0; k < 3; k++) insulator(armY, 0.30f + 0.55f * (float)k);
+      for (int k = 0; k < 2; k++) insulator(lowY, 0.35f + 0.60f * (float)k);
+      if (i % 3 == 1) {
+        Vec3 c = VAdd(top, VScale(ax, -0.42f));
+        mb.Cylinder(V3(c.x, h - 2.9f, c.z), V3(c.x, h - 1.9f, c.z), 0.21f, 0.21f, 10,
+                    V3(0.36f, 0.37f, 0.39f), 2.0f);
+      }
+      if (i % 2 == 0) {
+        const float ly = h - 1.25f;
+        Vec3 bc = VAdd(top, VScale(ax, 0.75f));
+        bc.y = ly;
+        mb.Box(bc, V3(0.75f, 0.035f, 0.035f), darkMetal, 2.0f);
+        Vec3 hc = VAdd(top, VScale(ax, 1.45f));
+        hc.y = ly - 0.09f;
+        mb.Box(hc, V3(0.30f, 0.07f, 0.17f), darkMetal, 2.0f);
+        Vec3 lc = hc;
+        lc.y -= 0.07f;
+        mb.Box(lc, V3(0.24f, 0.02f, 0.12f), V3(1.0f, 0.80f, 0.52f), 15.0f);
+      }
+      AddContact(kPoleX * (float)side, z, 0.35f, 0.35f, 0.0f, 0.45f, 0.7f, true);
+    }
+    // Wires: three on the top arm, two on the lower arm and a telecom cable
+    // under a bracket, each sagging between its two poles.
+    auto attach = [&](int i, float y, float reach) {
+      float z = kPoleZ0 + (float)i * kPoleSpacing;
+      float lean = (Hash01(i, 21, 918 + side) - 0.5f) * 0.08f;
+      return V3(kPoleX * (float)side + lean + dir * reach, y, z);
+    };
+    auto wire = [&](const Vec3 &a, const Vec3 &b, float sag, float r) {
+      const int segs = 8;
+      Vec3 prev = a;
+      for (int k = 1; k <= segs; k++) {
+        float tt = (float)k / (float)segs;
+        Vec3 pt = VMix(a, b, tt);
+        pt.y -= 4.0f * sag * tt * (1.0f - tt);
+        mb.Cylinder(prev, pt, r, r, 4, kWireCol, 2.0f);
+        prev = pt;
+      }
+    };
+    for (int i = 0; i + 1 < kPoleCount; i++) {
+      float h0 = PoleHeight(i, side), h1 = PoleHeight(i + 1, side);
+      for (int k = 0; k < 3; k++) {
+        float reach = 0.30f + 0.55f * (float)k;
+        wire(attach(i, h0 - 0.52f, reach), attach(i + 1, h1 - 0.52f, reach), 0.55f, 0.012f);
+      }
+      for (int k = 0; k < 2; k++) {
+        float reach = 0.35f + 0.60f * (float)k;
+        wire(attach(i, h0 - 1.72f, reach), attach(i + 1, h1 - 1.72f, reach), 0.50f, 0.012f);
+      }
+      wire(attach(i, h0 - 3.10f, 0.25f), attach(i + 1, h1 - 3.10f, 0.25f), 0.75f, 0.030f);
     }
   }
 
@@ -850,23 +1333,32 @@ static void AddWorldProps(MeshData &d) {
   AddContact(0.0f, 80.0f, 3.9f, 4.4f, 0.0f, 0.40f, 1.1f);
 }
 
+// Terrain mesh: a fine grid over the airbase (0.6 m cells, so the vertex
+// shader can displace sastrugi and drifts into the snowfield) growing
+// geometrically coarser out to the far ranges, where only the big shapes show.
 static void BuildTerrainMesh(MeshData &d) {
-  const int N = 250;
-  const float extent = 520.0f;
-  d.v.reserve((N + 1) * (N + 1));
+  std::vector<float> coords;
+  const float inner = 112.0f, fine = 0.6f;
+  for (float x = -inner; x <= inner + 1e-3f; x += fine) coords.push_back(x);
+  std::vector<float> outer;
+  float step = fine;
+  for (float x = inner; x < 520.0f; x += step) { outer.push_back(x + step); step *= 1.075f; }
+  for (size_t i = outer.size(); i-- > 0;) coords.insert(coords.begin(), -outer[i]);
+  for (float v : outer) coords.push_back(v);
+  const int N = (int)coords.size() - 1;
+  d.v.reserve((size_t)(N + 1) * (N + 1));
   for (int zi = 0; zi <= N; zi++) {
     for (int xi = 0; xi <= N; xi++) {
-      float x = -extent + 2.0f * extent * (float)xi / (float)N;
-      float z = -extent + 2.0f * extent * (float)zi / (float)N;
+      float x = coords[xi], z = coords[zi];
       float y = TerrainHeight(x, z);
-      Vec3 n = TerrainNormal(x, z, 2.0f);
+      Vec3 n = TerrainNormal(x, z, 1.2f);
       float var = 0.92f + 0.14f * Fbm2(x * 0.08f, z * 0.08f, 3);
       Vertex v{x, y, z, n.x, n.y, n.z, x * 0.1f, z * 0.1f,
                0.78f * var, 0.84f * var, 0.92f * var, 1.0f, 0.0f};
       d.v.push_back(v);
     }
   }
-  d.idx.reserve(N * N * 6);
+  d.idx.reserve((size_t)N * N * 6);
   for (int zi = 0; zi < N; zi++) {
     for (int xi = 0; xi < N; xi++) {
       unsigned int i0 = (unsigned int)(zi * (N + 1) + xi);
@@ -900,11 +1392,16 @@ static void AddFoliageCard(MeshData &d, const Vec3 &base, const Vec3 &tip, const
   const Vec3 s1 = VAdd(shoulder, VScale(side, halfW));
   const Vec3 s2 = VSub(shoulder, VScale(side, halfW));
   unsigned int i = (unsigned int)d.v.size();
-  auto push = [&](const Vec3 &p) {
-    Vertex v{p.x, p.y, p.z, n.x, n.y, n.z, 0.0f, 0.0f, col.x, col.y, col.z, 1.0f, mat};
+  // Card coordinates: v runs base (0) to tip (1), u across the kite with the
+  // twig on the centre line, which is what the needle-spray cut-out in the
+  // surface shader is drawn in.
+  const Vec2 cardUv[4] = {{0.5f, 0.0f}, {1.0f, 0.42f}, {0.5f, 1.0f}, {0.0f, 0.42f}};
+  const Vec3 corners[4] = {base, s1, tip, s2};
+  for (int k = 0; k < 4; k++) {
+    const Vec3 &p = corners[k];
+    Vertex v{p.x, p.y, p.z, n.x, n.y, n.z, cardUv[k].x, cardUv[k].y, col.x, col.y, col.z, 1.0f, mat};
     d.v.push_back(v);
-  };
-  push(base); push(s1); push(tip); push(s2);
+  }
   d.idx.push_back(i); d.idx.push_back(i + 1); d.idx.push_back(i + 2);
   d.idx.push_back(i); d.idx.push_back(i + 2); d.idx.push_back(i + 3);
 }
@@ -1161,239 +1658,552 @@ static void StampTrailSegment(const Vec3 &a, const Vec3 &b) {
 // ------------------------------------------------------ destructible hangars
 static void BuildHangarPanels() {
   gHangarPanels.clear();
-  const Vec3 wallCol{0.175f, 0.200f, 0.190f};
-  const Vec3 roofCol{0.120f, 0.135f, 0.140f};
+  const Vec3 wallCol{0.165f, 0.190f, 0.180f};
+  const Vec3 doorCol{0.14f, 0.16f, 0.17f};
   const Vec3 darkMetal{0.052f, 0.057f, 0.064f};
-  const Vec3 redCol{0.44f, 0.050f, 0.036f};
-  const float T = 0.14f;
-  auto add = [&](int ev, const Vec3 &pos, const Vec3 &half, const Vec3 &col, float mat, float roll,
-                 float yaw0 = 0.0f, float pitch0 = 0.0f) {
+  const Vec3 concrete{0.18f, 0.19f, 0.20f};
+  const float T = 0.008f;   // half thickness of a corrugated sheet
+  int pieceId = 0;
+
+  auto add = [&](int ev, const Vec3 &pos, const Vec3 &n, const Vec3 &t, const Vec3 &half,
+                 const Vec3 &col, float mat, float rnd) {
     HangarPanel p{};
-    p.ev = ev; p.pos = pos; p.half = half; p.col = col; p.mat = mat; p.roll = roll;
-    p.yaw0 = yaw0; p.pitch0 = pitch0;
+    p.ev = ev;
+    p.rot0 = SheetRotation(n, t);
+    // Small imperfections: a sheet sits a centimetre or two proud of its
+    // neighbours and leans a fraction of a degree, never a tidy grid.
+    float proud = (rnd - 0.5f) * 0.006f;
+    p.pos = VAdd(pos, VScale(n, proud));
+    p.half = half;
+    p.col = col;
+    p.mat = mat;
+    p.seed = rnd;
     gHangarPanels.push_back(p);
   };
-  int pieceId = 0;
-  // Shred a wall into ragged cladding shards: every row and every cell has its
-  // own random size, depth, colour and slight tilt in and out of the wall
-  // plane, so the facade reads as a jumble of torn plates instead of a grid.
-  auto shredWall = [&](int ev, const Vec3 &c0, const Vec3 &uAxis, const Vec3 &vAxis,
-                       const Vec3 &normal, float W, float H, float colW, float rowH,
-                       const Vec3 &baseCol, float mat, float thick, bool sideWall,
-                       float tilt) {
-    float v = 0.0f;
-    int row = 0;
-    while (v < H - 0.02f) {
-      int ri = ++pieceId;
-      float h = rowH * (0.45f + 1.20f * Hash01(ri, 17, ev * 131 + 11));
-      if (v + h > H || H - (v + h) < rowH * 0.30f) h = H - v;
-      float u = 0.0f;
-      while (u < W - 0.02f) {
-        int ci = ++pieceId;
-        float w = colW * (0.42f + 1.30f * Hash01(ci, 11, ev * 131 + 7 + row * 13));
-        if (u + w > W || W - (u + w) < colW * 0.26f) w = W - u;
-        int id = ci * 97 + ri * 7 + row * 31;
-        float r1 = Hash01(id, 23, ev * 131 + 13), r2 = Hash01(id, 29, ev * 131 + 17);
-        float r3 = Hash01(id, 31, ev * 131 + 19), r4 = Hash01(id, 37, ev * 131 + 23);
-        float r5 = Hash01(id, 41, ev * 131 + 29), r6 = Hash01(id, 43, ev * 131 + 31);
-        // Each plate is its own size and shifts off the cell centre, so edges
-        // stagger over their neighbours instead of lining up in rows.
-        float pw = w * (1.22f + 0.35f * r1);
-        float ph = h * (1.18f + 0.36f * r2);
-        Vec3 ctr = VAdd(VAdd(c0, VScale(uAxis, u + w * 0.5f + (r1 - 0.5f) * 0.16f * w)),
-                        VScale(vAxis, v + h * 0.5f + (r2 - 0.5f) * 0.14f * h));
-        float tk = thick * (0.55f + 0.45f * r3);
-        ctr = VAdd(ctr, VScale(normal, tk + thick * (r4 - 0.5f) * 0.9f));
-        Vec3 col = VScale(baseCol, 0.72f + 0.50f * r5);
-        col.x *= 0.88f + 0.24f * r6;
-        col.y *= 0.92f + 0.18f * r1;
-        col.z *= 0.92f + 0.18f * r2;
-        if (r6 > 0.86f) col = VMix(col, V3(0.115f, 0.082f, 0.060f), 0.60f);
-        else if (r6 < 0.10f) col = VScale(col, 0.70f);
-        Vec3 half = sideWall ? V3(tk, ph * 0.5f, pw * 0.5f)
-                             : V3(pw * 0.5f, ph * 0.5f, tk);
-        float inJit = (r6 - 0.5f) * tilt;
-        float outJit = (r4 - 0.5f) * tilt * 0.8f;
-        float yawJit = (r1 - 0.5f) * tilt * 0.9f;
-        if (sideWall)
-          add(ev, ctr, half, col, mat, outJit, yawJit, inJit);
-        else
-          add(ev, ctr, half, col, mat, inJit, yawJit, outJit);
-        u += w;
-      }
-      v += h;
-      row++;
+
+  auto buildHangar = [&](int ev, const HangarArch &h, float tintSeed) {
+    // Round the arch: sheets 2.5 m long up the curve, 1 m along the axis.
+    float arcLen = 0.0f;
+    Vec3 pp, pn, pt;
+    ArchFrame(h, 0.0f, pp, pn, pt);
+    Vec3 prev = pp;
+    const int kProbe = 64;
+    for (int i = 1; i <= kProbe; i++) {
+      float th = -1.5707963f + 3.1415926f * (float)i / (float)kProbe;
+      ArchFrame(h, th, pp, pn, pt);
+      if (i == 1) prev = pp;
+      if (i > 1) arcLen += VLen(VSub(pp, prev));
+      prev = pp;
     }
-  };
-  // Roof plate shredder: ragged plates across both gable slopes, each nudged
-  // off the slope in its own direction so the roof never reads as a grid.
-  auto shredRoof = [&](int ev, float cx, float cz, float ridgeY, float eaveY, float run,
-                       float slabHZ, const Vec3 &baseCol, float thick) {
-    float rise = ridgeY - eaveY;
-    float L = std::sqrt(run * run + rise * rise);
-    for (int s = -1; s <= 1; s += 2) {
-      float baseRoll = -(float)s * std::atan2(rise, run);
-      float cr = std::cos(baseRoll), sr = std::sin(baseRoll);
-      float midX = cx + (float)s * run * 0.5f, midY = 0.5f * (ridgeY + eaveY);
-      float nrx = -sr, nry = cr;
-      float lz = cz - slabHZ;
-      int row = 0;
-      while (lz < cz + slabHZ - 0.02f) {
-        int ri = ++pieceId;
-        float h = 1.95f * (0.45f + 1.20f * Hash01(ri, 57, 720 + ev * 17));
-        if (lz + h > cz + slabHZ || cz + slabHZ - (lz + h) < 0.55f) h = cz + slabHZ - lz;
-        float lx = -L * 0.5f;
-        while (lx < L * 0.5f - 0.02f) {
-          int ci = ++pieceId;
-          float w = 1.50f * (0.42f + 1.30f * Hash01(ci, 51, 700 + ev * 17 + row * 19));
-          if (lx + w > L * 0.5f || L * 0.5f - (lx + w) < 0.40f) w = L * 0.5f - lx;
-          int id = ci * 89 + ri * 13 + row * 29;
-          float r1 = Hash01(id, 61, 733), r2 = Hash01(id, 67, 741), r3 = Hash01(id, 71, 757);
-          float r4 = Hash01(id, 73, 761), r5 = Hash01(id, 79, 773);
-          float pw = w * (1.22f + 0.35f * r1);
-          float ph = h * (1.18f + 0.36f * r2);
-          float px = lx + w * 0.5f + (r1 - 0.5f) * 0.16f * w;
-          float pz = lz + h * 0.5f + (r2 - 0.5f) * 0.14f * h;
-          float tk = thick * (0.55f + 0.45f * r3);
-          float lift = tk + thick * (r4 - 0.5f) * 0.8f;
-          Vec3 ctr{midX + cr * px + nrx * lift, midY + sr * px + nry * lift, pz};
-          Vec3 col = VScale(baseCol, 0.68f + 0.55f * r5);
-          col.x *= 0.88f + 0.22f * r1;
-          col.z *= 0.92f + 0.16f * r2;
-          if (r5 > 0.87f) col = VMix(col, V3(0.17f, 0.11f, 0.07f), 0.55f);
-          add(ev, ctr, V3(pw * 0.5f, tk, ph * 0.5f),
-              col, 1.0f, baseRoll + (r5 - 0.5f) * 0.12f,
-              (r2 - 0.5f) * 0.14f, (r1 - 0.5f) * 0.10f);
-          lx += w;
+    const int kSeg = (int)std::lround(arcLen / 2.5f);
+    const int kBay = (int)std::lround(2.0f * h.hz / 1.0f);
+    const float bayW = 2.0f * h.hz / (float)kBay;
+    // Stagger the rings half a sheet so the seams do not line up into long
+    // lines down the roof.
+    // Lay a row of sheets along the hangar axis between zLo and zHi, optionally
+    // staggered by a fraction of a bay. The end sheets are clipped to the
+    // extents so a staggered row leaves no half-bay holes at either end.
+    auto addRow = [&](float zLo, float zHi, float stagger, auto place) {
+      float z = zLo - stagger * bayW;
+      int b = 0;
+      while (z < zHi - 0.02f) {
+        float z0 = std::fmax(z, zLo);
+        float z1 = std::fmin(z + bayW, zHi);
+        if (z1 - z0 > 0.12f) place(b, 0.5f * (z0 + z1), 0.5f * (z1 - z0));
+        z += bayW;
+        b++;
+      }
+    };
+    for (int s = 0; s < kSeg; s++) {
+      float th0 = -1.5707963f + 3.1415926f * (float)s / (float)kSeg;
+      float th1 = -1.5707963f + 3.1415926f * (float)(s + 1) / (float)kSeg;
+      Vec3 p0, n0, t0, p1, n1, t1;
+      ArchFrame(h, th0, p0, n0, t0);
+      ArchFrame(h, th1, p1, n1, t1);
+      Vec3 mid = VAdd(VScale(VAdd(p0, p1), 0.5f), VScale(VNorm(VAdd(n0, n1)), 0.06f));
+      Vec3 n = VNorm(VAdd(n0, n1));
+      Vec3 t = VNorm(VSub(p1, p0));
+      float len = 0.5f * VLen(VSub(p1, p0)) * 0.9965f;
+      // Alternate rings are staggered half a sheet so the seams do not line
+      // up into long lines down the roof.
+      addRow(h.cz - h.hz, h.cz + h.hz, (s & 1) ? 0.5f : 0.0f, [&](int b, float zc, float halfW) {
+        float r = Hash01(ev * 1000 + s, b, 77 + (int)(tintSeed * 10.0f));
+        Vec3 col = VScale(wallCol, 0.97f + 0.06f * r);
+        col.z *= 0.97f + 0.06f * Hash01(s, b, ev);
+        Vec3 c = mid;
+        c.z = zc;
+        add(ev, c, n, t, V3(halfW * 0.9965f, T, len), col, 1.0f, r);
+      });
+    }
+    // Walls to the spring line: two rows of 1 m x 2 m sheets on each side,
+    // the upper row staggered by half a sheet.
+    for (int side = -1; side <= 1; side += 2) {
+      Vec3 n{(float)side, 0.0f, 0.0f};
+      Vec3 t{0.0f, 1.0f, 0.0f};
+      for (int row = 0; row < 2; row++) {
+        float y0 = (float)row * (h.spring * 0.5f);
+        addRow(h.cz - h.hz, h.cz + h.hz, (row == 1) ? 0.5f : 0.0f, [&](int b, float zc, float halfW) {
+          float r = Hash01(ev * 77 + b, row, 31 + side + 5);
+          Vec3 col = VScale(wallCol, 0.97f + 0.06f * r);
+          Vec3 c{h.cx + (float)side * (h.a + 0.06f), y0 + h.spring * 0.25f, zc};
+          add(ev, c, n, t, V3(halfW * 0.9965f, T, h.spring * 0.25f * 0.9965f), col, 1.0f, r);
+        });
+      }
+    }
+    // End walls: sheets filling the arch profile; the +z end leaves the
+    // door opening clear below doorH.
+    const float doorHalf = h.a * 0.62f, doorH = h.spring + h.b * 0.42f;
+    for (int end = -1; end <= 1; end += 2) {
+      Vec3 n{0.0f, 0.0f, (float)end};
+      Vec3 t{1.0f, 0.0f, 0.0f};
+      const int kCols = (int)std::lround(2.0f * h.a / 1.0f);
+      const float colW = 2.0f * h.a / (float)kCols;
+      for (int col = 0; col < kCols; col++) {
+        float x0 = h.cx - h.a + (float)col * colW;
+        float xc = x0 + colW * 0.5f;
+        float u = (xc - h.cx) / h.a;
+        float topY = h.spring + h.b * std::sqrt(std::fmax(1.0f - u * u, 0.0f));
+        for (float y0 = 0.0f; y0 < topY - 0.3f; y0 += 2.0f) {
+          float y1 = std::fmin(y0 + 2.0f, topY);
+          if (y1 - y0 < 0.5f) continue;
+          float yc = 0.5f * (y0 + y1);
+          if (end > 0 && std::fabs(xc - h.cx) < doorHalf && yc < doorH) continue;
+          float r = Hash01(ev * 13 + col, (int)(y0 * 3.0f), 61 + end);
+          Vec3 c{xc, yc, h.cz + (float)end * (h.hz + 0.06f)};
+          Vec3 col3 = end > 0 ? VScale(doorCol, 0.86f + 0.26f * r) : VScale(wallCol, 0.93f + 0.14f * r);
+          add(ev, c, n, t, V3(colW * 0.5f * 0.9965f, T, 0.5f * (y1 - y0) * 0.9965f), col3, 1.0f, r);
         }
-        lz += h;
-        row++;
       }
     }
+    // A red-and-white band of trim sheets along the crown.
+    (void)pieceId;
   };
 
-  // Hangar A (left): blast 1 reaches its right-front corner at t = 15.6 s and
-  // tears off only the cladding it can reach.
-  {
-    const int ev = 1;
-    const float cx = -38.0f, cz = -30.0f, hx = 11.0f, hz = 17.0f, hh = 8.8f;
-    shredWall(ev, V3(cx - hx, 0.0f, cz + hz), V3(1, 0, 0), V3(0, 1, 0), V3(0, 0, 1),
-              2.0f * hx, hh, 1.85f, 1.70f, wallCol, 1.0f, T, false, 0.055f);
-    shredWall(ev, V3(cx - hx, 0.0f, cz - hz), V3(1, 0, 0), V3(0, 1, 0), V3(0, 0, -1),
-              2.0f * hx, hh, 1.95f, 1.75f, wallCol, 1.0f, T, false, 0.055f);
-    shredWall(ev, V3(cx - hx, 0.0f, cz - hz), V3(0, 0, 1), V3(0, 1, 0), V3(-1, 0, 0),
-              2.0f * hz, hh, 2.05f, 1.70f, wallCol, 1.0f, T, true, 0.020f);
-    shredWall(ev, V3(cx + hx, 0.0f, cz + hz), V3(0, 0, -1), V3(0, 1, 0), V3(1, 0, 0),
-              2.0f * hz, hh, 2.05f, 1.70f, wallCol, 1.0f, T, true, 0.020f);
-    shredWall(ev, V3(cx - 5.6f, 0.10f, cz + hz + 0.24f), V3(1, 0, 0), V3(0, 1, 0), V3(0, 0, 1),
-              11.2f, 7.3f, 1.40f, 1.50f, darkMetal, 2.0f, 0.12f, false, 0.040f);
-    for (int i = 0; i < 6; i++) {
-      float h = Hash01(i, 91, 781);
-      float x = cx - hx * 0.72f + ((float)i + 0.5f) * (2.0f * hx * 0.72f / 6.0f);
-      add(ev, V3(x + (h - 0.5f) * 0.08f, 8.00f + (h - 0.5f) * 0.05f, cz + hz + 0.40f),
-          V3(hx * 0.72f / 6.0f * 1.04f, 0.21f * (0.8f + 0.4f * h), 0.10f),
-          VScale(redCol, 0.85f + 0.30f * h), 8.0f, (h - 0.5f) * 0.06f);
-    }
-    shredRoof(ev, cx, cz, hh + 3.9f, hh - 0.15f, hx + 0.55f, hz + 0.75f, roofCol, 0.14f);
+  HangarArch A{-38.0f, -30.0f, 11.0f, 7.0f, 4.0f, 17.0f};
+  HangarArch B{34.0f, -38.0f, 10.0f, 6.4f, 3.8f, 14.0f};
+  buildHangar(1, A, 0.3f);
+  buildHangar(2, B, 0.7f);
+
+  // Group the sheets of each hangar into random chunks. A blast does not peel
+  // off neat single sheets: it tears the cladding into ragged pieces of
+  // several sheets still fixed to a sliver of purlin. Chunks grow from random
+  // seed sheets over their neighbours and stop at random sizes, so no two
+  // blasts leave the same wreckage.
+  std::vector<int> order(gHangarPanels.size());
+  for (size_t i = 0; i < order.size(); i++) order[i] = (int)i;
+  for (size_t i = order.size(); i > 1; i--) {
+    size_t j = (size_t)(Hash01((int)i, 5, 3001) * (float)i);
+    std::swap(order[i - 1], order[j]);
   }
-  // Hangar B (right-back): blast 2 clips its left-front corner at t = 20.2 s,
-  // then the huge blast at t = 25.0 s tears down every remaining piece.
-  {
-    const int ev = 2;
-    const float cx = 34.0f, cz = -38.0f, hx = 10.0f, hz = 14.0f, hh = 8.0f;
-    shredWall(ev, V3(cx - hx, 0.0f, cz + hz), V3(1, 0, 0), V3(0, 1, 0), V3(0, 0, 1),
-              2.0f * hx, hh, 1.85f, 1.65f, wallCol, 1.0f, T, false, 0.055f);
-    shredWall(ev, V3(cx - hx, 0.0f, cz - hz), V3(1, 0, 0), V3(0, 1, 0), V3(0, 0, -1),
-              2.0f * hx, hh, 1.95f, 1.70f, wallCol, 1.0f, T, false, 0.055f);
-    shredWall(ev, V3(cx - hx, 0.0f, cz - hz), V3(0, 0, 1), V3(0, 1, 0), V3(-1, 0, 0),
-              2.0f * hz, hh, 2.00f, 1.65f, wallCol, 1.0f, T, true, 0.020f);
-    shredWall(ev, V3(cx + hx, 0.0f, cz + hz), V3(0, 0, -1), V3(0, 1, 0), V3(1, 0, 0),
-              2.0f * hz, hh, 2.00f, 1.65f, wallCol, 1.0f, T, true, 0.020f);
-    shredWall(ev, V3(cx - 4.8f, 0.10f, cz + hz + 0.24f), V3(1, 0, 0), V3(0, 1, 0), V3(0, 0, 1),
-              9.6f, 6.6f, 1.35f, 1.45f, darkMetal, 2.0f, 0.12f, false, 0.040f);
-    for (int i = 0; i < 5; i++) {
-      float h = Hash01(i, 93, 783);
-      float x = cx - hx * 0.70f + ((float)i + 0.5f) * (2.0f * hx * 0.70f / 5.0f);
-      add(ev, V3(x + (h - 0.5f) * 0.08f, 7.22f + (h - 0.5f) * 0.05f, cz + hz + 0.40f),
-          V3(hx * 0.70f / 5.0f * 1.04f, 0.20f * (0.8f + 0.4f * h), 0.10f),
-          VScale(redCol, 0.85f + 0.30f * h), 8.0f, (h - 0.5f) * 0.06f);
+  std::vector<std::vector<int>> chunks;
+  for (int seedIdx : order) {
+    if (gHangarPanels[seedIdx].chunk >= 0) continue;
+    int id = (int)chunks.size();
+    chunks.push_back({});
+    float h1 = Hash01(seedIdx, 9, 3002), h2 = Hash01(seedIdx, 11, 3003);
+    int target = 1 + (int)(h1 * h2 * 13.0f);
+    std::vector<int> frontier{seedIdx};
+    gHangarPanels[seedIdx].chunk = id;
+    while (!frontier.empty() && (int)chunks[id].size() < target) {
+      int cur = frontier.back();
+      frontier.pop_back();
+      chunks[id].push_back(cur);
+      const HangarPanel &c = gHangarPanels[cur];
+      for (size_t j = 0; j < gHangarPanels.size(); j++) {
+        HangarPanel &o = gHangarPanels[j];
+        if (o.chunk >= 0 || o.ev != c.ev) continue;
+        if (VLen(VSub(o.pos, c.pos)) > 2.7f) continue;
+        if (Hash01(cur * 131 + (int)j, 7, 3004) < 0.72f) {
+          o.chunk = id;
+          frontier.push_back((int)j);
+        }
+      }
     }
-    shredRoof(ev, cx, cz, hh + 3.3f, hh - 0.15f, hx + 0.55f, hz + 0.65f, roofCol, 0.14f);
   }
-  // Blast response: the shock from each nearby impact tears loose only the
-  // panels it reaches. Hangar B's remaining shell is torn down whole by the
-  // huge blast. Every piece follows a ballistic path and settles in the snow.
-  for (size_t i = 0; i < gHangarPanels.size(); i++) {
-    HangarPanel &p = gHangarPanels[i];
-    const Explosion &part = kExplosions[p.ev];
-    Vec3 dp = VSub(p.pos, part.pos);
-    float distPart = VLen(dp);
-    float partR = (p.ev == 1) ? 15.5f : 17.0f;
-    int pickEv = -1;
-    if (distPart < partR) pickEv = p.ev;
-    else if (p.ev == 2) pickEv = kBigBlast;
-    if (pickEv < 0) { p.breakT = 1e9f; continue; }
-    const Explosion &ex = kExplosions[pickEv];
-    bool big = (pickEv == kBigBlast);
-    Vec3 d = VSub(p.pos, ex.pos);
-    float dist = VLen(d);
-    float h1 = Hash01((int)i, 17, 811), h2 = Hash01((int)i, 23, 812);
-    float h3 = Hash01((int)i, 29, 813), h4 = Hash01((int)i, 31, 814);
-    float radial = ClampF(1.0f - dist / (big ? 70.0f : 38.0f), 0.10f, 1.0f);
-    Vec3 dn = dist > 0.01f ? VScale(d, 1.0f / dist) : V3(0.0f, 1.0f, 0.0f);
-    dn = VNorm(VAdd(dn, V3(0.0f, 0.30f, 0.0f)));
-    Vec3 tangH{-d.z, 0.0f, d.x};
-    float tl = std::sqrt(tangH.x * tangH.x + tangH.z * tangH.z);
-    Vec3 tang = tl > 1e-3f ? VScale(tangH, 1.0f / tl) : V3(1.0f, 0.0f, 0.0f);
-    float speed = big ? (8.5f + 8.0f * h1)
-                      : (2.4f + 2.6f * h1) * (0.6f + 0.4f * ex.strength);
-    p.vel = VAdd(VScale(dn, speed * radial * (0.65f + 0.5f * h4)),
-                 VAdd(V3(0.0f, (big ? 3.5f + 5.5f * h2 : 1.0f + 2.4f * h2) * radial, 0.0f),
-                      VScale(tang, (h3 - 0.5f) * speed * 0.8f * radial)));
-    p.angVel = V3((h1 - 0.5f) * (big ? 7.0f : 4.0f) * radial,
-                  (h2 - 0.5f) * (big ? 5.5f : 3.2f) * radial,
-                  (h3 - 0.5f) * (big ? 8.0f : 4.6f) * radial);
-    p.breakT = ex.t + 0.03f + dist * 0.0045f + h4 * 0.05f;
-    p.seed = h1;
-    float y0 = std::fmax(p.pos.y, 0.4f);
-    float vy = p.vel.y;
-    float L = (vy + std::sqrt(vy * vy + 19.6f * std::fmax(y0 - 0.6f, 0.2f))) / 9.8f;
-    p.landT = std::fmax(L, 0.12f);
-    Vec3 lp = VAdd(p.pos, VAdd(VScale(p.vel, p.landT), V3(0.0f, -4.9f * p.landT * p.landT, 0.0f)));
-    float ground = TerrainHeight(lp.x, lp.z) +
-                   std::fmin(p.half.x, std::fmin(p.half.y, p.half.z)) * 0.55f + 0.06f;
-    if (lp.y < ground) lp.y = ground;
-    p.landPos = lp;
-    p.strength = radial;
+  // Every sheet records where it sits in its chunk, crumpled a little: the
+  // welds that hold a torn piece together are never flat.
+  for (size_t k = 0; k < chunks.size(); k++) {
+    Vec3 c{0.0f, 0.0f, 0.0f};
+    for (int i : chunks[k]) c = VAdd(c, gHangarPanels[i].pos);
+    c = VScale(c, 1.0f / (float)chunks[k].size());
+    for (int i : chunks[k]) {
+      HangarPanel &p = gHangarPanels[i];
+      p.offPos = VSub(p.pos, c);
+      float a = (Hash01(i, 3, 3005) - 0.5f) * 0.55f, b = (Hash01(i, 5, 3006) - 0.5f) * 0.55f;
+      Mat4 cr = RotationFromEuler(a, b, 0.0f);
+      Mat4 tmp;
+      Mat4Multiply(tmp, cr, p.rot0);
+      for (int r = 0; r < 3; r++)
+        for (int cc = 0; cc < 3; cc++) p.offRot[r * 3 + cc] = tmp[cc * 4 + r];
+    }
+  }
+  gChunks = chunks;
+}
+
+// ------------------------------------------------------------- rigid bodies
+// A small impulse-based rigid-body solver. Every torn-off hangar chunk, steel
+// beam and lump of debris is a body with a diagonal inertia tensor. Each step
+// applies gravity and quadratic air drag, tests the corners of the body
+// against the snow and answers every contact with a normal impulse, a
+// friction impulse and a positional correction. Pieces therefore tumble,
+// bounce, slide and come to rest leaning on the snow the way real wreckage
+// does, instead of dropping straight down and sticking where they land.
+// The simulation is deterministic and advanced to the requested time, so a
+// frame requested at any moment (screenshots) sees the same wreckage.
+
+struct Quat { float x, y, z, w; };
+static Quat QuatMul(const Quat &a, const Quat &b) {
+  return {a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+          a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+          a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,
+          a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z};
+}
+static Quat QuatNormalize(Quat q) {
+  float l = std::sqrt(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w);
+  if (l < 1e-8f) return Quat{0.0f, 0.0f, 0.0f, 1.0f};
+  return Quat{q.x / l, q.y / l, q.z / l, q.w / l};
+}
+// Row-major rotation matrix of a unit quaternion.
+static void QuatToMat3(const Quat &q, float m[9]) {
+  float x = q.x, y = q.y, z = q.z, w = q.w;
+  m[0] = 1.0f - 2.0f * (y * y + z * z); m[1] = 2.0f * (x * y - z * w);     m[2] = 2.0f * (x * z + y * w);
+  m[3] = 2.0f * (x * y + z * w);         m[4] = 1.0f - 2.0f * (x * x + z * z); m[5] = 2.0f * (y * z - x * w);
+  m[6] = 2.0f * (x * z - y * w);         m[7] = 2.0f * (y * z + x * w);     m[8] = 1.0f - 2.0f * (x * x + y * y);
+}
+static Vec3 Mat3MulVec(const float m[9], const Vec3 &v) {
+  return V3(m[0] * v.x + m[1] * v.y + m[2] * v.z,
+            m[3] * v.x + m[4] * v.y + m[5] * v.z,
+            m[6] * v.x + m[7] * v.y + m[8] * v.z);
+}
+static Vec3 Mat3MulVecT(const float m[9], const Vec3 &v) {
+  return V3(m[0] * v.x + m[3] * v.y + m[6] * v.z,
+            m[1] * v.x + m[4] * v.y + m[7] * v.z,
+            m[2] * v.x + m[5] * v.y + m[8] * v.z);
+}
+// Quaternion of the rotation whose columns are the orthonormal axes.
+static Quat QuatFromAxes(const Vec3 &ex, const Vec3 &ey, const Vec3 &ez) {
+  float m[9] = {ex.x, ey.x, ez.x, ex.y, ey.y, ez.y, ex.z, ey.z, ez.z};
+  float tr = m[0] + m[4] + m[8];
+  Quat q;
+  if (tr > 0.0f) {
+    float s = 0.5f / std::sqrt(tr + 1.0f);
+    q.w = 0.25f / s; q.x = (m[7] - m[5]) * s; q.y = (m[2] - m[6]) * s; q.z = (m[3] - m[1]) * s;
+  } else if (m[0] > m[4] && m[0] > m[8]) {
+    float s = 2.0f * std::sqrt(1.0f + m[0] - m[4] - m[8]);
+    q.w = (m[7] - m[5]) / s; q.x = 0.25f * s; q.y = (m[1] + m[3]) / s; q.z = (m[2] + m[6]) / s;
+  } else if (m[4] > m[8]) {
+    float s = 2.0f * std::sqrt(1.0f + m[4] - m[0] - m[8]);
+    q.w = (m[2] - m[6]) / s; q.x = (m[1] + m[3]) / s; q.y = 0.25f * s; q.z = (m[5] + m[7]) / s;
+  } else {
+    float s = 2.0f * std::sqrt(1.0f + m[8] - m[0] - m[4]);
+    q.w = (m[3] - m[1]) / s; q.x = (m[2] + m[6]) / s; q.y = (m[5] + m[7]) / s; q.z = 0.25f * s;
+  }
+  return QuatNormalize(q);
+}
+
+struct Body {
+  Vec3 pos{0.0f, 0.0f, 0.0f}, vel{0.0f, 0.0f, 0.0f}, angVel{0.0f, 0.0f, 0.0f};
+  Quat q{0.0f, 0.0f, 0.0f, 1.0f};
+  Vec3 pos0{0.0f, 0.0f, 0.0f}, vel0{0.0f, 0.0f, 0.0f}, angVel0{0.0f, 0.0f, 0.0f};
+  Quat q0{0.0f, 0.0f, 0.0f, 1.0f};
+  Vec3 half{0.5f, 0.5f, 0.5f};     // bounding half extents, body frame
+  float invMass = 1.0f, invI[3] = {1.0f, 1.0f, 1.0f};
+  float drag = 0.05f;              // quadratic air drag coefficient
+  float rest = 0.18f, fric = 0.75f;
+  int first = -1, count = 0;       // member sheets (hangar chunks)
+  int cFirst = 0, cCount = 0;      // contact corners in gCorners (body frame)
+  Vec3 col{0.2f, 0.2f, 0.2f};
+  float mat = 2.0f;
+  float breakT = 1e9f;
+  bool asleep = false;
+  float stillT = 0.0f;
+};
+static std::vector<Body> gBodies;
+static std::vector<Vec3> gCorners;
+static std::vector<int> gMembers;     // sheet indices of hangar chunks
+static std::vector<int> gChunkBody;   // chunk -> body, -1 when it never breaks
+static float gSimTime = 0.0f;
+
+static void BodySetInertia(Body &b, float mass) {
+  // Box inertia about the bounding extents; thin pieces get a thickness floor
+  // so a sheet does not spin up without limit.
+  float hx = b.half.x, hy = std::fmax(b.half.y, 0.08f), hz = b.half.z;
+  b.invMass = 1.0f / mass;
+  b.invI[0] = 3.0f / (mass * (hy * hy + hz * hz));
+  b.invI[1] = 3.0f / (mass * (hx * hx + hz * hz));
+  b.invI[2] = 3.0f / (mass * (hx * hx + hy * hy));
+}
+
+static Vec3 BodyInvInertia(const Body &b, const float R[9], const Vec3 &a) {
+  Vec3 l = Mat3MulVecT(R, a);
+  return Mat3MulVec(R, V3(l.x * b.invI[0], l.y * b.invI[1], l.z * b.invI[2]));
+}
+
+static void SimStepBody(Body &b, float dt) {
+  const Vec3 up{0.0f, 1.0f, 0.0f};
+  {
+    // Gravity and air drag: a thin sheet flutters down far slower than a beam.
+    b.vel.y -= 9.81f * dt;
+    float sp = VLen(b.vel);
+    b.vel = VScale(b.vel, 1.0f / (1.0f + b.drag * sp * dt));
+    b.angVel = VScale(b.angVel, 1.0f / (1.0f + 0.9f * dt));
+    b.pos = VAdd(b.pos, VScale(b.vel, dt));
+    Quat wq{b.angVel.x * 0.5f * dt, b.angVel.y * 0.5f * dt, b.angVel.z * 0.5f * dt, 0.0f};
+    Quat dq = QuatMul(wq, b.q);
+    b.q = QuatNormalize(Quat{b.q.x + dq.x, b.q.y + dq.y, b.q.z + dq.z, b.q.w + dq.w});
+
+    float R[9];
+    QuatToMat3(b.q, R);
+    int contacts = 0;
+    float deepest = 0.0f;
+    for (int k = b.cFirst; k < b.cFirst + b.cCount; k++) {
+      Vec3 r = Mat3MulVec(R, gCorners[k]);
+      Vec3 pw = VAdd(b.pos, r);
+      float ground = TerrainHeight(pw.x, pw.z) + 0.02f;
+      if (pw.y >= ground) continue;
+      contacts++;
+      deepest = std::fmax(deepest, ground - pw.y);
+      Vec3 vp = VAdd(b.vel, VCross(b.angVel, r));
+      float jn = 0.0f;
+      if (vp.y < 0.0f) {
+        Vec3 rn = VCross(r, up);
+        float denom = b.invMass + VDot(up, VCross(BodyInvInertia(b, R, rn), r));
+        jn = -(1.0f + b.rest) * vp.y / std::fmax(denom, 1e-6f);
+        b.vel = VAdd(b.vel, VScale(up, jn * b.invMass));
+        b.angVel = VAdd(b.angVel, VScale(BodyInvInertia(b, R, rn), jn));
+      }
+      // Friction, also against the resting load when the normal impulse is zero.
+      Vec3 vp2 = VAdd(b.vel, VCross(b.angVel, r));
+      Vec3 vt{vp2.x, 0.0f, vp2.z};
+      float vtLen = VLen(vt);
+      if (vtLen > 1e-4f) {
+        Vec3 tdir = VScale(vt, -1.0f / vtLen);
+        Vec3 rt = VCross(r, tdir);
+        float denomT = b.invMass + VDot(tdir, VCross(BodyInvInertia(b, R, rt), r));
+        float jt = vtLen / std::fmax(denomT, 1e-6f);
+        float lim = b.fric * std::fmax(jn, 9.81f * dt / b.invMass);
+        jt = std::fmin(jt, lim);
+        b.vel = VAdd(b.vel, VScale(tdir, jt * b.invMass));
+        b.angVel = VAdd(b.angVel, VScale(BodyInvInertia(b, R, rt), jt));
+      }
+    }
+    if (contacts > 0) {
+      // Snow gives: push the body out of the ground gradually rather than
+      // snapping, which also lets heavy pieces sink a little as they settle.
+      b.pos.y += deepest * std::fmin(0.6f, 6.0f * dt) * 4.0f;
+      b.vel.x *= 1.0f - 1.5f * dt;
+      b.vel.z *= 1.0f - 1.5f * dt;
+      if (VLen(b.vel) < 0.25f && VLen(b.angVel) < 0.5f) b.stillT += dt; else b.stillT = 0.0f;
+      if (b.stillT > 0.7f) { b.asleep = true; b.vel = V3(0, 0, 0); b.angVel = V3(0, 0, 0); }
+    } else {
+      b.stillT = 0.0f;
+    }
   }
 }
 
-static void PanelMatrix(const HangarPanel &p, float t, Mat4 &out) {
-  float age = t - p.breakT;
-  if (age <= 0.0f) {
-    out = MakeModel(p.pos, p.yaw0, p.pitch0, p.roll, VScale(p.half, 2.0f));
-    return;
+static void SimulateBodiesTo(float t) {
+  if (t < gSimTime) {
+    // Seeking backwards (replay): restore every body and start again.
+    for (Body &b : gBodies) { b.pos = b.pos0; b.q = b.q0; b.vel = b.vel0; b.angVel = b.angVel0; b.asleep = false; b.stillT = 0.0f; }
+    gSimTime = 0.0f;
   }
-  float airAge = std::fmin(age, p.landT);
-  Vec3 pos = VAdd(p.pos, VAdd(VScale(p.vel, airAge), V3(0.0f, -4.9f * airAge * airAge, 0.0f)));
-  if (age >= p.landT) {
-    pos = p.landPos;
-  } else {
-    float floorY = TerrainHeight(pos.x, pos.z);
-    if (pos.y < floorY) pos.y = floorY;
+  const float dt = 1.0f / 90.0f;
+  while (gSimTime < t - 1e-6f) {
+    float step = std::fmin(dt, t - gSimTime);
+    for (Body &b : gBodies) {
+      if (b.asleep) continue;
+      if (gSimTime < b.breakT && gSimTime + step >= b.breakT) {
+        // The piece is loose from this instant; before it hangs in place.
+        b.pos = b.pos0; b.q = b.q0;
+      }
+      if (gSimTime < b.breakT) continue;
+      SimStepBody(b, step);
+    }
+    gSimTime += step;
   }
-  out = MakeModel(pos, p.yaw0 + p.angVel.y * airAge, p.pitch0 + p.angVel.x * airAge,
-                  p.roll + p.angVel.z * airAge, VScale(p.half, 2.0f));
+}
+
+// Launch impulse a blast gives a piece at distance d from its centre.
+static void BlastLaunch(Body &b, const Explosion &ex, const Vec3 &outN, bool big, float dist,
+                        int seed) {
+  float h1 = Hash01(seed, 17, 811), h2 = Hash01(seed, 23, 812);
+  float h3 = Hash01(seed, 29, 813), h4 = Hash01(seed, 31, 814);
+  float radial = ClampF(1.0f - dist / (big ? 70.0f : 40.0f), 0.25f, 1.0f);
+  Vec3 d = VSub(b.pos0, ex.pos);
+  float dl = VLen(d);
+  Vec3 dn = dl > 0.01f ? VScale(d, 1.0f / dl) : V3(0.0f, 1.0f, 0.0f);
+  // Pieces peel away from the blast, pushed also by the face they sat on and
+  // lifted by the fireball's updraught; a random sideways component keeps the
+  // spray from looking radial.
+  Vec3 dir = VNorm(VAdd(VAdd(dn, VScale(outN, 0.55f)), V3(0.0f, 0.30f, 0.0f)));
+  Vec3 tangH{-d.z, 0.0f, d.x};
+  float tl = std::sqrt(tangH.x * tangH.x + tangH.z * tangH.z);
+  Vec3 tang = tl > 1e-3f ? VScale(tangH, 1.0f / tl) : V3(1.0f, 0.0f, 0.0f);
+  float speed = big ? (22.0f + 22.0f * h1) : (9.0f + 9.0f * h1) * (0.6f + 0.4f * ex.strength);
+  b.vel0 = VAdd(VScale(dir, speed * radial * (0.65f + 0.5f * h4)),
+                VAdd(V3(0.0f, (big ? 6.0f + 8.0f * h2 : 2.0f + 4.0f * h2) * radial, 0.0f),
+                     VScale(tang, (h3 - 0.5f) * speed * 0.8f * radial)));
+  b.angVel0 = V3((h1 - 0.5f) * (big ? 10.0f : 7.0f) * radial,
+                 (h2 - 0.5f) * (big ? 8.0f : 5.5f) * radial,
+                 (h3 - 0.5f) * (big ? 12.0f : 8.0f) * radial);
+  b.vel = b.vel0;
+  b.angVel = b.angVel0;
+}
+
+// Give a body the corners of a box in its own frame.
+static void BodyBoxCorners(Body &b) {
+  b.cFirst = (int)gCorners.size();
+  b.cCount = 8;
+  for (int k = 0; k < 8; k++) {
+    gCorners.push_back(V3(((k & 1) ? 1.0f : -1.0f) * b.half.x, ((k & 2) ? 1.0f : -1.0f) * b.half.y,
+                          ((k & 4) ? 1.0f : -1.0f) * b.half.z));
+  }
+}
+
+// Turn the hangar chunks, the levelled hangar's steel and the debris of every
+// blast into bodies with their break times and launch velocities.
+static void BuildBodies() {
+  gBodies.clear();
+  gCorners.clear();
+  gMembers.clear();
+  const Vec3 steel{0.30f, 0.32f, 0.34f};
+
+  // Hangar chunks. The inner blast of the left hangar tears the sheets within
+  // its reach; any other blast tears the cladding next to it; the huge blast
+  // takes the rest of Hangar B whole.
+  gChunkBody.assign(gChunks.size(), -1);
+  for (size_t k = 0; k < gChunks.size(); k++) {
+    const std::vector<int> &mem = gChunks[k];
+    const int ev = gHangarPanels[mem[0]].ev;
+    Vec3 c{0.0f, 0.0f, 0.0f};
+    for (int i : mem) c = VAdd(c, gHangarPanels[i].pos);
+    c = VScale(c, 1.0f / (float)mem.size());
+    int pickEv = -1;
+    float best = 1e9f, pickDist = 0.0f;
+    for (int e = 0; e < kExplosionCount; e++) {
+      float d = VLen(VSub(c, kExplosions[e].pos));
+      float R = (ev == 2 && e == kBigBlast) ? 1e9f
+              : ((e == 1) ? 10.5f : 6.0f + 5.0f * kExplosions[e].strength);
+      if (d < R && kExplosions[e].t < best) { best = kExplosions[e].t; pickEv = e; pickDist = d; }
+    }
+    if (pickEv < 0) continue;
+    Body b;
+    b.first = (int)gMembers.size();
+    b.count = (int)mem.size();
+    Vec3 bb{0.0f, 0.0f, 0.0f};
+    Vec3 outN{0.0f, 0.0f, 0.0f};
+    b.cFirst = (int)gCorners.size();
+    for (int i : mem) {
+      gMembers.push_back(i);
+      const HangarPanel &p = gHangarPanels[i];
+      outN = VAdd(outN, Vec3{p.rot0[4], p.rot0[5], p.rot0[6]});
+      // The sheet's four corners, crumpled into the chunk's frame.
+      for (int k2 = 0; k2 < 4; k2++) {
+        Vec3 lc{((k2 & 1) ? 1.0f : -1.0f) * p.half.x, 0.0f, ((k2 & 2) ? 1.0f : -1.0f) * p.half.z};
+        Vec3 wc = VAdd(p.offPos, V3(p.offRot[0] * lc.x + p.offRot[1] * lc.y + p.offRot[2] * lc.z,
+                                     p.offRot[3] * lc.x + p.offRot[4] * lc.y + p.offRot[5] * lc.z,
+                                     p.offRot[6] * lc.x + p.offRot[7] * lc.y + p.offRot[8] * lc.z));
+        gCorners.push_back(wc);
+        bb = V3(std::fmax(bb.x, std::fabs(wc.x)), std::fmax(bb.y, std::fabs(wc.y)),
+                std::fmax(bb.z, std::fabs(wc.z)));
+      }
+    }
+    b.cCount = b.count * 4;
+    b.half = V3(std::fmax(bb.x, 0.2f), std::fmax(bb.y, 0.05f), std::fmax(bb.z, 0.2f));
+    BodySetInertia(b, 15.0f * (float)mem.size());
+    b.pos0 = c;
+    b.pos = c;
+    b.drag = 0.05f;
+    b.rest = 0.15f;
+    b.fric = 0.85f;
+    const Explosion &ex = kExplosions[pickEv];
+    b.breakT = ex.t + 0.03f + pickDist * 0.0045f + Hash01((int)k, 3, 820) * 0.05f;
+    BlastLaunch(b, ex, VNorm(outN), pickEv == kBigBlast, pickDist, (int)k * 7 + 1);
+    gBodies.push_back(b);
+    gChunkBody[k] = (int)gBodies.size() - 1;
+  }
+
+  // Steel ribs and purlins of the levelled hangar: heavy, low drag, so they
+  // travel far and hit the snow hard.
+  for (size_t i = 0; i < gBeamSpecs.size(); i++) {
+    const BeamSpec &sp = gBeamSpecs[i];
+    Body b;
+    b.half = sp.half;
+    b.col = VScale(steel, 0.92f + 0.16f * Hash01((int)i, 3, 830));
+    b.mat = 2.0f;
+    b.pos0 = sp.pos;
+    b.pos = sp.pos;
+    b.q0 = QuatFromAxes(sp.ex, sp.ey, sp.ez);
+    b.q = b.q0;
+    BodyBoxCorners(b);
+    float vol = 8.0f * sp.half.x * sp.half.y * sp.half.z;
+    BodySetInertia(b, 7850.0f * vol * 0.22f);
+    b.drag = 0.012f;
+    b.rest = 0.22f;
+    b.fric = 0.6f;
+    float d = VLen(VSub(sp.pos, kExplosions[kBigBlast].pos));
+    b.breakT = kExplosions[kBigBlast].t + 0.02f + d * 0.003f;
+    BlastLaunch(b, kExplosions[kBigBlast], V3(0.0f, 1.0f, 0.0f), true, d, (int)i * 13 + 5);
+    gBodies.push_back(b);
+  }
+
+  // Debris of every blast: torn plate, splintered planks and lumps of frozen
+  // ground, in irregular sizes rather than neat cubes.
+  for (int e = 0; e < kExplosionCount; e++) {
+    const bool huge = (e == kBigBlast);
+    const int pieces = huge ? 70 : 36;
+    const float boost = huge ? 1.6f : 1.0f;
+    for (int k = 0; k < pieces; k++) {
+      float h1 = Hash01(e * 41 + k, 2, 701), h2 = Hash01(e * 41 + k, 4, 702), h3 = Hash01(e * 41 + k, 6, 703);
+      float h4 = Hash01(e * 41 + k, 8, 704);
+      Body b;
+      int kind = k % 5;
+      if (kind == 0) {        // steel plate
+        b.half = V3(0.18f + 0.35f * h1, 0.012f, 0.20f + 0.45f * h2);
+        b.col = VScale(V3(0.24f, 0.25f, 0.27f), 0.7f + 0.6f * h3);
+        b.mat = 2.0f;
+      } else if (kind == 1) { // plank
+        b.half = V3(0.05f + 0.06f * h1, 0.02f + 0.015f * h2, 0.35f + 0.6f * h3);
+        b.col = VScale(V3(0.30f, 0.22f, 0.14f), 0.75f + 0.5f * h4);
+        b.mat = 5.0f;
+      } else {                // lump of frozen ground or concrete
+        b.half = V3(0.08f + 0.22f * h1, 0.06f + 0.14f * h2, 0.09f + 0.20f * h3);
+        b.col = VScale(V3(0.26f, 0.26f, 0.27f), 0.6f + 0.7f * h4);
+        b.mat = 3.0f;
+      }
+      float ang = h1 * 6.2831853f;
+      float rad = h2 * 1.6f;
+      b.pos0 = VAdd(kExplosions[e].pos, V3(std::cos(ang) * rad, 0.3f + 0.7f * h3, std::sin(ang) * rad));
+      b.pos = b.pos0;
+      b.q0 = QuatNormalize(Quat{h1 - 0.5f, h2 - 0.5f, h3 - 0.5f, 1.0f});
+      b.q = b.q0;
+      BodyBoxCorners(b);
+      BodySetInertia(b, 12.0f + 50.0f * h1 * h2);
+      b.drag = 0.03f;
+      b.rest = 0.30f;
+      b.fric = 0.7f;
+      b.breakT = kExplosions[e].t + 0.01f + 0.02f * h4;
+      float horiz = (4.0f + 11.0f * h2) * boost;
+      b.vel0 = V3(std::cos(ang) * horiz, (8.0f + 14.0f * h3) * boost, std::sin(ang) * horiz);
+      b.angVel0 = V3((h1 - 0.5f) * 24.0f, (h2 - 0.5f) * 18.0f, (h3 - 0.5f) * 24.0f);
+      b.vel = b.vel0;
+      b.angVel = b.angVel0;
+      gBodies.push_back(b);
+    }
+  }
+  gSimTime = 0.0f;
 }
 
 static void PushCubeRecord(std::vector<float> &rec, const Mat4 &m, const Vec3 &col,
-                           float mat, float emissive = 0.0f) {
+                           float mat, float emissive = 0.0f, bool localFrame = true) {
   size_t base = rec.size();
   rec.resize(base + 24);
   float *r = &rec[base];
   for (int k = 0; k < 16; k++) r[k] = m[k];
   r[16] = col.x; r[17] = col.y; r[18] = col.z; r[19] = 0.0f;
-  r[20] = mat; r[21] = emissive; r[22] = 0.0f; r[23] = 0.0f;
+  // Local-frame flag: the surface shader lays the material out in the box's
+  // own axes (metres), so corrugation and planks keep their scale.
+  r[20] = mat; r[21] = emissive; r[22] = 0.0f; r[23] = localFrame ? 1.0f : 0.0f;
 }
 
 static void GatherDynamicCubes(float t, std::vector<float> &cubeRec) {
@@ -1401,77 +2211,64 @@ static void GatherDynamicCubes(float t, std::vector<float> &cubeRec) {
   // Snowmobile removed: explosions are ground artillery impacts.
   (void)t;
 
-  // Destructible hangar panels: intact, then torn loose by the blast.
+  SimulateBodiesTo(t);
+
+  // Hangar cladding: sheets that never break loose stay on the frame; the
+  // others ride on their chunk's body, each at its own offset in the chunk.
+  float R[9], m9[9];
   for (const HangarPanel &p : gHangarPanels) {
     Mat4 m;
-    PanelMatrix(p, t, m);
+    int bi = (p.chunk >= 0) ? gChunkBody[p.chunk] : -1;
+    if (bi < 0 || t < gBodies[bi].breakT) {
+      m = p.rot0;
+    } else {
+      const Body &b = gBodies[bi];
+      QuatToMat3(b.q, R);
+      for (int r = 0; r < 3; r++)
+        for (int c = 0; c < 3; c++)
+          m9[r * 3 + c] = R[r * 3] * p.offRot[c] + R[r * 3 + 1] * p.offRot[3 + c] + R[r * 3 + 2] * p.offRot[6 + c];
+      Vec3 tp = VAdd(b.pos, Mat3MulVec(R, p.offPos));
+      for (int c = 0; c < 3; c++) {
+        float e = (c == 0) ? p.half.x * 2.0f : (c == 1) ? p.half.y * 2.0f : p.half.z * 2.0f;
+        for (int r = 0; r < 3; r++) m[c * 4 + r] = m9[r * 3 + c] * e;
+      }
+      m[12] = tp.x; m[13] = tp.y; m[14] = tp.z; m[15] = 1.0f;
+    }
+    Vec3 ext = VScale(p.half, 2.0f);
+    const float e[3] = {ext.x, ext.y, ext.z};
+    for (int c = 0; c < 3; c++) {
+      m[c * 4 + 0] *= e[c]; m[c * 4 + 1] *= e[c]; m[c * 4 + 2] *= e[c];
+    }
+    if (bi < 0 || t < gBodies[bi].breakT) {
+      m[12] = p.pos.x; m[13] = p.pos.y; m[14] = p.pos.z; m[15] = 1.0f;
+    }
     PushCubeRecord(cubeRec, m, p.col, p.mat);
   }
-  // Explosion debris chunks.
-  for (int e = 0; e < kExplosionCount; e++) {
-    float age = t - kExplosions[e].t;
-    if (age < 0.0f || age > 6.5f) continue;
-    const bool huge = (e == kBigBlast);
-    const int chunks = huge ? 90 : 46;
-    const float boost = huge ? 1.75f : 1.0f;
-    for (int k = 0; k < chunks; k++) {
-      float s1 = Hash01(e * 41 + k, 2, 701);
-      float s2 = Hash01(e * 41 + k, 4, 702);
-      float s3 = Hash01(e * 41 + k, 6, 703);
-      float ang = s1 * 6.2831853f;
-      float horiz = (3.0f + s2 * 10.0f) * boost;
-      Vec3 v0{std::cos(ang) * horiz, (5.0f + s3 * 12.0f) * boost, std::sin(ang) * horiz};
-      Vec3 p = VAdd(VAdd(kExplosions[e].pos, V3(0, 0.5f, 0)),
-                    VAdd(VScale(v0, age), V3(0, -4.9f * age * age, 0)));
-      float s = 0.10f + s2 * 0.30f;
-      // Ballistic flight until the chunk hits the snow, then it lies still.
-      // A small bounce settles it, and snow slowly buries it over 6 s.
-      float tRest = age;
-      float h = 0.0f;
-      {
-        Vec3 base = VAdd(kExplosions[e].pos, V3(0, 0.5f, 0));
-        float prevY = base.y;
-        float step = 0.02f;
-        Vec3 vel = v0;
-        Vec3 cur = base;
-        float tt = 0.0f;
-        bool rest = false;
-        while (tt < age && tt < 6.0f) {
-          float dt = std::fmin(step, age - tt);
-          vel.y -= 19.6f * dt;
-          cur = VAdd(cur, VScale(vel, dt));
-          tt += dt;
-          float gnd = TerrainHeight(cur.x, cur.z) + s * 0.5f;
-          if (cur.y < gnd) {
-            cur.y = gnd;
-            if (std::fabs(vel.y) > 2.2f) {
-              vel.y = -vel.y * 0.32f;
-              vel.x *= 0.55f; vel.z *= 0.55f;
-            } else {
-              rest = true;
-              break;
-            }
-          }
-          (void)prevY;
-        }
-        p = cur;
-        tRest = rest ? tt : age;
-        h = std::fmax(0.0f, 1.0f - age / 6.0f);
-      }
-      float bury = SmoothStepF(3.6f, 6.0f, age);
-      p.y -= s * 0.45f * bury;
-      float spin = std::fmin(age, tRest);
-      Mat4 m = MakeModel(p, spin * (2.0f + 4.0f * s1), spin * (1.5f + 3.0f * s3),
-                         spin * (1.0f + 2.0f * s2),
-                         V3(s * (0.75f + 0.7f * s1), s * (0.35f + 0.55f * s3),
-                            s * (0.6f + 0.8f * s2)));
-      Vec3 col = (k % 3 == 0) ? V3(0.22f, 0.23f, 0.25f) : V3(0.055f, 0.058f, 0.064f);
-      if (k % 7 == 0) col = V3(0.16f, 0.10f, 0.065f);
-      col = VScale(col, 0.78f + 0.50f * s1);
-      col = VMix(col, V3(0.55f, 0.60f, 0.68f), SmoothStepF(3.6f, 6.0f, age) * 0.45f);
-      (void)h;
-      PushCubeRecord(cubeRec, m, col, (k % 3 == 0) ? 6.0f : 2.0f);
+
+  // Loose steel and debris: one box each.
+  static int dbg = 0;
+  if (dbg == 0 && getenv("ELECTROBENCH_DEBUG_BODIES")) {
+    dbg = 1;
+    int shown = 0;
+    for (const Body &b : gBodies) {
+      if (b.first >= 0 || shown >= 3) continue;
+      shown++;
+      float R[9]; QuatToMat3(b.q, R);
+      std::fprintf(stderr, "body t=%.2f breakT=%.2f pos=(%.2f %.2f %.2f) q=(%.3f %.3f %.3f %.3f) Rcol2=(%.2f %.2f %.2f) half=(%.2f %.2f %.2f)\n",
+                   t, b.breakT, b.pos.x, b.pos.y, b.pos.z, b.q.x, b.q.y, b.q.z, b.q.w, R[2], R[5], R[8], b.half.x, b.half.y, b.half.z);
     }
+  }
+  for (const Body &b : gBodies) {
+    if (b.first >= 0) continue;
+    Mat4 m;
+    QuatToMat3(b.q, R);
+    const float e[3] = {b.half.x * 2.0f, b.half.y * 2.0f, b.half.z * 2.0f};
+    for (int c = 0; c < 3; c++) {
+      for (int r = 0; r < 3; r++) m[c * 4 + r] = R[r * 3 + c] * e[c];
+      m[c * 4 + 3] = 0.0f;
+    }
+    m[12] = b.pos.x; m[13] = b.pos.y; m[14] = b.pos.z; m[15] = 1.0f;
+    PushCubeRecord(cubeRec, m, b.col, b.mat);
   }
 }
 
@@ -1527,6 +2324,7 @@ static void Setup() {
   BuildTerrainMesh(terrain);
   AddWorldProps(world);
   BuildHangarPanels();
+  BuildBodies();
   BuildContactTexture();
   BuildPineMesh(pineNear, true);
   BuildPineMesh(pineFar, false);
@@ -1657,10 +2455,15 @@ static void Setup() {
                           resolveAssetPath("shaders/cliff/snow_frag.glsl").c_str());
   gFogProg = LinkProgram(resolveAssetPath("shaders/cliff/fog_vert.glsl").c_str(),
                          resolveAssetPath("shaders/cliff/fog_frag.glsl").c_str());
+  gSkyFillProg = LinkProgram(resolveAssetPath("shaders/cliff/sky_vert.glsl").c_str(),
+                             resolveAssetPath("shaders/cliff/skyfill_frag.glsl").c_str());
   gHudProg = LinkProgram(resolveAssetPath("shaders/dusk/hud_vert.glsl").c_str(),
                          resolveAssetPath("shaders/dusk/hud_frag.glsl").c_str());
 
   // Shadow map: one static sun shadow pass covers terrain, airbase and pines.
+  // 4096 over a 236 m square is 5.8 cm per texel, fine enough that the
+  // blocker search can resolve contact-hardening penumbrae at the foot of a
+  // pole or a hangar frame.
   glGenFramebuffers(1, &gShadowFbo);
   glGenTextures(1, &gShadowTex);
   glBindTexture(GL_TEXTURE_2D, gShadowTex);
@@ -1705,23 +2508,99 @@ static void Setup() {
   glReadBuffer(GL_NONE);
   glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
+  // Storm sky texture (ray-marched once per frame) and its target.
+  if (const char *s = std::getenv("ELECTROBENCH_SKYHALF")) gSkyHalfRes = std::atoi(s) != 0;
+  {
+    const int div = gSkyHalfRes ? 2 : 1;
+    gSkyW = (gWindowWidth + div - 1) / div;
+    gSkyH = (gWindowHeight + div - 1) / div;
+    glGenTextures(1, &gSkyTex);
+    glBindTexture(GL_TEXTURE_2D, gSkyTex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, gSkyW, gSkyH, 0, GL_RGBA, GL_FLOAT, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glGenFramebuffers(1, &gSkyFbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, gSkyFbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, gSkyTex, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  }
+  // Environment cubemaps for image-based lighting (with mips for the
+  // roughness-dependent specular lookup) and for aerial perspective.
+  {
+    glGenTextures(1, &gEnvTex);
+    glBindTexture(GL_TEXTURE_CUBE_MAP, gEnvTex);
+    for (int f = 0; f < 6; f++)
+      glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + f, 0, GL_RGBA16F, kEnvSize, kEnvSize, 0,
+                   GL_RGBA, GL_FLOAT, nullptr);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glGenerateMipmap(GL_TEXTURE_CUBE_MAP);
+    glGenTextures(1, &gSkyEnvTex);
+    glBindTexture(GL_TEXTURE_CUBE_MAP, gSkyEnvTex);
+    for (int f = 0; f < 6; f++)
+      glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + f, 0, GL_RGBA16F, kSkyEnvSize, kSkyEnvSize, 0,
+                   GL_RGBA, GL_FLOAT, nullptr);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glGenerateMipmap(GL_TEXTURE_CUBE_MAP);
+    glGenFramebuffers(1, &gEnvFbo);
+  }
+
+  // Camera and lens for the photoreal pass. Exposure is set per frame from
+  // the sky's measured brightness (see RenderScene), so the frame keeps a
+  // consistent key as the sun comes and goes behind the deck.
   gPostSettings = postproc::Settings{};
-  gPostSettings.exposure = 0.92f;
-  gPostSettings.bloom = 0.100f;
-  gPostSettings.aberration = 0.008f;
-  gPostSettings.vignette = 0.23f;
-  gPostSettings.grain = 0.013f;
-  gPostSettings.flare = 0.90f;
-  gPostSettings.threshold = 1.08f;
-  gPostSettings.knee = 0.55f;
-  // Custom 2x SSAA in every scene by default; ELECTROBENCH_MSAA=4 selects
-  // hardware MSAA instead.
+  gPostSettings.exposure = 0.90f;
+  gPostSettings.bloom = 0.070f;
+  gPostSettings.aberration = 0.0022f;
+  gPostSettings.vignette = 0.26f;
+  gPostSettings.grain = 0.010f;
+  gPostSettings.flare = 0.55f;
+  gPostSettings.threshold = 1.15f;
+  gPostSettings.knee = 0.60f;
+  gPostSettings.near = kNear;
+  gPostSettings.far = kFar;
+  // Depth of field: a 35 mm lens at about f/4. The focus plane follows the
+  // camera's look-at point; the far blur stays small so the ranges stay legible,
+  // while flakes within a couple of metres of the lens bloom into bokeh discs.
+  gPostSettings.dofStrength = 7.0f;
+  gPostSettings.dofFar = 0.30f;
+  gPostSettings.lensDirt = 0.55f;
+  gPostSettings.saturation = 0.94f;
+  gPostSettings.contrast = 1.06f;
+  gPostSettings.lift[0] = 0.006f;
+  gPostSettings.lift[1] = 0.009f;
+  gPostSettings.lift[2] = 0.016f;
+  gPostSettings.sharpen = 0.32f;
+  // Custom supersampling: 4x linear (16 samples per pixel) by default, which is
+  // what gives alpha-tested pine needles and cladding edges clean silhouettes.
+  // ELECTROBENCH_SSAA overrides it (1 = no supersampling, 2 = four samples,
+  // 3 or 4 = more); ELECTROBENCH_MSAA=4 selects hardware MSAA instead.
   int hdrSamples = 0;
+  gPost.ssaaScale = 4;
+  if (const char *s = std::getenv("ELECTROBENCH_SSAA")) {
+    int v = std::atoi(s);
+    if (v >= 1 && v <= 6) gPost.ssaaScale = v;
+  }
   if (const char *s = std::getenv("ELECTROBENCH_MSAA")) hdrSamples = std::atoi(s);
+  if (std::getenv("ELECTROBENCH_NOFX")) {
+    gPostSettings.dofStrength = 0.0f;
+    gPostSettings.sharpen = 0.0f;
+    gPostSettings.lensDirt = 0.0f;
+    gPostSettings.saturation = 1.0f;
+    gPostSettings.contrast = 1.0f;
+    gPostSettings.lift[0] = gPostSettings.lift[1] = gPostSettings.lift[2] = 0.0f;
+  }
   if (postproc::Init(gPost, gWindowWidth, gWindowHeight, hdrSamples)) {
     if (gPost.ssaaPath)
-      std::printf("Camera: HDR RGBA16F, custom 2x SSAA, %d-level bloom, ACES composite\n",
-                  postproc::Pipeline::kLevels);
+      std::printf("Camera: HDR RGBA16F, custom %dx SSAA (%d samples/pixel), %d-level bloom, ACES composite\n",
+                  gPost.ssaaScale, gPost.ssaaScale * gPost.ssaaScale, postproc::Pipeline::kLevels);
     else
       std::printf("Camera: HDR RGBA16F, %dx MSAA, %d-level bloom, ACES composite\n",
                   gPost.samples, postproc::Pipeline::kLevels);
@@ -1779,7 +2658,10 @@ static void UploadCulledTrees(const Mat4 &vp, const Vec3 &eye) {
     r[17] = 0.86f + 0.28f * t.seed;
     r[18] = 0.80f + 0.32f * t.seed;
     r[19] = t.seed;
-    r[20] = -1.0f; r[21] = 0.0f; r[22] = 0.0f; r[23] = 0.0f;
+    r[20] = -1.0f; r[21] = 0.0f; r[22] = 0.0f;
+    // Far-LOD cards are drawn solid (mode 2): at that distance the needles
+    // are sub-pixel and the cut-out would only alias.
+    r[23] = nearLod ? 0.0f : 2.0f;
     if (nearLod) gDrawnTreesNear++; else gDrawnTreesFar++;
   }
   auto Upload = [](GLuint vbo, const std::vector<float> &rec) {
@@ -1821,7 +2703,7 @@ static void GatherLights(float t, const Vec3 &snowPos) {
   for (int e = 0; e < kExplosionCount; e++) {
     float age = t - kExplosions[e].t;
     if (age < 0.0f || age > 10.0f) continue;
-    float flash = std::exp(-age * 5.0f);
+    float flash = std::exp(-age * 2.6f);
     float fire = SmoothStepF(0.0f, 0.15f, age) * std::exp(-age * 0.42f);
     float flick = 0.84f + 0.16f * std::sin(t * 21.0f + (float)e * 1.7f);
     float intensity = (flash * 32.0f + fire * 5.2f * flick) * kExplosions[e].strength;
@@ -1896,11 +2778,16 @@ static void GatherSmokeAndFx(float t, const Vec3 &eye, std::vector<SmokeInst> &s
                 (huge ? 1.85f : strengthSize);
       si.rot = s3 * 6.2831853f + age * 0.14f * (s1 - 0.5f);
       float puffAlpha = huge ? 0.56f : 0.78f;
-      si.alpha = SmoothStepF(0.0f, 0.16f, age) * (1.0f - SmoothStepF(fadeStart, 8.5f, age)) * puffAlpha;
+      // The soot column forms as the fireball cools: for the first half second
+      // the blast is still fire, and the smoke rolls out of it afterwards.
+      float sootDelay = huge ? 0.75f : 0.45f;
+      si.alpha = SmoothStepF(sootDelay, sootDelay + 1.1f, age) * (1.0f - SmoothStepF(fadeStart, 8.5f, age)) * puffAlpha;
       si.seed = s2;
       si.kind = 1.0f;
-      float shade = (huge ? 0.085f : 0.06f) + 0.06f * s4;
-      si.tint = V3(shade, shade * 0.94f, shade * 0.90f);
+      // Soot is dark, but not black: warm dark grey-brown, lighter for the
+      // huge blast that tears up more of the snow-covered ground.
+      float shade = (huge ? 0.21f : 0.15f) + 0.08f * s4;
+      si.tint = V3(shade, shade * 0.92f, shade * 0.84f);
       smoke.push_back(si);
     }
 
@@ -1932,9 +2819,9 @@ static void GatherSmokeAndFx(float t, const Vec3 &eye, std::vector<SmokeInst> &s
 
     // Fireball, shock front and embers for 4 s after the blast.
     if (age >= 0.0f && age < 4.0f) {
-      float fade = 1.0f - SmoothStepF(1.00f, 2.9f, age);
+      float fade = 1.0f - SmoothStepF(1.25f, 3.1f, age);
       bool huge = (e == kBigBlast);
-      int fireCount = huge ? 12 : (e == 1 ? 16 : 5);
+      int fireCount = huge ? 18 : (e == 1 ? 16 : 6);
       float boost = huge ? 1.7f : 1.0f;
       float strengthRad = 0.75f + 0.25f * kExplosions[e].strength;
       float strengthSize = 0.55f + 0.45f * kExplosions[e].strength;
@@ -1956,8 +2843,8 @@ static void GatherSmokeAndFx(float t, const Vec3 &eye, std::vector<SmokeInst> &s
                                 fireBaseY + age * (1.5f + 1.2f * s3) * fireRise + s2 * 1.2f,
                                 std::sin(ang) * rad),
                              VScale(wind, age * 0.45f)));
-        f.size = (2.1f + age * 3.6f) * (0.60f + 0.42f * s2) *
-                 strengthSize * (huge ? 1.45f : 1.0f) * (e == 1 ? 1.35f : 1.0f);
+        f.size = (3.3f + age * 5.4f) * (0.60f + 0.42f * s2) *
+                 strengthSize * (huge ? 1.55f : 1.0f) * (e == 1 ? 1.35f : 1.0f);
         f.rot = s3 * 6.2831853f + age * (0.55f + s1 * 0.7f);
         f.alpha = fade * (0.58f + 0.25f * s1);
         f.seed = s1;
@@ -1967,15 +2854,18 @@ static void GatherSmokeAndFx(float t, const Vec3 &eye, std::vector<SmokeInst> &s
       }
       // The left-hangar blast holds a long, big core flash in the middle of
       // the building, then a tall flame column climbs out through the roof.
-      float flashDur = (e == 1) ? 0.80f : 0.42f;
+      // The white-hot core: a 2,000 kg bomb's fireball is some twenty metres
+      // across within a tenth of a second and stays incandescent for over half
+      // a second before it cools to smoke.
+      float flashDur = (e == 1) ? 0.60f : 0.38f;
       if (age < flashDur) {
         FxInst c;
-        float flashY = (e == 1) ? 3.2f + age * 4.0f : 1.2f + age * 1.2f;
+        float flashY = (e == 1) ? 3.2f + age * 4.0f : 1.4f + age * 1.6f;
         c.center = VAdd(kExplosions[e].pos, V3(0.0f, flashY, 0.0f));
-        c.size = ((e == 1 ? 3.2f : 1.8f) + age * (e == 1 ? 6.5f : 4.5f)) *
+        c.size = ((e == 1 ? 4.4f : 2.6f) + age * (e == 1 ? 6.0f : 4.4f)) *
                  (0.6f + 0.4f * kExplosions[e].strength) * (huge ? 1.6f : 1.0f);
         c.rot = 0.3f + age * 0.4f;
-        c.alpha = std::pow(1.0f - age / flashDur, 2.6f) * 0.55f;
+        c.alpha = std::pow(1.0f - age / flashDur, 2.6f) * 0.85f;
         c.seed = 0.73f;
         c.kind = 0.0f;
         c.tint = V3(1.0f, 0.88f, 0.68f);
@@ -2000,18 +2890,6 @@ static void GatherSmokeAndFx(float t, const Vec3 &eye, std::vector<SmokeInst> &s
           f.tint = V3(1.0f, 0.72f + 0.14f * sk, 0.40f + 0.10f * sk2);
           fx.push_back(f);
         }
-      }
-      float shockAge = age;
-      if (shockAge < 0.95f) {
-        FxInst s;
-        s.center = VAdd(kExplosions[e].pos, V3(0, 1.3f, 0));
-        s.size = 5.5f + shockAge * 39.0f * kExplosions[e].strength;
-        s.rot = 0.0f;
-        s.alpha = std::pow(1.0f - shockAge / 0.95f, 2.4f) * 0.16f;
-        s.seed = 0.3f;
-        s.kind = 1.0f;
-        s.tint = V3(0.62f, 0.78f, 1.0f);
-        fx.push_back(s);
       }
       if (age < 2.9f) {
         int emberCount = (e == kBigBlast) ? 80 : (e == 1 ? 70 : 40);
@@ -2042,8 +2920,9 @@ static void GatherSmokeAndFx(float t, const Vec3 &eye, std::vector<SmokeInst> &s
   // piece, timed with the shock that broke it.
   for (size_t i = 0; i < gHangarPanels.size(); i++) {
     const HangarPanel &p = gHangarPanels[i];
-    if (p.breakT > 100.0f) continue;
-    float age = t - p.breakT;
+    int bi = (p.chunk >= 0) ? gChunkBody[p.chunk] : -1;
+    if (bi < 0) continue;
+    float age = t - gBodies[bi].breakT;
     if (age <= 0.0f || age > 5.2f) continue;
     int base = (int)i;
     for (int k = 0; k < 2; k++) {
@@ -2073,10 +2952,11 @@ static void GatherSmokeAndFx(float t, const Vec3 &eye, std::vector<SmokeInst> &s
   for (int i = 0; i < 8; i++) {
     float z = -70.0f + (float)i * 20.0f;
     for (int s = -1; s <= 1; s += 2) {
-      float lx = 10.5f * (float)s - 0.92f * (float)s;
+      if (i % 2 != 0) continue;   // lamps hang on every other pole
+      float lx = kPoleX * (float)s - 1.45f * (float)s;
       float fl = 0.92f + 0.08f * std::sin(t * 13.0f + (float)i * 2.1f + (float)s);
       FxInst g;
-      g.center = V3(lx, 6.48f, z);
+      g.center = V3(lx, PoleHeight(i, s) - 1.41f, z);
       g.size = 1.15f;
       g.rot = 0.0f;
       g.alpha = 0.32f * fl;
@@ -2147,19 +3027,50 @@ static void DrawScene(float t, const Vec3 &eye, const Vec3 &target, float fov,
                       const Mat4 &invVp, bool hdr, int rw, int rh) {
   const float aspect = (float)gWindowWidth / (float)gWindowHeight;
 
-  // Sky first, fullscreen, no depth write.
+  // Environment captures every quarter of a second, and the sun's slow passage
+  // behind the deck between them.
+  if (!gEnvValid || (double)t - gEnvTime >= kEnvInterval) UpdateEnvironment(t);
+  {
+    double span = gEnvTime - gEnvPrevTime;
+    float u = span > 1e-6 ? (float)ClampF(((double)t - gEnvPrevTime) / span, 0.0, 1.0) : 1.0f;
+    gSunVis = gSunVisFrom + (gSunVisTo - gSunVisFrom) * u;
+    gSunLight = VScale(kSunColor, gSunVis);
+    gFocusDist = ClampF(VLen(VSub(target, eye)), 6.0f, 90.0f);
+  }
+
+  // Storm sky: the deck is ray-marched once per frame into a display-sized
+  // texture, then every supersampled sky pixel reads it and adds the sun disc.
+  if (gSkyTex) {
+    GLint prevFbo = 0, prevVp[4];
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prevFbo);
+    glGetIntegerv(GL_VIEWPORT, prevVp);
+    glBindFramebuffer(GL_FRAMEBUFFER, gSkyFbo);
+    glViewport(0, 0, gSkyW, gSkyH);
+    glDisable(GL_DEPTH_TEST);
+    glDepthMask(GL_FALSE);
+    glDisable(GL_BLEND);
+    glDisable(GL_CULL_FACE);
+    DrawSkyPass(gSkyProg, invVp, eye, 0, V3(0, 0, 0));
+    glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)prevFbo);
+    glViewport(prevVp[0], prevVp[1], prevVp[2], prevVp[3]);
+  }
   glDisable(GL_DEPTH_TEST);
   glDepthMask(GL_FALSE);
+  glDisable(GL_BLEND);
   glDisable(GL_CULL_FACE);
-  glUseProgram(gSkyProg.handle);
-  glUniformMatrix4fv(gSkyProg.loc("uInvViewProj"), 1, GL_FALSE, invVp.data());
-  glUniform3f(gSkyProg.loc("uEyePos"), eye.x, eye.y, eye.z);
-  glUniform3f(gSkyProg.loc("uSunDir"), kSunDir.x, kSunDir.y, kSunDir.z);
-  glUniform3f(gSkyProg.loc("uSunColor"), kSunColor.x, kSunColor.y, kSunColor.z);
-  glUniform1f(gSkyProg.loc("uTime"), t);
-  glUniform1f(gSkyProg.loc("uHdrOut"), hdr ? 1.0f : 0.0f);
+  glUseProgram(gSkyFillProg.handle);
+  glActiveTexture(GL_TEXTURE0);
+  glBindTexture(GL_TEXTURE_2D, gSkyTex);
+  glUniform1i(gSkyFillProg.loc("uSkyTex"), 0);
+  glUniformMatrix4fv(gSkyFillProg.loc("uInvViewProj"), 1, GL_FALSE, invVp.data());
+  glUniform3f(gSkyFillProg.loc("uEyePos"), eye.x, eye.y, eye.z);
+  glUniform3f(gSkyFillProg.loc("uSunDir"), kSunDir.x, kSunDir.y, kSunDir.z);
+  glUniform3f(gSkyFillProg.loc("uSunColor"), kSunColor.x, kSunColor.y, kSunColor.z);
+  glUniform1f(gSkyFillProg.loc("uSunVis"), gSunVis);
+  glUniform1f(gSkyFillProg.loc("uHdrOut"), hdr ? 1.0f : 0.0f);
   glBindVertexArray(gFullVao);
   glDrawElementsInstanced(GL_TRIANGLES, 3, GL_UNSIGNED_INT, nullptr, 1);
+  glBindVertexArray(0);
   glEnable(GL_DEPTH_TEST);
   glDepthMask(GL_TRUE);
 
@@ -2231,7 +3142,7 @@ static void DrawScene(float t, const Vec3 &eye, const Vec3 &target, float fov,
   glUniformMatrix4fv(gSurfaceProg.loc("uViewProj"), 1, GL_FALSE, vp.data());
   glUniform3f(gSurfaceProg.loc("uEyePos"), eye.x, eye.y, eye.z);
   glUniform3f(gSurfaceProg.loc("uSunDir"), kSunDir.x, kSunDir.y, kSunDir.z);
-  glUniform3f(gSurfaceProg.loc("uSunColor"), kSunColor.x, kSunColor.y, kSunColor.z);
+  glUniform3f(gSurfaceProg.loc("uSunColor"), gSunLight.x, gSunLight.y, gSunLight.z);
   glUniform3f(gSurfaceProg.loc("uSkyColor"), kSkyColor.x, kSkyColor.y, kSkyColor.z);
   glUniform3f(gSurfaceProg.loc("uGroundColor"), kGroundColor.x, kGroundColor.y, kGroundColor.z);
   glUniform3f(gSurfaceProg.loc("uFogColor"), kFogColor.x, kFogColor.y, kFogColor.z);
@@ -2245,6 +3156,17 @@ static void DrawScene(float t, const Vec3 &eye, const Vec3 &target, float fov,
   glActiveTexture(GL_TEXTURE3);
   glBindTexture(GL_TEXTURE_2D, gContactTex);
   glUniform1i(gSurfaceProg.loc("uContactTex"), 3);
+  // Image-based lighting: the captured environment (diffuse via SH, specular
+  // via the mip chain) and the sky-only capture for aerial perspective.
+  glActiveTexture(GL_TEXTURE4);
+  glBindTexture(GL_TEXTURE_CUBE_MAP, gEnvTex);
+  glUniform1i(gSurfaceProg.loc("uEnvMap"), 4);
+  glActiveTexture(GL_TEXTURE5);
+  glBindTexture(GL_TEXTURE_CUBE_MAP, gSkyEnvTex);
+  glUniform1i(gSurfaceProg.loc("uSkyEnv"), 5);
+  glUniform3fv(gSurfaceProg.loc("uShIrr[0]"), 9, &gShIrrRgb[0].x);
+  glUniform1f(gSurfaceProg.loc("uEnvMaxLod"), 7.0f);
+  glUniform1f(gSurfaceProg.loc("uFocusDist"), gFocusDist);
   glActiveTexture(GL_TEXTURE0);
   glBindTexture(GL_TEXTURE_2D, gTrailTex);
   glUniform1i(gSurfaceProg.loc("uTrailTex"), 0);
@@ -2300,8 +3222,12 @@ static void DrawScene(float t, const Vec3 &eye, const Vec3 &target, float fov,
     Vec3 fwd = VNorm(VSub(target, eye));
     glUniform3f(gFogProg.loc("uForward"), fwd.x, fwd.y, fwd.z);
     glUniform3f(gFogProg.loc("uSunDir"), kSunDir.x, kSunDir.y, kSunDir.z);
-    glUniform3f(gFogProg.loc("uSunColor"), kSunColor.x, kSunColor.y, kSunColor.z);
+    glUniform3f(gFogProg.loc("uSunColor"), gSunLight.x, gSunLight.y, gSunLight.z);
     glUniform3f(gFogProg.loc("uFogColor"), kFogColor.x, kFogColor.y, kFogColor.z);
+    glActiveTexture(GL_TEXTURE2);
+    glBindTexture(GL_TEXTURE_CUBE_MAP, gSkyEnvTex);
+    glUniform1i(gFogProg.loc("uSkyEnv"), 2);
+    glActiveTexture(GL_TEXTURE0);
     glUniform1f(gFogProg.loc("uTime"), t);
     glUniform1f(gFogProg.loc("uNear"), kNear);
     glUniform1f(gFogProg.loc("uFar"), kFar);
@@ -2357,8 +3283,13 @@ static void DrawScene(float t, const Vec3 &eye, const Vec3 &target, float fov,
     glUniform3f(gSmokeProg.loc("uCamUp"), camUp.x, camUp.y, camUp.z);
     glUniform3f(gSmokeProg.loc("uEyePos"), eye.x, eye.y, eye.z);
     glUniform3f(gSmokeProg.loc("uSunDir"), kSunDir.x, kSunDir.y, kSunDir.z);
-    glUniform3f(gSmokeProg.loc("uSunColor"), kSunColor.x, kSunColor.y, kSunColor.z);
+    glUniform3f(gSmokeProg.loc("uSunColor"), gSunLight.x, gSunLight.y, gSunLight.z);
     glUniform3f(gSmokeProg.loc("uSkyColor"), kSkyColor.x, kSkyColor.y, kSkyColor.z);
+    glUniform3fv(gSmokeProg.loc("uShIrr[0]"), 9, &gShIrrRgb[0].x);
+    glActiveTexture(GL_TEXTURE3);
+    glBindTexture(GL_TEXTURE_CUBE_MAP, gSkyEnvTex);
+    glUniform1i(gSmokeProg.loc("uSkyEnv"), 3);
+    glActiveTexture(GL_TEXTURE0);
     glUniform3f(gSmokeProg.loc("uGroundColor"), kGroundColor.x, kGroundColor.y, kGroundColor.z);
     glUniform3f(gSmokeProg.loc("uFogColor"), kFogColor.x, kFogColor.y, kFogColor.z);
     glUniform1f(gSmokeProg.loc("uFogDensity"), kFogDensity);
@@ -2429,8 +3360,15 @@ static void DrawScene(float t, const Vec3 &eye, const Vec3 &target, float fov,
     glUniform3f(gSnowProg.loc("uCamRight"), camRight.x, camRight.y, camRight.z);
     glUniform3f(gSnowProg.loc("uCamUp"), camUp.x, camUp.y, camUp.z);
     glUniform3f(gSnowProg.loc("uWind"), 4.2f, -3.6f, 1.7f);
-    glUniform3f(gSnowProg.loc("uSunColor"), kSunColor.x, kSunColor.y, kSunColor.z);
+    glUniform3f(gSnowProg.loc("uSunColor"), gSunLight.x, gSunLight.y, gSunLight.z);
     glUniform1f(gSnowProg.loc("uTime"), t);
+    // Bokeh: the same thin-lens circle of confusion the post depth of field
+    // uses, expressed in render-target pixels (the scene is supersampled).
+    glUniform1f(gSnowProg.loc("uFocusDist"), gFocusDist);
+    glUniform1f(gSnowProg.loc("uBokehScale"), gPostSettings.dofStrength * (float)rw / (float)gWindowWidth);
+    glUniform1f(gSnowProg.loc("uPixPerMetre"), 0.5f * (float)rh / std::tan(fov * 3.14159265f / 360.0f));
+    glUniform3f(gSnowProg.loc("uSkyAmbient"), gShIrrRgb[0].x * 0.09f * 1.15f,
+                gShIrrRgb[0].y * 0.09f * 1.15f, gShIrrRgb[0].z * 0.09f * 1.15f);
     glUniform1f(gSnowProg.loc("uHdrOut"), hdr ? 1.0f : 0.0f);
     glBindVertexArray(gSnowVao);
     glDrawElementsInstanced(GL_TRIANGLES, 6, GL_UNSIGNED_INT, nullptr, kSnowInstanceCount);
@@ -2611,7 +3549,7 @@ static void RenderScene() {
   // Shock fronts: expanding pressure waves projected from each blast.
   for (int e = 0; e < kExplosionCount && settings.shockCount < 8; e++) {
     float age = t - kExplosions[e].t;
-    if (age < 0.0f || age > 0.55f) continue;
+    if (age < 0.0f || age > 0.45f) continue;
     Vec3 wp = VAdd(kExplosions[e].pos, V3(0, 1.5f, 0));
     float x = vp[0] * wp.x + vp[4] * wp.y + vp[8] * wp.z + vp[12];
     float y = vp[1] * wp.x + vp[5] * wp.y + vp[9] * wp.z + vp[13];
@@ -2624,7 +3562,7 @@ static void RenderScene() {
     settings.shock[s][0] = u;
     settings.shock[s][1] = v;
     settings.shock[s][2] = 0.06f + age * 0.92f;
-    settings.shock[s][3] = (1.0f - age / 0.55f) * 0.045f * kExplosions[e].strength;
+    settings.shock[s][3] = (1.0f - age / 0.45f) * 0.012f * kExplosions[e].strength;
   }
   // Heat haze: rising hot air over each fireball shimmers the frame.
   settings.heatCount = 0;
@@ -2654,7 +3592,10 @@ static void RenderScene() {
   settings.ssr = 1;
   settings.ssaoStrength = 0.66f;
   settings.ssaoRadius = 1.45f;
-  settings.ssrStrength = 0.58f;
+  // Snow is a poor mirror except at grazing angles (the environment BRDF in
+  // the surface shader covers that), so screen-space reflections stay faint
+  // and mostly show on the wet tarmac and puddles.
+  settings.ssrStrength = 0.16f;
   for (int i = 0; i < 16; i++) {
     settings.viewProj[i] = vp[i];
     settings.invViewProj[i] = invVp[i];

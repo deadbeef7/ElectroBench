@@ -22,7 +22,11 @@ capture runs (`--screenshot` or `--shot-times`) skip the loading card and warm-u
 | **Scene 1 — Armory of the Abyss** | OpenGL 3.3 core, GLSL 3.30 | **264 MP5s** suspended in a double-helix **helical conveyor core** inside a towering brutalist concrete shaft. |
 | **Scene 2** | OpenGL 3.3 core, pixel-shader workloads | An ocean at dusk (3DMark2001 SE "Pixel Shader" benchmark recreation): a **big rolling sea swell** with tall dark waves and breaking whitecaps, built from a **Phillips-spectrum wave set** with deep-water dispersion, ray-marched **screen-space sea reflections**, and a cloud deck with second-order light transport |
 | **Scene 3** | OpenGL 3.3 core, analytic shaders | A utility corridor with **mixed Japanese utility poles** (spun concrete, steel tube, timber and H-frame pairs), pole transformers, switchgear and a dense wire web, that runs from a **blue afternoon sky with a yellow sun and wind-blown cumulus** down to a **low sun on the horizon** (it sinks along a turning arc but never sets, so the shadows swing round their casters) while the sky turns **orange** and the clouds drift, all under a **physically-based atmosphere** (Rayleigh + Mie, limb-darkened sun disc, billowy cumulus). |
-| **Scene 4 — Cliffhanger** | OpenGL 3.3 core, heavy effects | A snowy mountain airbase in a blizzard: ground-level artillery explosions and dark grey smoke, hangars built from small shredded cladding pieces that partly tear loose with dust, one huge blast that levels a whole hangar, instanced pine forest built from foliage cards with culling and LOD, a GPU-driven snow streak field, a depth-limited volumetric blizzard, dynamic explosion lights, a dynamic sun shadow map with baked ground contact shadows, blast shockwave distortion. |
+| **Scene 4 — Cliffhanger** | OpenGL 3.3 core, heavy effects | A snowy mountain airbase in a blizzard, rendered for photorealism: a ray-marched storm cloud deck captured for image-based lighting, snow with sastrugi relief and glitter, two arched steel hangars clad in 1,300 destructible corrugated sheets over standing steel frames that an impulse-based rigid-body solver tears into random chunks of sheets and beams and hurls across the snow, utility poles with catenary wires along the runway, artillery explosions whose fireballs roll into soot columns, a needle-cut-out pine forest, bokeh snowflakes through a thin-lens depth of field, 16x supersampling, a volumetric blizzard with light shafts, dynamic explosion lights and a 4096 sun shadow map with soft shadows. |
+
+All four scenes render through one post pipeline: 4x supersampling (16 samples per pixel), a thin-lens
+depth of field focused on each scene's subject, a little sharpening and lens dirt, ACES tone mapping and
+a mild grade. `ELECTROBENCH_SSAA=N` and `ELECTROBENCH_NOFX=1` (lens effects off) apply to every scene.
 
 # Pause menu and screenshots
 
@@ -171,6 +175,13 @@ It pushes a heavy, realistic ocean workload: a big rolling sea swell with tall d
 environment reflections, a dense displaced ocean mesh, and a real volumetric light-transport model for the clouds. It is heavy **on purpose**: the goal is to push old and new
 hardware alike, so low single-digit FPS on a low-end machine means the workload is doing its job.
 
+Materials: the dusk sky is a physically-based gradient under a broken cloud deck — a deep blue-violet zenith over a warm
+rose-orange horizon band that the clouds are lit from below by — and the sea takes its colour from it honestly: dark teal water
+with light scattering through the thin crests, a Fresnel reflection of the sky at the wave normal with the golden horizon light
+on the steep faces, golden glitter along the sun's path and whitecaps on the sharpest crests. The chrome spheres trace their
+reflection against the analytic wave field, the other spheres and the sky cubemap; the sea they mirror is smeared as a real
+polished ball would see the small facets, so their lower halves read as water.
+
 Controls : the fly-over camera is automatic from launch; `ESC` or `Space` opens the pause menu; `F12` saves a screenshot.
 
 # Scene 3
@@ -182,6 +193,11 @@ tube, timber and H-frame pairs) and copy two Japanese pole layouts from photos: 
 insulators and round rod brackets on the far side, with two dark barrel transformers hugging the shaft just under the comm cluster;
 or a stack of long level bars all on the road side with rows of pin insulators, three light ribbed transformers hung tilted and
 stepping down away from the shaft, and a small dark can low on the far side.
+Materials and street detail: the asphalt is dry and matte with polished wheel tracks, tar patches, hairline cracks and grime in
+the gutter, and only puddles at the kerb mirror the sky; the boundary walls are concrete block (39 x 19 cm blocks in half-bond
+courses with recessed mortar joints, a tone per block, rain streaks and a damp, grimy foot) under a cap and concrete
+footings; cast-iron manhole covers sit in the lanes and grated inlets in the gutters; every surface is lit by a GGX sun with
+soft shadows and the sky's own cubemap.
 Both layouts carry a two-level comm cluster (channel bars, spool insulators, splice boxes, loops of spare cable) and cable
 conduits down the shaft, plus fibre splice closures, slack cable coils, LED street lights, guy wires with
 porcelain strain insulators, number and warning plates, and yellow-and-black guard sleeves. Every surface is shaded with
@@ -196,35 +212,123 @@ Controls : `ESC` or `Space` opens the pause menu; `F12` saves a screenshot.
 
 **Scene 4** is the MW2 "Cliffhanger" tribute, written in **OpenGL 3.3 core**. The camera drops into a
 snowy mountain airbase in a heavy blizzard, sweeps past a fuel depot, hangars, control tower, radar
-station and a pine forest.
-Explosions fire white-hot flashes, rolling fireballs, dark grey smoke columns, snow kick-up, embers, debris
-and expanding shock fronts; smoke grenades lay billowing grey clouds that drift with the wind. Each
-hangar is built from hundreds of small, randomly sized, tilted and tinted cladding pieces. A blast
-inside the left hangar fills it with fire that rises through the roof and tears off only the plates
-it reaches, throwing up dry grey dust; one huge explosion rips down every
-remaining piece of the right-back hangar and throws a fireball and smoke column far larger than the
-rest. All
-surfaces use procedural PBR snow, rock, painted metal, concrete and glass with Burley diffuse,
-GGX specular with energy compensation, a split-sum environment BRDF, subsurface snow scattering,
-a dynamic 2048 sun shadow map with percentage-closer soft shadows (a blocker search sets the
-penumbra, then a rotated Vogel disk filters it), baked ground contact shadows and up to 12
-dynamic lights. Game-style screen-space techniques run on the resolved HDR frame: ray-marched
-ambient occlusion and ray-marched screen-space reflections on snow, ice, wet tarmac and roofs
-(masked by the reconstructed normal), followed by HDR bloom, ACES filmic tone mapping,
-chromatic aberration, lens ghosts, vignette, film grain, motion blur and blast shock-wave
-distortion. The ray-marched blizzard pass samples the sun shadow map for volumetric light
-shafts and scatters explosion light, snow and smoke use Henyey-Greenstein phase, and smoke
-billboards fade against the opaque depth as soft particles. Explosion fireballs shade a
-blackbody emission ramp (deep red soot glow to white-hot core) with a fake-volume profile
-and eroded flame edges, ember flecks, shock-ring refraction and a heat-haze shimmer over
-each fireball.
-The forest uses CPU frustum culling and near/far instanced LODs, 56,000 snow streaks (including low blowing snow) are generated on the
-GPU, and a per-frame ray-marched blizzard pass is limited by the scene depth. Snow-laden pines are
-built like the scene 3 trees: a bark trunk and limbs, hundreds of small foliage cards with
-crown-bent normals, a dark inner mass and snow cards resting on the boughs. Glowing runway lamps,
-printed hangar cladding, corrugated doors, stained concrete, weathered tanks,
-slush-covered tarmac and burning wreckage add surface and motion detail. A final detail: each scene's results card is
-shown for 8 seconds.
+station and a pine forest. Explosions fire white-hot flashes, rolling fireballs, dark grey smoke
+columns, snow kick-up, embers, debris and expanding shock fronts; smoke grenades lay billowing grey
+clouds that drift with the wind. The scene is built for **photorealism first and frame rate second**:
+every technique below is turned up as far as the fixed-function-free GL 3.3 pipeline allows.
+
+## Scene 4 screenshots
+
+The airbase from above: two arched steel hangars under the storm deck, the control tower, the fuel
+depot and the pine forest on the valley wall.
+
+![Scene 4 — the airbase](docs/screenshots/cliffhanger_t2.png)
+
+Over Hangar B's roof: snow holding on the corrugated cladding, the steel frame underneath, the fuel
+tanks, and flakes near the lens dissolved into bokeh discs.
+
+![Scene 4 — over the hangar roof](docs/screenshots/cliffhanger_t8.png)
+
+A blast inside Hangar A has torn the sheets off the section it reached; the rest of the cladding and
+the frame stand.
+
+![Scene 4 — blast inside the left hangar](docs/screenshots/cliffhanger_t16.png)
+
+The fireball of that blast, seen through the opened roof:
+
+![Scene 4 — fireball in the left hangar](docs/screenshots/cliffhanger_t17.png)
+
+An artillery impact by the fuel depot: a soft condensation cloud at the blast front, debris, drifting grey smoke.
+
+![Scene 4 — artillery impact](docs/screenshots/cliffhanger_t21.png)
+
+The huge blast levels Hangar B: a fireball twenty metres across fills the frame.
+
+![Scene 4 — the huge blast](docs/screenshots/cliffhanger_t25.3.png)
+
+Its soot column rolling up through the snow:
+
+![Scene 4 — smoke column](docs/screenshots/cliffhanger_t27.png)
+
+What the huge blast left of Hangar B: standing columns, ribs and sheet chunks scattered over the snow, the soot column rolling away:
+
+![Scene 4 — gutted hangar](docs/screenshots/cliffhanger_t28.png)
+
+A later strike on the runway hurls crates and barriers through the snow:
+
+![Scene 4 — strike on the runway](docs/screenshots/cliffhanger_t34.png)
+
+Down the runway in the blizzard:
+
+![Scene 4 — down the runway](docs/screenshots/cliffhanger_t39.png)
+
+## How scene 4 is rendered
+
+**Lighting.** The storm sky is a ray-marched broken stratocumulus deck (a slab between 760 m and
+1500 m, twenty view steps with a three-step light march, Henyey-Greenstein phase, powder effect),
+two ranges of distant peaks and the snow haze, rendered once per frame into a display-sized texture
+that every supersampled sky pixel reads. Every quarter of a second the same shader is captured into
+two cubemaps: one with the ranges and the snow field below the horizon, one sky-only. The first gives
+**image-based lighting** — diffuse through nine spherical-harmonic coefficients projected on the CPU
+from the read-back faces, specular through the mip chain with roughness picking the level — so
+shadowed snow is filled with the cold bounce of the snowfield instead of a flat ambient colour. The
+second drives **aerial perspective**: the haze between the camera and a surface, the blizzard fog and
+the smoke all take the colour of the sky in the viewing direction, brighter toward the sun. The sun
+disc's texel in that capture tells the CPU how much of the sun the deck lets through, and the direct
+sunlight follows it as the clouds drift. A 4096 shadow map with percentage-closer soft shadows (a
+32-tap blocker search sets the penumbra, a rotated 32-tap Vogel disk filters it), baked ground contact
+shadows and up to 12 dynamic lights complete the picture.
+
+**Materials.** Cook-Torrance throughout (Burley diffuse, GGX specular with energy compensation,
+split-sum environment BRDF). Every surface carries metric face coordinates, so corrugation pitch,
+board-form seams, planks and needle sprays are laid out in real units: snow with parallax sastrugi
+relief, wind drifts and a glitter facet field; painted corrugated steel with rust bleed and frost;
+dark steel with zinc spangle and white rust; board-formed concrete with tie holes and efflorescence;
+glazing that mirrors the sky; timber crates; rubber; pine bark; rolled tank steel with rivet rows; wet
+tarmac with slush and standing water.
+
+**Geometry.** A 0.6 m terrain grid over the airbase (growing coarser to the ranges) displaced in the
+vertex shader with wind sastrugi; two arched steel hangars whose cladding is some 1,300 individual
+corrugated sheets, each one a destructible panel with its own rest orientation, tint and small
+imperfections, laid round the arch over a steel frame of ribs, purlins and columns; utility poles
+(creosoted timber, two crossarms of pin insulators, transformer cans, a street lamp on every other
+pole) with catenary wires strung along both sides of the runway; instanced
+pines built from bark limbs and needle-spray cards cut out in the shader (a twig with side twigs and
+needles, alpha-tested against sixteen supersamples per pixel).
+
+**Wreckage.** Every blast tears the cladding into random chunks — pieces of one to a dozen sheets
+welded to a sliver of purlin, grown from random seed sheets over their neighbours so no two blasts
+leave the same debris — and hands each chunk, each steel rib and purlin of the levelled hangar and
+each splinter of debris to a small impulse-based rigid-body solver. Bodies have box inertia, gravity
+and quadratic air drag (a sheet flutters down far slower than a beam); the corners of every body are
+tested against the snow and each contact gets a normal impulse, a friction impulse and a positional
+correction, so pieces tumble, bounce, slide and come to rest leaning on the snow. The simulation is
+deterministic and advanced to the requested time, so a frame captured at any moment sees the same
+wreckage. The pressure wave itself shows the way it does in cold humid air: a brief, soft
+condensation cloud behind the front rather than a drawn ring.
+
+**Camera.** The scene renders at **4x supersampling (16 samples per pixel)**, filtered down with a
+tent filter. A thin-lens **depth of field** follows the camera's look-at point: distant ridges stay
+legible while flakes within a few metres of the lens open into **bokeh discs** as wide as their circle
+of confusion. Bloom, lens ghosts and **lens dirt** (procedural smudges catching the glare), ACES filmic
+tone mapping, an unsharp mask, a cool-lifted grade with slightly reduced saturation, lateral chromatic
+aberration, vignette, grain and dither finish the frame.
+
+**Effects.** Explosion fireballs shade a blackbody emission ramp and stay incandescent for over half a
+second before the soot column rolls out of them; smoke is lit by the captured sky and snow bounce
+through the same spherical harmonics as the surfaces, with soft-particle fades against the scene
+depth. The ray-marched blizzard pass takes 56 exponentially spaced steps through three advected noise
+fields, samples the sun shadow map for volumetric light shafts and scatters explosion light.
+56,000 snow streaks are generated on the GPU. Game-style screen-space techniques run on the resolved
+HDR frame (ray-marched ambient occlusion and faint screen-space reflections on wet tarmac), followed by
+heat haze over each fire.
+
+The scenes honour a few environment variables: `ELECTROBENCH_SSAA=N` (linear supersampling factor,
+default 4; `1` for a quick look without supersampling), `ELECTROBENCH_SKYHALF=1` (scene 4 ray-marches
+the storm sky at half resolution), `ELECTROBENCH_NOFX=1` (depth of field, lens dirt, grade and
+sharpening off), `ELECTROBENCH_DEBUG_ENV=1` (scene 4 prints the sky capture's sun visibility and
+irradiance figures) and `ELECTROBENCH_DEBUG_BODIES=1` (scene 4 prints the pose of the first loose
+steel members).
 
 Controls : `ESC` or `Space` opens the pause menu; `F12` saves a screenshot.
 

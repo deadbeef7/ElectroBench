@@ -26,6 +26,23 @@ uniform float uHdrOut;
 uniform int uLightCount;
 uniform vec4 uLightPos[12];
 uniform vec3 uLightColor[12];
+// Image-based lighting: the storm sky's irradiance coefficients and the
+// sky-only capture, so plumes are lit by the same sky and snow bounce as
+// everything else instead of a flat ambient colour.
+uniform vec3 uShIrr[9];
+uniform samplerCube uSkyEnv;
+
+const float PI = 3.14159265359;
+
+vec3 ShIrradiance(vec3 n) {
+    const float kA = 0.282095, kB = 0.488603, kC = 1.092548, kD = 0.315392, kE = 0.546274;
+    vec3 E = uShIrr[0] * kA;
+    E += uShIrr[1] * (kB * n.y) + uShIrr[2] * (kB * n.z) + uShIrr[3] * (kB * n.x);
+    E += uShIrr[4] * (kC * n.x * n.y) + uShIrr[5] * (kC * n.y * n.z)
+       + uShIrr[6] * (kD * (3.0 * n.z * n.z - 1.0)) + uShIrr[7] * (kC * n.x * n.z)
+       + uShIrr[8] * (kE * (n.x * n.x - n.y * n.y));
+    return max(E, vec3(0.0));
+}
 
 // Soft particles: the opaque scene depth lets the billboard fade out where it
 // intersects snow, buildings or trees instead of cutting a hard card edge.
@@ -88,10 +105,12 @@ void main() {
     vec3 albedo = vTint;
     float rough = 0.92;
     if (vKind > 0.5 && vKind < 1.5) {
-        // Explosion smoke: heavy dark soot with a cold grey body.
-        albedo *= 0.34 + 0.28 * n + 0.10 * n2;
-        albedo *= mix(0.78, 1.08, edge);
-        albedo = mix(albedo, vec3(0.018, 0.016, 0.014), (1.0 - edge) * 0.55);
+        // Explosion smoke: dark soot that lightens toward the billow's
+        // edges, where it thins out and mixes with the snow it kicked up.
+        albedo *= 0.62 + 0.46 * n + 0.18 * n2;
+        albedo *= mix(0.70, 1.25, edge);
+        albedo = mix(albedo, vec3(0.030, 0.027, 0.025), (1.0 - edge) * 0.45);
+        albedo = mix(albedo, vec3(0.42, 0.44, 0.47), pow(edge, 2.0) * 0.22);
         rough = 0.98;
     } else if (vKind > 1.5 && vKind < 2.5) {
         // Snow kicked up by the blast front.
@@ -119,10 +138,12 @@ void main() {
                (12.566 * pow(max(1.0 + gF * gF - 2.0 * gF * cosT, 0.001), 1.5));
     float rim = pow(1.0 - z, 2.4) * (0.30 + 0.70 * n);
     float cavity = smoothstep(0.18, 0.80, n * 0.65 + n2 * 0.35);
-    vec3 amb = mix(uGroundColor, uSkyColor, 0.25);
+    // Sky from above and snow bounce from below, in the right proportion for
+    // the lobe's normal; the hollows see less of it than the rims.
+    vec3 amb = ShIrradiance(N) / PI;
     vec3 sunLit = uSunColor * (ndl * 0.20 + wrap * 0.10 + back * (0.14 + rim * 0.22)
                                + hg * 0.85 * (1.0 - dens * 0.40));
-    vec3 col = albedo * (amb * (0.52 + 0.48 * cavity) + sunLit * (0.68 + 0.18 * n));
+    vec3 col = albedo * (amb * (0.60 + 0.40 * cavity) + sunLit * (0.68 + 0.18 * n));
     col += albedo * uSunColor * back * rim * 0.22;
 
     vec3 P = vCenter + (vRight * vLocal.x + vUp * vLocal.y) * vSize * 0.42;
@@ -145,7 +166,9 @@ void main() {
 
     float dist = length(uEyePos - vCenter);
     float fogAmt = 1.0 - exp(-dist * uFogDensity * 0.55);
-    col = mix(col, uFogColor, fogAmt * 0.35);
+    vec3 hazeDir = normalize(vec3(vViewDir.x, 0.0, vViewDir.z) + vec3(1e-4, 0.0, 1e-4));
+    vec3 fogCol = textureLod(uSkyEnv, normalize(vec3(hazeDir.x, 0.045, hazeDir.z)), 2.5).rgb;
+    col = mix(col, fogCol, fogAmt * 0.55);
 
     float alpha = clamp(vAlpha * dens, 0.0, 1.0);
     if (uSoftParticles > 0.5) {

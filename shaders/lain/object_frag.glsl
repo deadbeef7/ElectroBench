@@ -64,6 +64,7 @@ const float kMatBark      = 18.0;
 const float kMatEnamel    = 19.0;
 const float kMatPoleConcrete = 20.0;
 const float kMatPoleWood  = 21.0;
+const float kMatBlockWall = 22.0;
 
 const float PI = 3.14159265359;
 
@@ -293,8 +294,8 @@ Surface makeSurface(float m, vec3 P, float foot, float dayW) {
         float wp = exp(-pow((abs(rx) - 1.05) / 0.44, 2.0));
         float wpHalo = exp(-pow((abs(rx) - 1.05) / 0.95, 2.0));
         float damp = smoothstep(0.66, 0.94, vnoise(P.xz * 0.30 + 11.0));
-        damp = clamp(damp * 0.42 + wpHalo * 0.22, 0.0, 1.0);
-        damp = clamp(damp + 0.32 * exp(-pow((abs(rx) - 2.45) / 0.36, 2.0)), 0.0, 1.0);
+        damp = clamp(damp * 0.22 + wpHalo * 0.06, 0.0, 1.0);
+        damp = clamp(damp + 0.24 * exp(-pow((abs(rx) - 2.45) / 0.36, 2.0)), 0.0, 1.0);
         damp *= 1.0 - patchMask * 0.5;
         s.albedo *= mix(1.0, 0.60, damp);
 
@@ -302,7 +303,7 @@ Surface makeSurface(float m, vec3 P, float foot, float dayW) {
         if (gRoad > 0.02)
             s.albedo += (vnoise(P.xz * 11.0) - 0.5) * 0.085 * gRoad;
 
-        s.rough = mix(0.88, 0.24, damp) * mix(1.0, 0.76, patchMask);
+        s.rough = mix(0.90, 0.34, damp) * mix(1.0, 0.80, patchMask);
         s.f0 = mix(vec3(0.035), vec3(0.014), damp);   // wet = water interface
         // Coarse aggregate and the tar patch; flattened where wet. Cracks stay
         // out of the height field so they never glow.
@@ -498,6 +499,30 @@ Surface makeSurface(float m, vec3 P, float foot, float dayW) {
         s.height = 0.0022 * (boardLine - 0.8) + 0.0007 * (mott - 0.5)
                  - 0.0012 * chip;
         s.rough = 0.86 + 0.08 * chip;
+    } else if (m == kMatBlockWall) {
+        // Concrete block boundary wall: 39 x 19 cm blocks laid in half-bond
+        // courses with recessed mortar joints, a tone per block, rain streaks
+        // below the cap and a damp, grimy foot.
+        float u = P.x + P.z;
+        float row = floor(P.y / 0.19);
+        float uu = u / 0.39 + 0.5 * mod(row, 2.0);
+        vec2 cell = vec2(floor(uu), row);
+        vec2 f = vec2(fract(uu), fract(P.y / 0.19));
+        float edge = min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y));
+        float mortar = 1.0 - smoothstep(0.030, 0.070, edge);
+        float btone = hash21(cell);
+        float grain = vnoise(vec2(u * 26.0 + cell.x * 7.0, P.y * 26.0));
+        s.albedo *= 0.84 + 0.26 * btone + 0.12 * (grain - 0.5);
+        s.albedo = mix(s.albedo, s.albedo * 1.30 + vec3(0.028, 0.027, 0.025), mortar);
+        float streak = smoothstep(0.55, 0.90, vnoise(vec2(u * 3.5, P.y * 0.30)))
+                     * smoothstep(0.3, 2.2, P.y);
+        s.albedo = mix(s.albedo, s.albedo * 0.70, streak * 0.55);
+        float foot = 1.0 - smoothstep(0.08, 0.95, P.y);
+        float moss = smoothstep(0.50, 0.85, vnoise(vec2(u * 2.6, P.y * 3.0) + 5.0)) * foot;
+        s.albedo = mix(s.albedo, s.albedo * 0.74 + vec3(0.018, 0.016, 0.012), foot * 0.55);
+        s.albedo = mix(s.albedo, vec3(0.070, 0.085, 0.045), moss * 0.45);
+        s.height = -0.007 * mortar + 0.0012 * (grain - 0.5) + 0.002 * (btone - 0.5);
+        s.rough = 0.90 + 0.06 * moss;
     } else if (m == kMatRoof) {
         // Interlocking clay or slate tiles: courses across the slope and a
         // per-tile tone; a little moss gathers in the lower courses.
@@ -777,7 +802,7 @@ void main() {
     vec3 setSunT = vec3(1.00, 0.46, 0.19);
     vec3 sunT = mix(setSunT, daySunT, dayW);
     float sunVis = smoothstep(-0.020, 0.050, sunElev);
-    vec3 sunIrr = sunT * mix(3.30, 5.20, dayW) * sunVis;
+    vec3 sunIrr = sunT * mix(3.10, 4.20, dayW) * sunVis;
 
     // ---- GGX specular ----
     vec3 H = normalize(L + V);
@@ -810,7 +835,7 @@ void main() {
     // while the sun is up; after sunset a larger share of the light is sky
     // fill, which keeps the orange afterglow from going to black.
     float lowBoost = 1.0 - smoothstep(0.0, 0.16, sunElev);
-    float ambGain = mix(1.95, 0.62, dayW) * (1.0 + 1.05 * lowBoost);
+    float ambGain = mix(1.95, 0.55, dayW) * (1.0 + 1.05 * lowBoost);
     vec3 ambient = mix(groundAmb, skyAmb, 0.5 + 0.5 * N.y) * ambGain;
     ambient = mix(ambient, ambient * vec3(0.90, 1.00, 1.16), mix(0.45, 0.03, dayW));
     ambient *= mix(1.0, 0.62 + 0.38 * shadow, 0.35); // shadowed areas see less sky
@@ -863,8 +888,8 @@ void main() {
     vec3 envF = f0 + max(vec3(pow(1.0 - rough, 3.0)) - f0, vec3(0.0))
                         * pow(1.0 - NoV, 5.0);
     if (wet > 0.01)
-        envF = mix(envF, vec3(0.020 + 0.98 * pow(1.0 - NoV, 5.0)), wet);
-    vec3 specEnv = reflCol * envF * mix(1.0, 0.62, wet);
+        envF = mix(envF, vec3(0.020 + 0.98 * pow(1.0 - NoV, 5.0)) * 0.72, wet);
+    vec3 specEnv = reflCol * envF * mix(1.0, 0.50, wet);
     if (m == kMatRoad) {
         // Dry asphalt stays matte; standing water picks up the sky properly.
         specEnv *= mix(0.45, 1.0, wet);

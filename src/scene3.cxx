@@ -323,6 +323,7 @@ static const float kMatBark = 18.0f;     // tree trunks and limbs
 static const float kMatEnamel = 19.0f;   // painted steel transformer and switch tanks
 static const float kMatPoleConcrete = 20.0f; // spun concrete pole shafts
 static const float kMatPoleWood = 21.0f; // creosoted timber pole shafts
+static const float kMatBlockWall = 22.0f; // concrete block boundary walls
 static const Vec3 kConcreteGrey{0.016f, 0.016f, 0.018f};
 static const Vec3 kPoleMetal{0.175f, 0.186f, 0.204f};
 static const Vec3 kPoleConcrete{0.335f, 0.318f, 0.290f};
@@ -2105,8 +2106,8 @@ static void AddHouse(float x, float z, float w, float d, float h, float face) {
 }
 
 static void AddPropertyLine(float x, float z0, float z1, float mirror) {
-  const Vec3 wall{0.132f, 0.140f, 0.148f};
-  const Vec3 cap{0.172f, 0.180f, 0.188f};
+  const Vec3 wall{0.150f, 0.146f, 0.138f};
+  const Vec3 cap{0.185f, 0.180f, 0.170f};
   float z = z0;
   int i = 0;
   while (z < z1 - 0.25f) {
@@ -2120,7 +2121,7 @@ static void AddPropertyLine(float x, float z0, float z1, float mirror) {
     // Concrete footing strip, sunk a little into the verge, carries the wall.
     AddBox({x, 0.015f, cz}, {0.160f, 0.065f, seg * 0.5f + 0.02f},
            {0.215f, 0.205f, 0.190f}, kMatConcrete);
-    AddBox({x, h * 0.5f, cz}, {0.11f, h * 0.5f, seg * 0.5f}, wall, kMatPaint);
+    AddBox({x, h * 0.5f, cz}, {0.11f, h * 0.5f, seg * 0.5f}, wall, kMatBlockWall);
     AddBox({x, h + 0.045f, cz}, {0.17f, 0.045f, seg * 0.5f}, cap, kMatRoof);
     if ((i % 3) == 1) {
       AddBox({x, 0.015f, z}, {0.235f, 0.065f, 0.235f},
@@ -2743,6 +2744,27 @@ static void BuildSceneGeometry() {
   }
   gLineA = lineA;
   for (int i = 0; i < (int)lineA.size(); i += 2) AddStreetLight(lineA[i], 1.0f);
+  // Street furniture the eye expects on a Japanese residential road: cast-iron
+  // manhole covers in each lane and grated gutter inlets beside the kerb.
+  {
+    const Vec3 iron{0.075f, 0.072f, 0.068f};
+    const Vec3 ironHi{0.110f, 0.105f, 0.098f};
+    for (int i = 0; i < 6; i++) {
+      float z = -150.0f + 52.0f * (float)i + (float)(i % 2) * 23.0f;
+      float mx = kRoadX + ((i % 2) ? 0.95f : -0.95f);
+      AddCylinder({mx, kRoadY - 0.02f, z}, {mx, kRoadY + 0.006f, z}, 0.33f, 0.33f, 20, iron, kMatMetal);
+      AddCylinder({mx, kRoadY + 0.006f, z}, {mx, kRoadY + 0.012f, z}, 0.27f, 0.27f, 20, ironHi, kMatMetal);
+      AddCylinder({mx, kRoadY + 0.012f, z}, {mx, kRoadY + 0.014f, z}, 0.20f, 0.20f, 20, iron, kMatMetal);
+    }
+    for (int i = 0; i < 7; i++) {
+      float z = -140.0f + 44.0f * (float)i;
+      float gx = kRoadX + kRoadHalf - 0.28f;
+      AddBox({gx, kRoadY + 0.004f, z}, {0.17f, 0.004f, 0.30f}, iron, kMatMetal);
+      for (int k = -3; k <= 3; k++)
+        AddBox({gx + 0.17f * 0.0f + (float)k * 0.045f, kRoadY + 0.009f, z}, {0.009f, 0.005f, 0.28f},
+               ironHi, kMatMetal);
+    }
+  }
   for (int i = 0; i + 1 < (int)lineA.size(); i++) {
     const PoleSpec &p = lineA[i];
     const PoleSpec &q = lineA[i + 1];
@@ -4040,7 +4062,7 @@ static void Setup() {
   glCullFace(GL_BACK);
   glClearColor(0.60f, 0.30f, 0.10f, 1.0f);
 
-  gPostSettings.exposure = 1.05f;
+  gPostSettings.exposure = 0.90f;
   gPostSettings.bloom = 0.022f;
   gPostSettings.threshold = 1.60f;
   gPostSettings.knee = 0.60f;
@@ -4049,6 +4071,29 @@ static void Setup() {
   gPostSettings.grain = 0.018f;
   // The flare ghosts were reading as pale sheets of glass over the sky.
   gPostSettings.flare = 0.30f;
+  // A street at sunset: focus a few poles down the road so the nearest pole
+  // and the far haze both fall off, the way a 35 mm photo of a street does.
+  gPostSettings.near = 0.1f;
+  gPostSettings.far = 900.0f;
+  gPostSettings.dofFocus = 28.0f;
+  gPostSettings.dofStrength = 4.0f;
+  gPostSettings.dofFar = 0.30f;
+  gPostSettings.lensDirt = 0.45f;
+  // Photographic finish: 4x supersampling, gentle sharpening, a little dust
+  // on the front element and a thin-lens depth of field, all shared with
+  // scene 4 through the post pipeline (ELECTROBENCH_SSAA=N overrides the
+  // supersampling factor, ELECTROBENCH_NOFX=1 switches the lens effects off).
+  gPost.ssaaScale = 4;
+  gPostSettings.sharpen = 0.26f;
+  gPostSettings.saturation = 0.97f;
+  gPostSettings.contrast = 1.04f;
+  if (const char *s = std::getenv("ELECTROBENCH_SSAA")) {
+    int v = std::atoi(s);
+    if (v >= 1 && v <= 6) gPost.ssaaScale = v;
+  }
+  if (const char *s = std::getenv("ELECTROBENCH_NOFX")) {
+    if (std::atoi(s) != 0) { gPostSettings.dofStrength = 0.0f; gPostSettings.lensDirt = 0.0f; gPostSettings.sharpen = 0.0f; }
+  }
   // Custom 2x SSAA in every scene by default; ELECTROBENCH_MSAA=4 selects
   // hardware MSAA instead.
   int hdrSamples = 0;

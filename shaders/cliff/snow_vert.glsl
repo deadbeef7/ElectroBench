@@ -1,8 +1,12 @@
 #version 330 core
 
-// 56k procedural snow streaks. No per-particle buffer is uploaded: the vertex
-// shader derives position, drift and streak shape from gl_InstanceID. The last
-// 16k instances are low blowing snow that skims the ground around the camera.
+// Scene 4 snowfall: every flake is derived on the GPU from its instance id,
+// and the flakes the lens cannot focus become bokeh. A flake nearer than the
+// focus plane is spread into a soft disc as wide as its circle of confusion
+// (the same thin-lens rule the post-process depth of field uses for the
+// scene), so the blizzard around the camera looks like footage shot with a
+// real lens rather than dots pasted on the frame.
+
 layout(location = 0) in vec2 aPos;
 layout(location = 1) in vec2 aUV;
 
@@ -12,10 +16,15 @@ uniform vec3 uCamRight;
 uniform vec3 uCamUp;
 uniform vec3 uWind;
 uniform float uTime;
+uniform float uFocusDist;    // metres
+uniform float uBokehScale;   // display pixels of blur at the near limit
+uniform float uPixPerMetre;  // display pixels per metre at one metre
 
 out vec2 vUV;
 out float vAlpha;
 out float vSeed;
+out float vDisc;             // 0 = streak, 1 = bokeh disc
+out float vDiscFade;
 
 float hash11(float n) {
     float x = sin(n * 127.1 + 311.7) * 43758.5453;
@@ -78,17 +87,42 @@ void main() {
         alphaMul = mix(0.55, 0.95, hash11(id * 11.7 + 1.1));
     }
 
+    float dist = length(center - uCamPos);
+    // Circle of confusion for a flake nearer than the focus plane, in display
+    // pixels, then in world units at the flake's distance.
+    float cocPx = uBokehScale * clamp(uFocusDist / max(dist, 0.05) - 1.0, 0.0, 2.4);
+    float cocWorld = cocPx * dist / max(uPixPerMetre, 1.0);
+
     vec2 vp = vec2(dot(vel, uCamRight), dot(vel, uCamUp));
     float vlen = length(vp);
     vec2 axis = vlen > 0.02 ? vp / vlen : normalize(vec2(0.2, -1.0));
     vec2 side = vec2(-axis.y, axis.x);
-    float streak = size * streakMul;
     vec2 qd = aUV * 2.0 - 1.0;
-    vec2 off = side * qd.x * size + axis * qd.y * streak;
-    vec3 wp = center + uCamRight * off.x + uCamUp * off.y;
+    vec3 wp;
+    float disc = 0.0;
+    float discFade = 0.0;
+    if (cocWorld > size * 1.6) {
+        // Bokeh disc: a soft circle the width of the confusion circle. Its
+        // energy is the flake's, spread over the disc, with a floor so the
+        // discs stay visible against bright snow the way real ones do.
+        float r = cocWorld * (0.85 + 0.3 * h3);
+        wp = center + uCamRight * (qd.x * r) + uCamUp * (qd.y * r);
+        disc = 1.0;
+        discFade = clamp((size * size) / (r * r) * 1.6, 0.07, 1.0);
+    } else {
+        float streak = size * streakMul;
+        vec2 off = side * qd.x * size + axis * qd.y * streak;
+        // Blend toward a soft blob as the confusion circle grows.
+        float soft = clamp(cocWorld / (size * 1.6), 0.0, 1.0);
+        off = mix(off, qd * cocWorld, soft * 0.6);
+        wp = center + uCamRight * off.x + uCamUp * off.y;
+        discFade = mix(1.0, 0.5, soft);
+    }
 
     vUV = aUV;
     vSeed = hash11(id * 9.13 + 3.9);
     vAlpha = nearFade * farFade * alphaMul;
+    vDisc = disc;
+    vDiscFade = discFade;
     gl_Position = uViewProj * vec4(wp, 1.0);
 }

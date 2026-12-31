@@ -153,6 +153,11 @@ uniform vec4  uShock[8];     // centre uv, radius (uv y units), strength
 uniform int   uHeatCount;
 uniform vec4  uHeat[8];      // fire centre uv, radius, heat-shimmer strength
 uniform vec2  uMotionBlur;  // screen-space blur offset at frame edge
+uniform float uLensDirt;
+uniform float uSaturation;
+uniform float uContrast;
+uniform vec3  uLift;
+uniform float uSharpen;
 
 // ACES filmic RRT+ODT fit (Stephen Hill): linear sRGB in, display-referred
 // linear out. Every pass shares this curve, which is the point -- the old
@@ -193,6 +198,33 @@ float Hash(vec2 p) {
     return fract((q.x + q.y) * q.z);
 }
 
+// Smudges, dust and dried droplets on the front element: soft oily blotches
+// plus a scatter of small specks, denser toward the edges of the glass where a
+// lens gets handled. Only visible where bright light (bloom) falls on it.
+float LensDirt(vec2 uv) {
+    vec2 asp = vec2(uAspect, 1.0);
+    vec2 d = (uv - 0.5) * asp;
+    float edge = smoothstep(0.15, 0.85, length(d));
+    vec2 cell = floor(uv * asp * vec2(9.0, 9.0));
+    vec2 f = fract(uv * asp * vec2(9.0, 9.0)) - 0.5;
+    float blotch = 0.0;
+    for (int j = -1; j <= 1; j++) {
+        for (int i = -1; i <= 1; i++) {
+            vec2 c = vec2(float(i), float(j));
+            float h = Hash(cell + c + 7.3);
+            if (h < 0.62) continue;
+            vec2 o = vec2(Hash(cell + c + 1.7), Hash(cell + c + 3.9)) - 0.5;
+            float r = 0.10 + 0.30 * Hash(cell + c + 5.1);
+            float dd = length(f - c * 0.5 - o * 0.6);
+            blotch += smoothstep(r, r * 0.25, dd) * (h - 0.62) * 1.6;
+        }
+    }
+    // Fine specks and a faint overall haze.
+    float specks = smoothstep(0.86, 1.0, Hash(floor(uv * asp * vec2(140.0, 140.0))));
+    float haze = 0.06;
+    return (haze + blotch * 0.55 + specks * 0.35) * (0.35 + 0.65 * edge);
+}
+
 vec3 SampleHdr(vec2 uv, float aberration) {
     // Lateral chromatic aberration: a real lens focuses red and blue at
     // slightly different distances, so the error grows with the square of the
@@ -213,8 +245,10 @@ void main() {
     vec2 sampleUv = uv;
     vec2 dir = uv - 0.5;
 
-    // Optional blast shock fronts: each active explosion pushes a thin radial
-    // ring of screen pixels outward, like the pressure wave bending light.
+    // Optional blast shock fronts: each active explosion pushes a band of
+    // screen pixels outward (the pressure wave bending light) and condenses a
+    // soft white cloud behind it.
+    float cond = 0.0;
     if (uShockCount > 0) {
         for (int i = 0; i < uShockCount; i++) {
             vec2 c = uShock[i].xy;
@@ -223,10 +257,16 @@ void main() {
             vec2 dv = uv - c;
             dv.x *= uAspect;
             float d = length(dv) + 1e-5;
-            float w = 0.030 + rad * 0.050;
+            float w = 0.05 + rad * 0.11;
             float rq = (d - rad) / w;
             float ring = exp(-rq * rq);
-            sampleUv += (dv / d) * ring * str * vec2(1.0 / uAspect, 1.0);
+            sampleUv += (dv / d) * ring * str * 0.45 * vec2(1.0 / uAspect, 1.0);
+            // Behind the front the pressure drop chills the humid air and a
+            // soft white cloud condenses for a fraction of a second, thickest
+            // at the front itself. This is what a blast wave looks like in
+            // cold air; a bare refraction ring reads as a drawn circle.
+            float inside = smoothstep(rad * 1.02, rad * 0.70, d);
+            cond += (inside * 0.12 + ring * 0.55) * clamp(str / 0.012, 0.0, 1.0);
         }
     }
 
@@ -264,6 +304,26 @@ void main() {
         hdr = SampleHdr(sampleUv, uAberration);
     }
 
+    // Unsharp mask on the linear radiance: a supersampled, box-filtered frame
+    // is clean but slightly soft, and a little micro-contrast at the pixel scale
+    // is what makes a photograph look optically sharp rather than upscaled.
+    if (uSharpen > 0.0) {
+        vec2 tx = 1.0 / vec2(textureSize(uHdr, 0));
+        vec3 blur = (SampleHdr(sampleUv + vec2(tx.x, 0.0), uAberration)
+                   + SampleHdr(sampleUv - vec2(tx.x, 0.0), uAberration)
+                   + SampleHdr(sampleUv + vec2(0.0, tx.y), uAberration)
+                   + SampleHdr(sampleUv - vec2(0.0, tx.y), uAberration)) * 0.25;
+        // Only boost real detail: a soft knee keeps noise and hard edges from ringing.
+        vec3 diff = hdr - blur;
+        float mag = length(diff) / (length(hdr) + 0.05);
+        hdr += diff * uSharpen * (1.0 - smoothstep(0.25, 0.9, mag));
+    }
+    // Condensation cloud of the shock front, lit like the overcast sky.
+    if (cond > 0.001) {
+        vec3 cloud = vec3(0.93, 0.96, 1.0) * 1.15;
+        hdr = mix(hdr, cloud, clamp(cond, 0.0, 0.55));
+    }
+
     // Bloom (the scene's own HDR values, thresholded and blurred) and a thin
     // lens-ghost train mirrored through the frame centre, the way a bright
     // sun reflecting between glass surfaces paints faint inverted images.
@@ -279,6 +339,7 @@ void main() {
         ghosts += texture(uBloom, uv + mirror * 1.52).rgb * vec3(0.86, 0.92, 0.82);
         ghosts *= uFlare * 0.045;
     }
+    if (uLensDirt > 0.0) bloom *= 1.0 + uLensDirt * LensDirt(uv);
 
     vec3 col = hdr + (bloom * uBloomStrength + ghosts);
 
@@ -298,6 +359,16 @@ void main() {
     vec3 warm = col * vec3(1.045, 1.008, 0.955);
     col = mix(cool, col, smoothstep(0.04, 0.30, tone));
     col = mix(col, warm, smoothstep(0.55, 1.00, tone) * 0.55);
+
+    // Scene grade: lift (tinted shadow floor), contrast about display mid grey
+    // and saturation. All three default to neutral so the other scenes are
+    // untouched; a scene that wants a flatter, colder look sets them.
+    col += uLift * (1.0 - smoothstep(0.0, 0.55, tone));
+    col = clamp((col - 0.18) * uContrast + 0.18, 0.0, 1.0);
+    if (uSaturation != 1.0) {
+        float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
+        col = mix(vec3(l), col, uSaturation);
+    }
 
     // cos^4-style vignette: natural light falloff towards the corners.
     float vig = 1.0 - uVignette * pow(clamp(length(dir) * 1.35, 0.0, 1.0), 2.6);
@@ -343,6 +414,11 @@ uniform float uSsao;
 uniform float uSsr;
 uniform float uSsaoRadius;
 uniform float uSsrStrength;
+uniform float uNear;
+uniform float uFar;
+uniform float uDofFocus;
+uniform float uDofStrength;
+uniform float uDofFar;
 
 float Hash(vec2 p) {
     vec3 q = fract(vec3(p.xyx) * 0.1031);
@@ -355,12 +431,56 @@ vec3 WorldAt(vec2 uv, float d) {
     return w.xyz / w.w;
 }
 
+float LinearDepth(float d) {
+    float z = d * 2.0 - 1.0;
+    return 2.0 * uNear * uFar / (uFar + uNear - z * (uFar - uNear));
+}
+
+// Circle of confusion in display pixels. Objects nearer than the focus plane
+// blur up to three times the base amount (the foreground bokeh a fast lens
+// shows); objects beyond it only reach the smaller far limit.
+float Coc(float dist) {
+    float rel = uDofFocus / max(dist, 1e-3);
+    float c = dist < uDofFocus ? clamp(rel - 1.0, 0.0, 3.0)
+                               : uDofFar * clamp(1.0 - rel, 0.0, 1.0);
+    return uDofStrength * c;
+}
+
 void main() {
     vec3 col = texture(uHdr, vUv).rgb;
     float depth = texture(uDepth, vUv).r;
     if (depth >= 0.9999) {
         fragColor = vec4(col, 1.0);
         return;
+    }
+
+    // ---- depth of field: gather every sample whose blur disc covers this pixel ----
+    // A scatter-as-gather bokeh: each pixel spreads over a disc as wide as its
+    // own circle of confusion, so a sharp background next to a defocused
+    // foreground picks the foreground up (it bleeds outward) while a defocused
+    // foreground never pulls the sharp background in. The kernel is always the
+    // largest disc so the bleed is not clipped, and the centre sample always
+    // counts once so an in-focus pixel keeps exactly its own colour.
+    if (uDofStrength > 0.0) {
+        float maxR = uDofStrength * 3.0 + 1.0;
+        float rot = Hash(gl_FragCoord.xy + 0.37) * 6.2831853;
+        vec3 sum = vec3(0.0);
+        float wsum = 0.0;
+        const int DOF_N = 128;
+        for (int i = 0; i < DOF_N; i++) {
+            float fi = float(i) + 0.5;
+            float r = sqrt(fi / float(DOF_N)) * maxR;
+            float a = fi * 2.39996323 + rot;
+            vec2 suv = vUv + vec2(cos(a), sin(a)) * (r / uRes);
+            float sd = texture(uDepth, suv).r;
+            float ds = sd >= 0.9999 ? 1e6 : LinearDepth(sd);
+            float w = 1.0 - smoothstep(Coc(ds) - 1.0, Coc(ds) + 1.0, r);
+            if (w > 0.001) {
+                sum += texture(uHdr, suv).rgb * w;
+                wsum += w;
+            }
+        }
+        col = (sum + col) / (wsum + 1.0);
     }
 
     vec3 P = WorldAt(vUv, depth);
@@ -469,6 +589,41 @@ void main() {
 }
 )GLSL";
 
+// Box downsample from the supersampled colour texture to the display-sized
+// resolve texture. GL_LINEAR blits only average four texels, which is exact for
+// the 2x path but skips three of every four samples at higher scales, so scenes
+// that supersample more than 2x go through this s x s tent filter instead.
+static const char *kDownsampleFrag = R"GLSL(
+#version 330 core
+in vec2 vUv;
+out vec4 fragColor;
+uniform sampler2D uSrc;
+uniform vec2 uTexel;   // one supersampled texel
+uniform float uScale;  // supersampling scale (3, 4, ...)
+
+void main() {
+    // Sample the s x s block of texels centred on this output pixel, weighted
+    // by a separable tent so the result is a proper low-pass, not a point pick.
+    float s = uScale;
+    vec2 base = vUv - uTexel * (s - 1.0) * 0.5;
+    vec3 col = vec3(0.0);
+    float wsum = 0.0;
+    for (int j = 0; j < 8; j++) {
+        if (float(j) >= s) break;
+        float fy = float(j) / max(s - 1.0, 1.0) * 2.0 - 1.0;
+        float wy = 1.0 - 0.5 * fy * fy;
+        for (int i = 0; i < 8; i++) {
+            if (float(i) >= s) break;
+            float fx = float(i) / max(s - 1.0, 1.0) * 2.0 - 1.0;
+            float wx = 1.0 - 0.5 * fx * fx;
+            col += texture(uSrc, base + uTexel * vec2(float(i), float(j))).rgb * (wx * wy);
+            wsum += wx * wy;
+        }
+    }
+    fragColor = vec4(col / max(wsum, 1e-4), 1.0);
+}
+)GLSL";
+
 // ----------------------------------------------------------------- pipeline
 struct Settings {
   float exposure = 1.0f;
@@ -495,12 +650,34 @@ struct Settings {
   float viewProj[16] = {};
   float invViewProj[16] = {};
   float eye[3] = {};
+
+  // Depth of field (off when dofStrength <= 0). A thin-lens style circle of
+  // confusion: dofStrength is the blur radius in display pixels for objects at
+  // half the focus distance and beyond the far limit; nearer objects blur up to
+  // three times as much. The far blur is scaled down (dofFar) so a wide shot
+  // keeps its distant ridges legible, the way a real wide lens does.
+  float dofFocus = 12.0f;      // metres
+  float dofStrength = 0.0f;    // display pixels
+  float dofFar = 0.35f;        // share of dofStrength reached at infinity
+  float near = 0.1f;           // projection near plane, for depth linearisation
+  float far = 100.0f;          // projection far plane
+
+  // Lens: bloom caught by smudges on the front element (0 = off).
+  float lensDirt = 0.0f;
+  // Grade, applied after the filmic curve: saturation, contrast about mid grey
+  // and a lift (added in display-linear, typically a cool tint for shadows).
+  float saturation = 1.0f;
+  float contrast = 1.0f;
+  float lift[3] = {0.0f, 0.0f, 0.0f};
+  // Unsharp mask on the linear HDR frame before tone mapping (0 = off).
+  float sharpen = 0.0f;
 };
 
 struct Pipeline {
   bool ready = false;
   bool msaaPath = false;
-  bool ssaaPath = false;   // custom 2x supersampling when there is no MSAA
+  bool ssaaPath = false;   // custom supersampling when there is no MSAA
+  int ssaaScale = 2;       // linear supersampling factor for the SSAA path
   int width = 0;
   int height = 0;
   int renderW = 0;         // size the scene pass must draw into
@@ -511,7 +688,7 @@ struct Pipeline {
   GLuint msFbo = 0;
   GLuint msColorRb = 0;
   GLuint msDepthRb = 0;
-  GLuint ssColorTex = 0;   // 2x HDR colour for the supersampled path
+  GLuint ssColorTex = 0;   // supersampled HDR colour for the SSAA path
   GLuint resolveFbo = 0;
   GLuint resolveTex = 0;
 
@@ -532,6 +709,7 @@ struct Pipeline {
   GLuint progUp = 0;
   GLuint progFinal = 0;
   GLuint progPost = 0;
+  GLuint progDownsample = 0;
   GLuint emptyVao = 0;
   GLuint fullscreenEbo = 0;
 
@@ -547,10 +725,15 @@ struct Pipeline {
   GLint locFinalAspect = -1, locFinalShockCount = -1, locFinalShock = -1;
   GLint locFinalMotionBlur = -1;
   GLint locFinalHeatCount = -1, locFinalHeat = -1;
+  GLint locFinalLensDirt = -1, locFinalSaturation = -1, locFinalContrast = -1;
+  GLint locFinalLift = -1, locFinalSharpen = -1;
   GLint locPostHdr = -1, locPostDepth = -1, locPostViewProj = -1;
   GLint locPostInvViewProj = -1, locPostEye = -1, locPostRes = -1;
   GLint locPostTime = -1, locPostSsao = -1, locPostSsr = -1;
   GLint locPostSsaoRadius = -1, locPostSsrStrength = -1;
+  GLint locPostNear = -1, locPostFar = -1, locPostDofFocus = -1;
+  GLint locPostDofStrength = -1, locPostDofFar = -1;
+  GLint locDsSrc = -1, locDsTexel = -1, locDsScale = -1;
 };
 
 inline GLuint CompileStage(GLenum type, const char *src, const char *label) {
@@ -690,11 +873,14 @@ inline bool AllocateTargets(Pipeline &p, int w, int h, int requestedSamples) {
     }
   }
   if (!p.msaaPath) {
-    // No hardware MSAA (driver refused it, or it was turned off): custom 2x
-    // supersampling. The scene is drawn into a half-float target at twice the
-    // linear resolution (four samples per display pixel) and box-filtered down
-    // in End(), so edges stay smooth even with one framebuffer sample.
-    const int sw = p.width * 2, sh = p.height * 2;
+    // No hardware MSAA (driver refused it, or it was turned off): custom
+    // supersampling. The scene is drawn into a half-float target at
+    // ssaaScale times the linear resolution (scale^2 samples per display
+    // pixel) and filtered down in End(), so edges stay smooth even with one
+    // framebuffer sample. Scenes that want more than the default 2x raise
+    // p.ssaaScale before calling Init().
+    const int scale = p.ssaaScale >= 1 ? p.ssaaScale : 2;
+    const int sw = p.width * scale, sh = p.height * scale;
     glGenTextures(1, &p.ssColorTex);
     glBindTexture(GL_TEXTURE_2D, p.ssColorTex);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, sw, sh, 0, GL_RGBA, GL_FLOAT,
@@ -818,10 +1004,14 @@ inline bool Init(Pipeline &p, int w, int h, int samples = 4) {
   p.progUp = BuildProgram(kUpFrag, "bloom upsample");
   p.progFinal = BuildProgram(kFinalFrag, "composite");
   p.progPost = BuildProgram(kPostFrag, "screen-space AO/SSR");
-  if (!p.progDown || !p.progUp || !p.progFinal || !p.progPost) {
+  p.progDownsample = BuildProgram(kDownsampleFrag, "supersample resolve");
+  if (!p.progDown || !p.progUp || !p.progFinal || !p.progPost || !p.progDownsample) {
     Destroy(p);
     return false;
   }
+  p.locDsSrc = glGetUniformLocation(p.progDownsample, "uSrc");
+  p.locDsTexel = glGetUniformLocation(p.progDownsample, "uTexel");
+  p.locDsScale = glGetUniformLocation(p.progDownsample, "uScale");
   p.locDownSrc = glGetUniformLocation(p.progDown, "uSrc");
   p.locDownThreshold = glGetUniformLocation(p.progDown, "uThreshold");
   p.locDownKnee = glGetUniformLocation(p.progDown, "uKnee");
@@ -844,6 +1034,11 @@ inline bool Init(Pipeline &p, int w, int h, int samples = 4) {
   p.locFinalMotionBlur = glGetUniformLocation(p.progFinal, "uMotionBlur");
   p.locFinalHeatCount = glGetUniformLocation(p.progFinal, "uHeatCount");
   p.locFinalHeat = glGetUniformLocation(p.progFinal, "uHeat[0]");
+  p.locFinalLensDirt = glGetUniformLocation(p.progFinal, "uLensDirt");
+  p.locFinalSaturation = glGetUniformLocation(p.progFinal, "uSaturation");
+  p.locFinalContrast = glGetUniformLocation(p.progFinal, "uContrast");
+  p.locFinalLift = glGetUniformLocation(p.progFinal, "uLift");
+  p.locFinalSharpen = glGetUniformLocation(p.progFinal, "uSharpen");
   p.locPostHdr = glGetUniformLocation(p.progPost, "uHdr");
   p.locPostDepth = glGetUniformLocation(p.progPost, "uDepth");
   p.locPostViewProj = glGetUniformLocation(p.progPost, "uViewProj");
@@ -855,6 +1050,11 @@ inline bool Init(Pipeline &p, int w, int h, int samples = 4) {
   p.locPostSsr = glGetUniformLocation(p.progPost, "uSsr");
   p.locPostSsaoRadius = glGetUniformLocation(p.progPost, "uSsaoRadius");
   p.locPostSsrStrength = glGetUniformLocation(p.progPost, "uSsrStrength");
+  p.locPostNear = glGetUniformLocation(p.progPost, "uNear");
+  p.locPostFar = glGetUniformLocation(p.progPost, "uFar");
+  p.locPostDofFocus = glGetUniformLocation(p.progPost, "uDofFocus");
+  p.locPostDofStrength = glGetUniformLocation(p.progPost, "uDofStrength");
+  p.locPostDofFar = glGetUniformLocation(p.progPost, "uDofFar");
   if (!p.emptyVao) glGenVertexArrays(1, &p.emptyVao);
   if (!p.fullscreenEbo) {
     // Indexed fullscreen triangle so every pass draws through the instanced
@@ -881,9 +1081,10 @@ inline void Destroy(Pipeline &p) {
   if (p.progUp) glDeleteProgram(p.progUp);
   if (p.progFinal) glDeleteProgram(p.progFinal);
   if (p.progPost) glDeleteProgram(p.progPost);
+  if (p.progDownsample) glDeleteProgram(p.progDownsample);
   if (p.emptyVao) glDeleteVertexArrays(1, &p.emptyVao);
   if (p.fullscreenEbo) glDeleteBuffers(1, &p.fullscreenEbo);
-  p.progDown = p.progUp = p.progFinal = p.progPost = 0;
+  p.progDown = p.progUp = p.progFinal = p.progPost = p.progDownsample = 0;
   p.emptyVao = 0;
   p.fullscreenEbo = 0;
   p.ready = false;
@@ -928,11 +1129,26 @@ inline void End(Pipeline &p, const Settings &s, float timeSeconds) {
     glBlitFramebuffer(0, 0, p.width, p.height, 0, 0, p.width, p.height,
                       GL_COLOR_BUFFER_BIT, GL_NEAREST);
   } else if (p.ssaaPath) {
-    // Box-filter the 2x supersampled frame down into the HDR resolve texture.
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, p.msFbo);
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, p.resolveFbo);
-    glBlitFramebuffer(0, 0, p.renderW, p.renderH, 0, 0, p.width, p.height,
-                      GL_COLOR_BUFFER_BIT, GL_LINEAR);
+    // Filter the supersampled frame down into the HDR resolve texture. A
+    // LINEAR blit averages exactly the 2x2 block at scale 2; higher scales go
+    // through the tent-filter pass so every sample is used.
+    if (p.ssaaScale <= 2) {
+      glBindFramebuffer(GL_READ_FRAMEBUFFER, p.msFbo);
+      glBindFramebuffer(GL_DRAW_FRAMEBUFFER, p.resolveFbo);
+      glBlitFramebuffer(0, 0, p.renderW, p.renderH, 0, 0, p.width, p.height,
+                        GL_COLOR_BUFFER_BIT, GL_LINEAR);
+    } else {
+      glBindFramebuffer(GL_FRAMEBUFFER, p.resolveFbo);
+      glViewport(0, 0, p.width, p.height);
+      glUseProgram(p.progDownsample);
+      glActiveTexture(GL_TEXTURE0);
+      glBindTexture(GL_TEXTURE_2D, p.ssColorTex);
+      glUniform1i(p.locDsSrc, 0);
+      glUniform2f(p.locDsTexel, 1.0f / (float)p.renderW, 1.0f / (float)p.renderH);
+      glUniform1f(p.locDsScale, (float)p.ssaaScale);
+      glBindVertexArray(p.emptyVao);
+      glDrawElementsInstanced(GL_TRIANGLES, 3, GL_UNSIGNED_INT, nullptr, 1);
+    }
   }
   glBindFramebuffer(GL_FRAMEBUFFER, 0);
   glDisable(GL_DEPTH_TEST);
@@ -971,6 +1187,11 @@ inline void End(Pipeline &p, const Settings &s, float timeSeconds) {
     glUniform1f(p.locPostSsr, s.ssr ? 1.0f : 0.0f);
     glUniform1f(p.locPostSsaoRadius, s.ssaoRadius);
     glUniform1f(p.locPostSsrStrength, s.ssrStrength);
+    glUniform1f(p.locPostNear, s.near);
+    glUniform1f(p.locPostFar, s.far);
+    glUniform1f(p.locPostDofFocus, s.dofFocus);
+    glUniform1f(p.locPostDofStrength, s.dofStrength);
+    glUniform1f(p.locPostDofFar, s.dofFar);
     glBindVertexArray(p.emptyVao);
     glDrawElementsInstanced(GL_TRIANGLES, 3, GL_UNSIGNED_INT, nullptr, 1);
     sceneSrc = p.postTex;
@@ -1038,6 +1259,11 @@ inline void End(Pipeline &p, const Settings &s, float timeSeconds) {
   if (heatCount > 0)
     glUniform4fv(p.locFinalHeat, heatCount, &s.heat[0][0]);
   glUniform2f(p.locFinalMotionBlur, s.blurX, s.blurY);
+  glUniform1f(p.locFinalLensDirt, s.lensDirt);
+  glUniform1f(p.locFinalSaturation, s.saturation);
+  glUniform1f(p.locFinalContrast, s.contrast);
+  glUniform3f(p.locFinalLift, s.lift[0], s.lift[1], s.lift[2]);
+  glUniform1f(p.locFinalSharpen, s.sharpen);
   glDrawElementsInstanced(GL_TRIANGLES, 3, GL_UNSIGNED_INT, nullptr, 1);
   glBindVertexArray(0);
 

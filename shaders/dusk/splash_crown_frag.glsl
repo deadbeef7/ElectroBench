@@ -55,12 +55,12 @@ void main() {
 
     // Thickness and viewing angle set opacity: face-on water is see-through,
     // a grazing sheet reflects more, and foam is nearly opaque.
-    float a = vAlpha * (0.17 + 0.44 * fres + 0.92 * foam);
+    float a = vAlpha * (0.30 + 0.40 * fres + 0.95 * foam);
     a *= mix(0.45, 1.0, tear);
     a *= smoothstep(0.0, 0.10, vH);
     if (vJet > 0.5) {
-        a *= (1.0 - smoothstep(0.66, 1.0, vH)) * 1.05; // breaks apart at the top
-        a *= 0.88;
+        a *= (1.0 - smoothstep(0.50, 1.0, vH)) * 1.05; // breaks apart at the top
+        a *= 0.38;
     } else {
         // Dissolve the top rim so the wall ends in spray, not in a cut edge.
         a *= 1.0 - smoothstep(0.84, 1.0, vH) * 0.45;
@@ -77,6 +77,7 @@ void main() {
 
     // Foam: fine white air bubbles lit by sun and sky, warm on the sun side.
     vec3 foamCol = vec3(0.80, 0.82, 0.84) * (0.44 + 0.56 * NoL);
+    if (vJet > 0.5) foamCol *= 0.55;
     foamCol += vec3(1.00, 0.76, 0.60) * through * 0.45 * crest;
     foamCol += vec3(0.52, 0.55, 0.64) * fres * 0.40;
 

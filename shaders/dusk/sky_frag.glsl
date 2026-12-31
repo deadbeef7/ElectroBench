@@ -310,15 +310,15 @@ void main() {
     // the upper sky needs its own term; it also keeps the sea's cubemap
     // reflection in step with what is on screen.
     float deep = smoothstep(0.05, 0.70, h);
-    sky *= mix(vec3(1.0), vec3(0.76, 0.56, 0.96), deep * 0.86);
+    sky *= mix(vec3(1.0), vec3(0.62, 0.74, 1.08), deep * 0.80);
 
     // Warm horizon band under the low sun: the direct signal the palette wants,
     // tied to the sun azimuth so it never paints the whole horizon flat.
-    float horizonGlow = exp(-h * 8.0) * (0.35 + 0.65 * pow(max(mu, 0.0), 2.0));
-    sky += vec3(0.44, 0.155, 0.215) * horizonGlow * (0.35 + 0.65 * viewT.g);
+    float horizonGlow = exp(-h * 4.5) * (0.35 + 0.65 * pow(max(mu, 0.0), 2.0));
+    sky += vec3(0.72, 0.42, 0.20) * horizonGlow * (0.35 + 0.65 * viewT.g);
     // Low rose haze: a real low sun throws a pink-mauve wash along the whole
     // horizon, not only straight under the disc.
-    sky += vec3(0.16, 0.060, 0.095) * exp(-h * 22.0);
+    sky += vec3(0.20, 0.11, 0.08) * exp(-h * 14.0);
 
     // ---- clouds ----
     vec3 eyeWorld = vec3(0.0, 7.5, 0.0);
@@ -352,7 +352,7 @@ void main() {
         // A dusk deck is a dark silhouette with a lit rim, not a bright solid:
         // sunlit cloud tops sit near the sky's own radiance, bases in shadow.
         vec3 sunCol = vec3(1.72, 0.94, 0.94) * viewT * kSunI * 1.10;
-        vec3 ambCol = vec3(0.115, 0.078, 0.130) * (0.40 + 0.60 * cloudHf);
+        vec3 ambCol = vec3(0.085, 0.095, 0.145) * (0.40 + 0.60 * cloudHf);
 
         vec3 cloud = ambCol;
         cloud += sunCol * (0.12 + 0.88 * transmit)
@@ -370,7 +370,7 @@ void main() {
         float ms = exp(-tau * 0.65);
         cloud += sunCol * ms * (0.10 + 0.22 * phase / (1.0 + phase))
                * (1.0 - powder) * 0.55;
-        cloud += vec3(0.115, 0.088, 0.140) * ms * (1.0 - cloudHf) * 0.90;
+        cloud += vec3(0.080, 0.095, 0.150) * ms * (1.0 - cloudHf) * 0.90;
 
         float silver = pow(max(mu, 0.0), 7.0) * cl * (1.0 - cl)
                      * exp(-tau * 0.55) * 2.1;
@@ -385,7 +385,7 @@ void main() {
     float veil = cirrus(dir);
     if (veil > 0.003) {
         float fwd = pow(max(mu, 0.0), 6.0);
-        vec3 cirCol = mix(vec3(0.40, 0.22, 0.28), vec3(1.10, 0.68, 0.62),
+        vec3 cirCol = mix(vec3(0.34, 0.26, 0.34), vec3(1.15, 0.70, 0.50),
                           0.20 + 0.80 * fwd) * (0.45 + 0.55 * viewT.g);
         sky = mix(sky, cirCol, veil * 0.11);
     }

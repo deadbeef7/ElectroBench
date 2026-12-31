@@ -1004,8 +1004,8 @@ static void BindSkyUniforms(const Mat4 &vp) {
   glUniformMatrix4fv(gSkyProg.loc("uViewProj"), 1, GL_FALSE, vp.data());
   glUniform3f(gSkyProg.loc("uSunDir"), gSunDir.x, gSunDir.y, gSunDir.z);
   glUniform1f(gSkyProg.loc("uTime"), (float)gSceneTime);
-  glUniform3f(gSkyProg.loc("uZenithColor"), 0.030f, 0.019f, 0.045f);  // deep plum overhead
-  glUniform3f(gSkyProg.loc("uHorizonColor"), 0.190f, 0.108f, 0.132f); // dusty mauve horizon band
+  glUniform3f(gSkyProg.loc("uZenithColor"), 0.022f, 0.034f, 0.085f);  // deep blue-violet overhead
+  glUniform3f(gSkyProg.loc("uHorizonColor"), 0.300f, 0.150f, 0.085f); // dusty rose-orange horizon band
   glUniform3f(gSkyProg.loc("uSunColor"), 1.75f, 0.86f, 0.72f);        // hot pale rose sun
   glUniform1i(gSkyProg.loc("uCloudCount"), MAX_CLOUDS);
   glUniform1fv(gSkyProg.loc("uCloudAzim"), MAX_CLOUDS, gCloudAzimDrift);
@@ -1297,6 +1297,29 @@ static void Setup() {
   gPostSettings.vignette = 0.18f;
   gPostSettings.grain = 0.018f;
   gPostSettings.flare = 1.0f;
+  // Chrome spheres over a dusk sea: focus on the nearest sphere, the far
+  // swells and the sky soften; the low sun smears the dirt on the glass.
+  gPostSettings.near = 0.5f;
+  gPostSettings.far = 6000.0f;
+  gPostSettings.dofFocus = 22.0f;
+  gPostSettings.dofStrength = 3.0f;
+  gPostSettings.dofFar = 0.28f;
+  gPostSettings.lensDirt = 0.40f;
+  // Photographic finish: 4x supersampling, gentle sharpening, a little dust
+  // on the front element and a thin-lens depth of field, all shared with
+  // scene 4 through the post pipeline (ELECTROBENCH_SSAA=N overrides the
+  // supersampling factor, ELECTROBENCH_NOFX=1 switches the lens effects off).
+  gPost.ssaaScale = 4;
+  gPostSettings.sharpen = 0.26f;
+  gPostSettings.saturation = 0.97f;
+  gPostSettings.contrast = 1.04f;
+  if (const char *s = std::getenv("ELECTROBENCH_SSAA")) {
+    int v = std::atoi(s);
+    if (v >= 1 && v <= 6) gPost.ssaaScale = v;
+  }
+  if (const char *s = std::getenv("ELECTROBENCH_NOFX")) {
+    if (std::atoi(s) != 0) { gPostSettings.dofStrength = 0.0f; gPostSettings.lensDirt = 0.0f; gPostSettings.sharpen = 0.0f; }
+  }
   // Custom 2x SSAA in every scene by default; ELECTROBENCH_MSAA=4 selects
   // hardware MSAA instead.
   int hdrSamples = 0;

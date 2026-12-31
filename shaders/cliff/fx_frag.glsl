@@ -82,22 +82,14 @@ void main() {
         float erode = smoothstep(0.24, 0.62, n2 + vol * 0.42 - r * 0.30);
         vec3 hot = FireRamp(temp);
         float soot = smoothstep(0.50, 0.80, turb) * (0.45 + 0.55 * r);
-        hot *= 1.0 - soot * 0.88;
+        hot *= 1.0 - soot * 0.93;
         hot *= 0.32 + 0.68 * smoothstep(0.02, 0.30, billow);
         // White-hot flecks of burning ember carried inside the fireball.
         float flecks = smoothstep(0.93, 1.0, n2) * smoothstep(0.20, 0.65, temp);
         hot += vec3(1.0, 0.90, 0.70) * flecks * 0.22;
-        col = hot * (0.06 + 0.36 * temp + 0.72 * temp * temp * temp)
+        col = hot * (0.05 + 0.30 * temp + 0.46 * temp * temp * temp)
               * shape * shape * vAlpha * (0.52 + 0.48 * erode) * (0.66 + 0.44 * vol);
         col *= vTint;
-    } else if (vKind < 1.5) {
-        // Expanding shock ring: thin lens-like compression at the blast front.
-        float ra = (r - 0.86) / 0.045;
-        float rb = (r - 0.72) / 0.12;
-        float ring = exp(-ra * ra);
-        float inner = exp(-rb * rb) * 0.18;
-        col = vTint * (ring * 1.35 + inner * 0.6) * vAlpha;
-        col *= smoothstep(1.0, 0.86, r);
     } else if (vKind < 2.5) {
         // Elongated embers and sparks with a white-hot head.
         float sx = exp(-vLocal.x * vLocal.x * 60.0);
