@@ -51,8 +51,8 @@ float SnowReliefY(vec2 p) {
     vec2 wdir = normalize(vec2(4.2, 1.7));
     float warp = vnoise2(p * 0.21 + 3.0);
     float along = dot(p, wdir) * 7.8 + warp * 3.2;
-    float patch = smoothstep(0.36, 0.74, vnoise2(p * 0.055 + 9.0));
-    float sast = sin(along) * (0.25 + 0.75 * patch) * 0.55;
+    float driftPatch = smoothstep(0.36, 0.74, vnoise2(p * 0.055 + 9.0));
+    float sast = sin(along) * (0.25 + 0.75 * driftPatch) * 0.55;
     float dune = vnoise2(p * 0.75 + 1.3) - 0.5;
     float fine = vnoise2(p * 4.2 + 7.7) - 0.5;
     return (sast * 0.45 + dune * 1.1 + fine * 0.28) * 0.10;

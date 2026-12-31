@@ -36,7 +36,7 @@ float hash31(vec3 p) {
     return fract((p.x + p.y) * p.z);
 }
 
-float noise3(vec3 p) {
+float valueNoise3(vec3 p) {
     vec3 i = floor(p);
     vec3 f = fract(p);
     f = f * f * (3.0 - 2.0 * f);
@@ -60,7 +60,7 @@ float fbm3(vec3 p, int oct) {
     float n = 0.0, a = 0.5, norm = 0.0;
     for (int i = 0; i < 5; i++) {
         if (i >= oct) break;
-        n += a * noise3(p);
+        n += a * valueNoise3(p);
         norm += a;
         p = kRot * p * 2.07 + 11.3;
         a *= 0.5;
@@ -175,9 +175,9 @@ vec3 ShadeRange(vec3 dir, float layer, out float cover) {
     float fi = float(layer);
     vec2 az = dir.xz / max(length(dir.xz), 1e-4);
     vec2 q = az * (3.0 + fi * 2.0) + fi * 19.7;
-    float r1 = 1.0 - abs(2.0 * noise3(vec3(q * 3.0, fi)) - 1.0);
-    float r2 = 1.0 - abs(2.0 * noise3(vec3(q * 7.5, fi + 2.0)) - 1.0);
-    float r3 = 1.0 - abs(2.0 * noise3(vec3(q * 17.0, fi + 4.0)) - 1.0);
+    float r1 = 1.0 - abs(2.0 * valueNoise3(vec3(q * 3.0, fi)) - 1.0);
+    float r2 = 1.0 - abs(2.0 * valueNoise3(vec3(q * 7.5, fi + 2.0)) - 1.0);
+    float r3 = 1.0 - abs(2.0 * valueNoise3(vec3(q * 17.0, fi + 4.0)) - 1.0);
     float ridge = r1 * r1 * (0.62 + 0.30 * r2) + r2 * r3 * 0.22;
     float crest = (0.085 - fi * 0.030) + ridge * (0.19 - fi * 0.075);
     cover = 1.0 - smoothstep(crest - 0.0015, crest + 0.0015, dir.y);
@@ -188,13 +188,13 @@ vec3 ShadeRange(vec3 dir, float layer, out float cover) {
     float q2a = (3.0 + fi * 2.0);
     vec2 qa = normalize(az + vec2(e, 0.0)) * q2a + fi * 19.7;
     vec2 qb = normalize(az - vec2(e, 0.0)) * q2a + fi * 19.7;
-    float ra = 1.0 - abs(2.0 * noise3(vec3(qa * 3.0, fi)) - 1.0);
-    float rb = 1.0 - abs(2.0 * noise3(vec3(qb * 3.0, fi)) - 1.0);
+    float ra = 1.0 - abs(2.0 * valueNoise3(vec3(qa * 3.0, fi)) - 1.0);
+    float rb = 1.0 - abs(2.0 * valueNoise3(vec3(qb * 3.0, fi)) - 1.0);
     float slope = ((ra * ra) - (rb * rb)) / (2.0 * e);
     vec2 sunAz = normalize(uSunDir.xz + vec2(1e-4));
     float facing = clamp(dot(normalize(az + vec2(1e-4)), sunAz) * 0.6 + slope * 0.55, -1.0, 1.0);
     float depthBelow = clamp((crest - dir.y) * 9.0, 0.0, 1.0);
-    float snow = smoothstep(0.35, 0.75, noise3(vec3(dir.xz * 220.0, dir.y * 140.0 + fi)) + 0.35 - depthBelow * 0.25);
+    float snow = smoothstep(0.35, 0.75, valueNoise3(vec3(dir.xz * 220.0, dir.y * 140.0 + fi)) + 0.35 - depthBelow * 0.25);
     vec3 rock = vec3(0.055, 0.062, 0.080);
     vec3 snowCol = vec3(0.80, 0.85, 0.93);
     vec3 albedo = mix(rock, snowCol, snow);

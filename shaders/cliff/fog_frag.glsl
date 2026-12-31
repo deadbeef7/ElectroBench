@@ -45,7 +45,7 @@ float hash31(vec3 p) {
     return fract((p.x + p.y) * p.z);
 }
 
-float noise3(vec3 p) {
+float valueNoise3(vec3 p) {
     vec3 i = floor(p);
     vec3 f = fract(p);
     f = f * f * (3.0 - 2.0 * f);
@@ -108,10 +108,10 @@ void main() {
         // for the grain, all advected by the wind.
         vec3 wind = vec3(uTime * 1.35, -uTime * 0.95, uTime * 0.42);
         vec3 np = p * 0.070 + wind;
-        float n = noise3(np);
-        float n2 = noise3(np * 2.6 + 7.1);
-        float n3 = noise3(p * 0.21 + vec3(-uTime * 1.8, uTime * 0.35, uTime * 0.9));
-        float n4 = noise3(p * 0.95 + wind * 2.5);
+        float n = valueNoise3(np);
+        float n2 = valueNoise3(np * 2.6 + 7.1);
+        float n3 = valueNoise3(p * 0.21 + vec3(-uTime * 1.8, uTime * 0.35, uTime * 0.9));
+        float n4 = valueNoise3(p * 0.95 + wind * 2.5);
         float gust = 0.55 + 0.45 * sin(p.x * 0.036 + p.z * 0.022 + uTime * 0.65);
         float dens = uDensity * (0.16 + 0.95 * n + 0.42 * n2 + 0.30 * n3 + 0.16 * n4) * gust * (0.45 + 0.55 * h);
         float dd = dens * stepLen;

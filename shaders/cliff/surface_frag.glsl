@@ -226,9 +226,9 @@ float SnowHeight(vec2 p) {
     vec2 wdir = normalize(vec2(4.2, 1.7));
     float warp = fbm3(p * 0.21 + 3.0);
     float along = dot(p, wdir) * 7.8 + warp * 3.2;
-    float patch = smoothstep(0.36, 0.74, fbm3(p * 0.055 + 9.0));
-    float sast = sin(along) * (0.25 + 0.75 * patch) * 0.55
-               + sin(along * 2.3 + 1.0 + warp) * 0.14 * patch;
+    float driftPatch = smoothstep(0.36, 0.74, fbm3(p * 0.055 + 9.0));
+    float sast = sin(along) * (0.25 + 0.75 * driftPatch) * 0.55
+               + sin(along * 2.3 + 1.0 + warp) * 0.14 * driftPatch;
     float dune = fbm3(p * 0.75 + 1.3) - 0.5;
     float fine = fbm3(p * 4.2 + 7.7) - 0.5;
     float grain = vnoise(p * 21.0) - 0.5;
