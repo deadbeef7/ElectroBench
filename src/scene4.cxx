@@ -2211,7 +2211,8 @@ static void GatherDynamicCubes(float t, std::vector<float> &cubeRec) {
   // Snowmobile removed: explosions are ground artillery impacts.
   (void)t;
 
-  SimulateBodiesTo(t);
+  // Skip the heavy 12-second physics catch-up during the warm-up frame.
+  if (!gWarmRender) SimulateBodiesTo(t);
 
   // Hangar cladding: sheets that never break loose stay on the frame; the
   // others ride on their chunk's body, each at its own offset in the chunk.
@@ -3613,7 +3614,18 @@ static void RenderScene() {
   settings.eye[2] = eye.z;
 
   if (!paused) gGpu.Begin();
-  const bool hdr = postproc::Begin(gPost, gWindowWidth, gWindowHeight);
+  // Warm-up frame: stay at 1x resolution and skip the SSAA resolve/post pass
+  // so the loading card does not freeze for tens of seconds. Shader pipelines
+  // are still exercised; the full-quality path runs on the first real frame.
+  bool hdr;
+  if (gWarmRender) {
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glDisable(GL_SCISSOR_TEST);
+    glViewport(0, 0, gWindowWidth, gWindowHeight);
+    hdr = false;
+  } else {
+    hdr = postproc::Begin(gPost, gWindowWidth, gWindowHeight);
+  }
   const int rw = hdr ? postproc::RenderWidth(gPost) : gWindowWidth;
   const int rh = hdr ? postproc::RenderHeight(gPost) : gWindowHeight;
   glViewport(0, 0, rw, rh);
